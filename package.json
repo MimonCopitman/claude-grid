@@ -1,7 +1,7 @@
 {
   "name": "claude-grid",
   "productName": "Claude Grid",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "One window with all your Claude Code terminals, highlighted when they need you",
   "main": "electron/main.js",
@@ -26,7 +26,7 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "dev.mimon.claude-grid",
+    "appId": "app.claude-grid.desktop",
     "productName": "Claude Grid",
     "npmRebuild": false,
     "asarUnpack": [

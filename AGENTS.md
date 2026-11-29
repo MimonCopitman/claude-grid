@@ -7,4 +7,4 @@ Quick summary:
 - Plain Node + xterm.js + Electron, no build step. Main files: `server.js`, `public/app.js`, `electron/main.js`.
 - Test without a Claude account using `dev/fake-claude.sh` (`CLAUDE_GRID_CMD=…`).
 - Never weaken the security rules (localhost-only server, token/login checks, hashed secrets).
-- Bump `package.json` version for every delivery; the owner installs with `./install-app.sh`.
+- Bump `package.json` version for every delivery; the user installs with `./install-app.sh`.

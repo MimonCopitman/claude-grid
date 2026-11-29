@@ -1,110 +1,106 @@
-<div dir="rtl">
+# Setting up the Claude Grid server (Hub)
 
-# הקמת השרת (Hub) של Claude Grid
+The server does two things:
+1. **Runs Claude Code with a browser.** Claude can open websites, click, fill in forms and check what it built, and you can watch it live.
+2. **Brings all your computers together.** Each Mac connects to it, and from an iPad (or any computer) you see **all** sessions in one place.
 
-השרת עושה שני דברים:
-1. **מריץ Claude Code עם דפדפן.** Claude יכול לפתוח אתרים, ללחוץ, למלא טפסים ולבדוק את מה שהוא בנה, ואתה יכול לצפות בזה בשידור חי.
-2. **מרכז את כל המחשבים.** כל Mac מתחבר אליו, ומהאייפד (או מכל מחשב) רואים את **כל** הסשנים במקום אחד.
-
-> כל Mac מתחבר **החוצה** אל השרת. לא פותחים שום דבר על ה-Mac, ולכן זה עובד גם כשה-VPN של העבודה דולק.
+> Each Mac connects **out** to the server. Nothing is opened on the Mac, so it works even behind a VPN or firewall.
 
 ---
 
-## 1. פותחים שרת בענן (פעם אחת, כ-10 דקות)
+## 1. Create a cloud server (once, about 10 minutes)
 
-אני ממליץ על **Hetzner Cloud** (זול ואמין, עם שרתים באירופה):
+Any provider with Ubuntu works. For example, **Hetzner Cloud** is inexpensive and reliable:
 
-1. נרשמים ב-hetzner.com/cloud ויוצרים **Project**.
+1. Sign up at hetzner.com/cloud and create a **Project**.
 2. **Add Server**:
-   - **Location:** Falkenstein, Nuremberg או Helsinki.
+   - **Location:** any region close to you.
    - **Image:** Ubuntu 24.04.
-   - **Type:** שרת **x86** (לא Arm). מספיק אחד עם **8 GB RAM**, למשל מסדרת CX או CPX. 4 GB יספיקו לסשן או שניים.
-   - **SSH key:** אם יש לך מפתח SSH, הוסף אותו. אם לא, תקבל סיסמת root במייל.
-3. לוחצים **Create** ורושמים את **כתובת ה-IP** של השרת.
+   - **Type:** an **x86** server (not Arm), with **8 GB RAM** for several sessions with a browser. 4 GB is enough for one or two sessions.
+   - **SSH key:** add yours if you have one. Otherwise you'll receive a root password by email.
+3. Click **Create** and note the server's **IP address**.
 
-## 2. מעלים את Claude Grid ומריצים את ההתקנה
+## 2. Upload Claude Grid and run the installer
 
-ב-Terminal **על ה-Mac** (מחליפים את `1.2.3.4` בכתובת השרת):
+In Terminal **on your Mac** (replace `1.2.3.4` with your server's address and the zip name with your version):
 
 ```bash
-scp ~/Downloads/claude-grid-2.0.0.zip root@1.2.3.4:
+scp ~/Downloads/claude-grid-2.0.1.zip root@1.2.3.4:
 ssh root@1.2.3.4
 ```
 
-ואז **על השרת**:
+Then **on the server**:
 
 ```bash
 apt-get install -y unzip
-unzip claude-grid-2.0.0.zip
+unzip claude-grid-2.0.1.zip
 cd claude-grid
 bash server-setup.sh
 ```
 
-הסקריפט יבקש ממך **סיסמה** לשרת (לפחות 10 תווים). את הסיסמה הזו תקליד באייפד וב-Mac. ההתקנה לוקחת כ-5 עד 10 דקות, ובסוף תופיע כתובת בסגנון:
+The script asks you to choose a **password** for the hub (at least 10 characters). You'll type it on your iPad and Mac. Installation takes about 5–10 minutes and ends by printing an address like:
 
 ```
 https://1-2-3-4.sslip.io
 ```
 
-זו הכתובת של ה-Hub שלך. היא מאובטחת ב-HTTPS עם תעודה אמיתית, ולא צריך לקנות דומיין.
-אם יש לך דומיין משלך: `DOMAIN=grid.example.com bash server-setup.sh` (קודם מפנים את הדומיין ל-IP של השרת).
+That's your hub's address. It uses HTTPS with a real certificate, and you don't need to buy a domain.
+If you have your own domain: `DOMAIN=grid.example.com bash server-setup.sh` (point the domain at the server's IP first).
 
-## 3. באייפד
+## 3. On the iPad
 
-1. פותחים את הכתובת ב-**Safari** ונכנסים עם הסיסמה.
-2. **שיתוף ← "הוסף למסך הבית"**. Claude Grid נפתח כמו אפליקציה, על כל המסך.
-3. באייפד Claude Grid נפתח במצב **Focus**: טרמינל אחד, החלקה באצבע ימינה ושמאלה בין טרמינלים, ושורת מקשים למטה (Esc, Tab, ‏⇧Tab, Ctrl-C, חצים, Paste). עם מקלדת חיצונית הכל עובד כרגיל.
+1. Open the address in **Safari** and sign in with the password.
+2. **Share → "Add to Home Screen"**. Claude Grid then opens full-screen, like an app.
+3. On the iPad, Claude Grid opens in **Focus** mode: one terminal at a time, swipe left or right to switch, and a key bar at the bottom (Esc, Tab, ⇧Tab, Ctrl-C, arrows, Paste). With a hardware keyboard everything works as usual.
 
-## 4. מחברים את Claude לחשבון שלך על השרת (פעם אחת)
+## 4. Sign Claude in on the server (once)
 
-ב-Claude Grid: **+ New session**, ובשדה Machine בוחרים **Server**. בשדה התיקייה כותבים `~/projects`.
-Claude יציג קישור התחברות. פותחים אותו, מתחברים לחשבון Claude שלך, ומדביקים את הקוד בחזרה בטרמינל.
+In Claude Grid: **+ New session**, set Machine to **Server** and the folder to `~/projects`.
+Claude shows a sign-in link. Open it, sign in to your Claude account, and paste the code back into the terminal.
 
-## 5. מחברים כל Mac
+## 5. Connect each Mac
 
-1. ב-Hub: **💻 Machines ← Add a Mac**. נותנים שם (למשל "MacBook Pro") ולוחצים **Create pairing code**.
-2. ב-Mac, ב-Claude Grid: **☁ Hub**. מדביקים את **כתובת ה-Hub** ואת **קוד הצימוד**, ולוחצים **Connect**.
-3. זהו. הסשנים של ה-Mac מופיעים ב-Hub, כל אחד עם שם המחשב (💻 MacBook Pro).
-4. כדי לראות את **כל** המחשבים גם בחלון של ה-Mac: בתפריט **View ← All Machines (Hub)**. כדי לחזור: **View ← This Mac**.
+1. In the hub: **💻 Machines → Add a Mac**. Give it a name (for example "MacBook Pro") and click **Create pairing code**.
+2. On the Mac, in Claude Grid: **☁ Hub**. Paste the **hub address** and the **pairing code**, then click **Connect**.
+3. That's it. The Mac's sessions appear in the hub, each labeled with the computer's name (💻 MacBook Pro).
+4. To see **all** machines in the Mac app's window too: **View → All Machines (Hub)**. To go back: **View → This Mac**.
 
-> כל Mac מקבל קוד משלו. כדי לנתק מחשב לגמרי: **💻 Machines ← Remove**, והקוד שלו מפסיק לעבוד.
-> אם ה-Mac כבוי או ישן, הטרמינלים שלו מופיעים באפור עם הכיתוב "offline", ומתחברים מחדש לבד כשהוא חוזר.
+> Each Mac gets its own code. To disconnect a computer permanently: **💻 Machines → Remove**, and its code stops working.
+> If a Mac is off or asleep, its terminals show grey with "offline" and reconnect on their own when it's back.
 
-## 6. הפרויקטים על השרת
+## 6. Projects on the server
 
-הפרויקטים נמצאים ב-`/home/claude/projects`. הדרך הכי פשוטה להוריד אותם: ב-Claude Grid פותחים סשן **Plain terminal** על Server ומריצים:
+Projects live in `/home/claude/projects`. The simplest way to get them there: in Claude Grid, open a **Plain terminal** session on Server and run:
 
 ```bash
 cd ~/projects
 git clone https://github.com/USER/REPO.git
 ```
 
-לריפו פרטי אפשר להשתמש ב-GitHub CLI: `sudo apt install gh`, ואז `gh auth login`.
+For private repositories you can use the GitHub CLI: `sudo apt install gh`, then `gh auth login`.
 
-## 7. הדפדפן של Claude
+## 7. Claude's browser
 
-- Claude משתמש בדפדפן אוטומטית כשמבקשים ממנו, למשל: *"תפתח את האתר, תיכנס לעמוד התשלום ותבדוק שהכפתור עובד"*.
-- **🖥 Browser** (למעלה) מראה בשידור חי מה Claude רואה ועושה.
-  - כברירת מחדל זה **צפייה בלבד**, כדי שלא תלחץ על משהו בטעות.
-  - **🖱 Control** מעביר את השליטה אליך, למשל כדי להתחבר בעצמך לאתר שדורש סיסמה. Claude זוכר את ההתחברות לפעם הבאה.
-  - **⌨︎ Type** מאפשר להקליד טקסט לדפדפן מהאייפד.
+- Claude uses the browser automatically when you ask, for example: *"Open the site, go to the checkout page and check that the button works."*
+- **🖥 Browser** (at the top) shows live what Claude sees and does.
+  - It's **watch-only** by default, so you can't click something by accident.
+  - **🖱 Control** gives you control, for example to sign in to a site yourself. Claude keeps that sign-in for next time.
+  - **⌨︎ Type** lets you type text into the browser from the iPad.
 
-## אבטחה — מה כדאי לדעת
+## Security — what to know
 
-- הכניסה ל-Hub דורשת סיסמה. אחרי 5 ניסיונות שגויים הכניסה ננעלת ל-15 דקות.
-- כל Mac מתחבר עם קוד צימוד משלו. שמור את הקודים פרטיים.
-- בשרת פתוחים רק SSH, ‏HTTP ו-HTTPS (חומת אש). שיתוף המסך של הדפדפן פתוח **רק בתוך השרת** ועובר דרך ה-Hub אחרי כניסה.
-- עדכוני אבטחה של Ubuntu מותקנים אוטומטית.
-- **קוד של העבודה:** אם אתה מעביר דרך השרת סשנים של העבודה (olah), הטקסט מהטרמינלים שלהם עובר דרך השרת הפרטי שלך. ודא שזה מקובל על החברה.
+- Signing in to the hub requires the password. After 5 wrong tries, sign-in locks for 15 minutes.
+- Each Mac connects with its own pairing code. Keep the codes private.
+- Only SSH, HTTP and HTTPS are open on the server (firewall). The browser's screen sharing is reachable **only inside the server** and goes through the hub after sign-in.
+- Ubuntu security updates install automatically.
+- **Work code:** if you route work sessions through the server, their terminal text passes through your server. Make sure that's acceptable where you work.
 
-## תחזוקה
+## Maintenance
 
-| מה | פקודה (על השרת) |
+| What | Command (on the server) |
 |---|---|
-| לראות אם הכל רץ | `systemctl status claude-grid` |
-| לראות לוג חי | `journalctl -u claude-grid -f` |
-| להפעיל מחדש | `systemctl restart claude-grid` |
-| להחליף סיסמה | `cd claude-grid && RESET_PASSWORD=1 bash server-setup.sh` |
-| **לעדכן** לגרסה חדשה | מעלים את ה-zip החדש, `unzip -o` ואז `bash server-setup.sh` (הסיסמה, הסשנים והצימודים נשמרים) |
-
-</div>
+| Check that everything is running | `systemctl status claude-grid` |
+| Watch the live log | `journalctl -u claude-grid -f` |
+| Restart | `systemctl restart claude-grid` |
+| Change the password | `cd claude-grid && RESET_PASSWORD=1 bash server-setup.sh` |
+| **Update** to a new version | upload the new zip, `unzip -o`, then `bash server-setup.sh` (password, sessions and pairings are kept) |

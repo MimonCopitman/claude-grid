@@ -17,10 +17,10 @@ Every frame is a real terminal (your zsh, with your `.zshrc`). Everything works 
 
 Claude Grid can run on a cloud server as a **hub**. The hub:
 - runs its own Claude Code sessions, with a **browser** you can watch live (🖥 Browser)
-- shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even with a company VPN.
+- shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
 - works from the **iPad** in Safari, and can be added to the Home Screen like an app. It has a touch key bar and finger swiping.
 
-Full step-by-step guide (in Hebrew): **SERVER-SETUP.md**. In short:
+Full step-by-step guide: **SERVER-SETUP.md**. In short:
 1. Create an Ubuntu 24.04 (x86) server, upload this folder, run `bash server-setup.sh`.
 2. Open the address it prints, then sign in with your password.
 3. In the hub: **💻 Machines → Add a Mac**. On each Mac: **☁ Hub** → paste the address and the code.
@@ -96,7 +96,7 @@ Tip: Claude Code has its own color theme. If you use a light theme here, run `/t
 
 ## Tags and hiding (for screen sharing)
 
-**Tags** show which terminals belong where, for example *olah* or *private*.
+**Tags** show which terminals belong where, for example *work* or *personal*.
 - Choose a tag in **New session**, or click the small tag label on a frame's header (⌘⇧T). Hover over a header without a tag to see **+ tag**. To remove a tag, clear it and press Enter.
 - Each tag gets its own color, on the frame and on its tab.
 - **⇅ Group by tag** puts each tag's terminals next to each other. In Focus mode the tabs are grouped under their tag names.

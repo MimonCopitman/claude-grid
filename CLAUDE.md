@@ -5,21 +5,21 @@ how to test it, how to ship it, and the things that must not be broken.
 
 ## What this is
 
-Claude Grid lets the owner (Mimon) run many Claude Code sessions in parallel and
-see which ones need him. Every "frame" is a **real terminal** (login shell →
+Claude Grid lets one person run many Claude Code sessions in parallel and see
+which ones need them. Every "frame" is a **real terminal** (login shell →
 `claude`). Frames turn **orange** (needs you: permission/question), **green**
 (your turn: Claude finished), **blue** (working). It runs in three ways, all
 from the same code:
 
 | Mode | Started by | Who uses it |
 |---|---|---|
-| **Mac app** (Electron) | `install-app.sh` → `/Applications/Claude Grid.app` | Mimon's Macs (main use) |
+| **Mac app** (Electron) | `install-app.sh` → `/Applications/Claude Grid.app` | the user's Macs (main use) |
 | **Browser/local** | `start.sh` → `node server.js` on 127.0.0.1:7681 | fallback / development |
 | **Hub** | `server-setup.sh` on an Ubuntu VPS (`CLAUDE_GRID_HUB=1`) | iPad + all machines in one place; also runs its own sessions with a live browser |
 
-The owner is not a full-time developer of this app: he reports issues in plain
-words (often in Hebrew) and installs updates himself. Keep the UI simple, labels
-in plain English, and explain changes to him in plain language.
+The user is not necessarily a developer of this app: they report issues in plain
+words and install updates themselves. Keep the UI simple, labels in plain
+English, and explain changes in plain language.
 
 ## Architecture (≈3k lines, no framework, no build step)
 
@@ -37,7 +37,7 @@ electron/main.js     Mac app shell: runs server.js in-process, window, menus, do
 electron/preload.js  The only bridge page→app (window.claudeGridNative). Keep it tiny.
 install-app.sh       Builds the .app on the Mac (npm install + electron-builder --dir) → /Applications
 server-setup.sh      VPS installer (idempotent; re-run = update). systemd units, Caddy, ufw
-SERVER-SETUP.md      Owner's guide for the server (Hebrew)
+SERVER-SETUP.md      Step-by-step server guide for the user
 dev/fake-claude.sh   Stand-in for `claude` for tests (see Testing)
 ```
 
@@ -62,7 +62,7 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - A **Mac connects OUT to the hub** at `/agent` (Bearer pairing token) and is treated by
   its own server exactly like a UI client (`attachClient(ws)` with `ws.isHubLink`).
   The hub prefixes remote ids as `<machineKey>~<localId>` and routes messages back
-  (`hubRoute`). Never require inbound connections to a Mac (company VPN).
+  (`hubRoute`). Never require inbound connections to a Mac (it may be behind a VPN or firewall).
 - "Whoever types owns the size": a client sends `resize` on input/focus if the
   server-side size differs (`claimSize`). Keep it that way (Mac + iPad on one session).
 
@@ -92,7 +92,7 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    `file://` or app URLs; dropped files must never navigate the window.
 7. No secrets in the repo (`.gitignore` covers zips, node_modules, .env). Tokens live in
    `~/.claude-grid`, not in the project folder.
-8. Work (`olah`) code may pass through the hub; don't add features that send terminal
+8. Private or work code may pass through the hub; don't add features that send terminal
    content anywhere else (analytics, third-party services, logs off-machine).
 
 ## Hard-won lessons — don't reintroduce these bugs
@@ -138,29 +138,29 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
   (no login → 303/401/403, bad pairing code → 401, `/hook` via proxy header → 403).
 - Look at screenshots, don't only assert text.
 
-## Shipping an update to the owner
+## Shipping an update
 1. Bump `version` in `package.json` (shown in *About Claude Grid* and by `install-app.sh`).
-2. Update `README.md` (user-facing) — and `SERVER-SETUP.md` (Hebrew) if the server changes.
-3. The owner's working copy is `~/dev/claude-grid` on his Mac (it is this git repo).
-   He installs with: quit the app (⌘Q) → `cd ~/dev/claude-grid && ./install-app.sh`.
+2. Update `README.md` (user-facing) — and `SERVER-SETUP.md` if the server changes.
+3. On the Mac, the user installs from their clone of this repo: quit the app (⌘Q) →
+   `./install-app.sh` in the repo folder.
    The script refuses to install while the old app is still running (on purpose).
 4. Server update: upload the new code → `bash server-setup.sh` (keeps password,
    sessions, pairings; `RESET_PASSWORD=1` to change the password).
-5. Commit with a clear message; the owner pushes to `github.com/MimonCopitman/claude-grid` (private).
+5. Commit with a clear message. The user pushes; the repository is private.
 
 ## Do / Don't
 **Do**
 - Keep it dependency-light, plain JS, readable, with short comments explaining *why*.
-- Preserve the owner's data: sessions, layout, tags, hidden state, theme, pairings.
+- Preserve the user's data: sessions, layout, tags, hidden state, theme, pairings.
 - Keep keyboard shortcuts working in both forms (⌘ in the Mac app menu, Ctrl+Shift in
   the browser) and touch equivalents on iPad.
 - Make every new color a theme variable (works in all 14 themes, light and dark).
-- When a feature needs a decision that's expensive to undo, ask the owner first.
+- When a feature needs a decision that's expensive to undo, ask the user first.
 
 **Don't**
 - Don't modify the user's `~/.claude`, shell dotfiles, or global git/npm config.
 - Don't add a build step, a frontend framework, or a database.
 - Don't weaken any rule in "Security rules", even "temporarily" for testing.
-- Don't type into the owner's Terminal via computer use (it's blocked by design);
-  give him a command or a `.command` script instead.
-- Don't publish anything (GitHub, hosting) without the owner's say-so; the repo is private.
+- Don't type into the user's Terminal via computer use (it's blocked by design);
+  give them a command or a `.command` script instead.
+- Don't publish anything (GitHub, hosting) without the user's say-so; the repo is private.
