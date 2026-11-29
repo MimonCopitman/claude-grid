@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Claude Grid">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <title>Claude Grid</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23c96442%22/%3E%3Cpath d=%22M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/themes.js"></script>
+  <script>CG_THEMES.applyVars();</script>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand"><span class="logo">▦</span> Claude Grid</div>
+    <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one terminal (swipe to switch)">
+      <button data-view="grid">▦ Grid</button>
+      <button data-view="focus">▢ Focus</button>
+    </div>
+    <div id="attention"><span class="calm">All quiet — nothing needs you</span></div>
+    <div class="seg" id="theme-switch" title="Appearance">
+      <button data-theme="auto" title="Auto — follow macOS (light by day, dark at night)">◐ Auto</button>
+      <button data-theme="light" title="Light — high contrast, good in bright sun">☀</button>
+      <button data-theme="dark" title="Dark">☾</button>
+      <button id="btn-themes" title="Choose color themes and text size">🎨</button>
+    </div>
+    <div class="actions">
+      <button id="btn-hub" class="local-only" title="Connect this Mac to your hub">☁ Hub</button>
+      <button id="btn-machines" class="hub-only" title="Machines connected to this hub">💻 Machines</button>
+      <button id="btn-browser" class="browser-only" title="Watch (or control) the browser Claude uses on the server">🖥 Browser</button>
+      <button id="btn-reset" title="Reset to an even grid">↺ Layout</button>
+      <button id="btn-notify" title="Desktop notifications and sound">🔔</button>
+      <button id="btn-new" class="primary" title="New session">+ New session</button>
+    </div>
+  </header>
+
+  <nav id="tagbar" hidden>
+    <span class="lbl">Tags</span>
+    <div id="taglist"></div>
+    <span class="hint">click a tag to hide/show · ⌥-click to show only it</span>
+    <button id="btn-group" hidden title="Put each tag's terminals next to each other">⇅ Group by tag</button>
+    <button id="btn-hidden" hidden title="See and bring back hidden terminals"></button>
+  </nav>
+
+  <nav id="tabs" hidden>
+    <button class="nav" id="prev" title="Previous (Ctrl+Shift+←)">‹</button>
+    <div id="tablist"></div>
+    <button class="nav" id="next" title="Next (Ctrl+Shift+→)">›</button>
+  </nav>
+
+  <main id="grid"></main>
+
+  <div id="empty" hidden>
+    <p>No sessions yet.</p>
+    <button class="primary" id="btn-new-empty">+ Start your first Claude session</button>
+  </div>
+
+  <div id="all-hidden" hidden>
+    <p>🙈 All terminals are hidden.</p>
+    <button class="primary" id="btn-show-all">Show all</button>
+  </div>
+  <div id="stash" aria-hidden="true"></div>
+  <datalist id="tag-list"></datalist>
+
+  <div id="conn" hidden>Reconnecting to Claude Grid…</div>
+
+  <dialog id="new-dialog">
+    <form method="dialog" id="new-form">
+      <h3>New session</h3>
+      <label id="machine-row" hidden>Machine
+        <select name="machine"></select>
+      </label>
+      <label>Project folder
+        <input name="cwd" list="dir-list" required autocomplete="off" spellcheck="false" placeholder="~/dev/my-project">
+      </label>
+      <datalist id="dir-list"></datalist>
+      <label>Conversation
+        <select name="conv"><option value="">Start a new conversation</option></select>
+      </label>
+      <label>…or paste a session ID <span class="hint">(from <code>/status</code> or <code>claude --resume</code>)</span>
+        <input name="sid" autocomplete="off" spellcheck="false" placeholder="e.g. 3f2b9c1e-…">
+      </label>
+      <label>Tag <span class="hint">(optional — e.g. olah, private)</span>
+        <input name="tag" list="tag-list" autocomplete="off" spellcheck="false" placeholder="no tag">
+      </label>
+      <label>Name <span class="hint">(optional)</span>
+        <input name="name" autocomplete="off" placeholder="defaults to the folder name">
+      </label>
+      <label class="row"><input type="checkbox" name="shell"> Plain terminal (don't start Claude)</label>
+      <p class="warn" id="conv-warn" hidden>This conversation is already open in another frame.</p>
+      <menu>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="ok" class="primary">Start</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="theme-dialog">
+    <form method="dialog">
+      <h3>Themes</h3>
+      <p class="note">Choose one light and one dark theme. <b>Auto</b> uses the light one when your Mac is in light mode and the dark one at night.</p>
+      <h4>Light themes</h4>
+      <div class="theme-grid" id="themes-light"></div>
+      <h4>Dark themes</h4>
+      <div class="theme-grid" id="themes-dark"></div>
+      <div class="theme-row">
+        <label>Text size <input type="range" id="font-size" min="10" max="20" step="1"> <b id="font-size-val"></b></label>
+      </div>
+      <menu><button value="close" class="primary">Done</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="hub-dialog">
+    <form id="hub-form">
+      <h3>☁ Connect this Mac to your hub</h3>
+      <p class="note">Your hub is the server that shows all your machines. On the hub, open <b>💻 Machines → Add a Mac</b> to get a pairing code.</p>
+      <label>Hub address <input name="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
+      <label>Pairing code <input name="token" placeholder="cgm_…" autocomplete="off" spellcheck="false" required></label>
+      <label>Name for this Mac <input name="name" autocomplete="off" placeholder="e.g. MacBook Pro"></label>
+      <p class="note" id="hub-status"></p>
+      <menu>
+        <button type="button" id="hub-disconnect">Disconnect</button>
+        <button type="button" data-close>Close</button>
+        <button type="submit" class="primary">Connect</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="machines-dialog">
+    <h3>💻 Machines</h3>
+    <div id="machines-list"></div>
+    <form id="pair-form" class="pair">
+      <h4>Add a Mac</h4>
+      <div class="pair-row"><input id="pair-name" placeholder="Name, e.g. MacBook Pro" autocomplete="off"><button type="submit" class="primary">Create pairing code</button></div>
+      <div id="pair-result" hidden>
+        <p class="note">On that Mac: open Claude Grid → <b>☁ Hub</b>, and enter:</p>
+        <div class="kv"><span>Hub address</span><code id="pair-url"></code></div>
+        <div class="kv"><span>Pairing code</span><code id="pair-code"></code><button type="button" id="pair-copy">Copy</button></div>
+        <p class="note">The code is shown only once. Anyone with it can connect a machine, so keep it private.</p>
+      </div>
+    </form>
+    <menu><form method="post" action="/logout" class="inline"><button type="submit">Sign out</button></form><button type="button" data-close class="primary">Done</button></menu>
+  </dialog>
+
+  <!-- keys the iPad keyboard doesn't have (shown on touch screens) -->
+  <nav id="touchkeys" aria-label="Terminal keys">
+    <button data-k="esc">Esc</button>
+    <button data-k="tab">Tab</button>
+    <button data-k="stab" title="Shift+Tab — switch Claude's mode">⇧Tab</button>
+    <button data-k="ctrlc" title="Ctrl+C — stop">^C</button>
+    <button data-k="up">↑</button>
+    <button data-k="down">↓</button>
+    <button data-k="left">←</button>
+    <button data-k="right">→</button>
+    <button data-k="newline" title="New line in the prompt">⇧↩</button>
+    <button data-k="enter">↩</button>
+    <button data-k="paste">Paste</button>
+    <span class="tk-sp"></span>
+    <button data-k="needing" title="Next session that needs you">Next ●</button>
+    <button data-k="kbd" title="Hide the keyboard">⌨︎↓</button>
+  </nav>
+
+  <div id="browser-panel" hidden>
+    <div class="bp-head"><b>🖥 Server browser</b><span class="hint">What Claude sees and clicks on the server</span>
+      <a href="/browser.html" target="_blank" rel="noopener">Open in its own tab ↗</a><button id="browser-close">✕ Close</button></div>
+    <iframe id="browser-frame" title="Server browser"></iframe>
+  </div>
+
+  <footer id="keys">
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> next that needs you</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> grid ⇄ focus</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>←</kbd><kbd>→</kbd> or two-finger swipe: switch</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd>–<kbd>9</kbd> go to frame</span>
+    <span>Drag a header to move a frame · drag the gaps to resize</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>D</kbd> mark done</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd> rename</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd> hide · <kbd>U</kbd> show all · <kbd>T</kbd> tag</span>
+    <span><kbd>Shift</kbd><kbd>Enter</kbd> new line</span>
+  </footer>
+
+  <script src="/vendor/xterm/lib/xterm.js"></script>
+  <script src="/vendor/addon-fit/lib/addon-fit.js"></script>
+  <script src="/vendor/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

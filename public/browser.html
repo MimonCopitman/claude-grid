@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Server browser — Claude Grid</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/themes.js"></script>
+  <script>CG_THEMES.applyVars();</script>
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    body { display: flex; flex-direction: column; background: var(--bg); }
+    #bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    #bar .title { font-weight: 600; margin-right: 6px; }
+    #state { color: var(--muted); font-size: 12px; margin-right: auto; }
+    #state.ok { color: var(--done-text); }
+    #bar button.on { background: var(--seg-on); border-color: var(--ring); }
+    #typebox { display: none; gap: 6px; padding: 6px 10px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+    #typebox.open { display: flex; }
+    #typebox input { flex: 1; padding: 7px 9px; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 15px; }
+    #screen { flex: 1; min-height: 0; background: #000; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <span class="title">🖥 Server browser</span>
+    <span id="state">Connecting…</span>
+    <button id="btn-control" title="Let your clicks and keys reach the browser">🖱 Control</button>
+    <button id="btn-type" title="Type text into the browser (for iPad)">⌨︎ Type</button>
+    <button id="btn-scale" class="on" title="Fit the browser to this window">⤢ Fit</button>
+  </div>
+  <form id="typebox">
+    <input id="typetext" placeholder="Text to type into the browser…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button type="submit" class="primary">Type</button>
+    <button type="button" id="btn-enter">↩ Enter</button>
+    <button type="button" id="btn-bksp">⌫</button>
+  </form>
+  <div id="screen"></div>
+
+  <script type="module">
+    import RFB from '/vendor/novnc/core/rfb.js';
+    const state = document.getElementById('state');
+    if (window.top !== window.self) document.querySelector('#bar .title').remove(); // already titled by Claude Grid
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    let rfb, control = false, delay = 1000;
+
+    function connect() {
+      rfb = new RFB(document.getElementById('screen'), `${proto}://${location.host}/browser/ws`, { shared: true });
+      rfb.viewOnly = !control;           // watch-only by default, so you can't click by accident
+      rfb.scaleViewport = document.getElementById('btn-scale').classList.contains('on');
+      rfb.resizeSession = false;
+      rfb.background = '#000';
+      rfb.addEventListener('connect', () => { state.textContent = control ? 'Live · you are controlling' : 'Live · watching'; state.className = 'ok'; delay = 1000; });
+      rfb.addEventListener('disconnect', () => {
+        state.textContent = 'Disconnected — reconnecting…'; state.className = '';
+        setTimeout(connect, delay); delay = Math.min(delay * 2, 10000);
+      });
+    }
+    connect();
+
+    const btnControl = document.getElementById('btn-control');
+    btnControl.onclick = () => {
+      control = !control;
+      rfb.viewOnly = !control;
+      btnControl.classList.toggle('on', control);
+      state.textContent = control ? 'Live · you are controlling' : 'Live · watching';
+    };
+    document.getElementById('btn-scale').onclick = (e) => {
+      e.currentTarget.classList.toggle('on');
+      rfb.scaleViewport = e.currentTarget.classList.contains('on');
+    };
+    // iPad: the on-screen keyboard can't type into the remote screen directly, so type here
+    const typebox = document.getElementById('typebox');
+    document.getElementById('btn-type').onclick = () => { typebox.classList.toggle('open'); if (typebox.classList.contains('open')) document.getElementById('typetext').focus(); };
+    const keysym = (ch) => { const c = ch.codePointAt(0); return c < 0x100 ? c : 0x01000000 + c; };
+    typebox.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('typetext');
+      for (const ch of input.value) rfb.sendKey(keysym(ch));
+      input.value = '';
+    });
+    document.getElementById('btn-enter').onclick = () => rfb.sendKey(0xff0d, 'Enter');
+    document.getElementById('btn-bksp').onclick = () => rfb.sendKey(0xff08, 'Backspace');
+  </script>
+</body>
+</html>

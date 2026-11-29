@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Claude Grid">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <title>Claude Grid — sign in</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/themes.js"></script>
+  <script>CG_THEMES.applyVars();</script>
+  <style>
+    body { display: flex; align-items: center; justify-content: center; overflow: auto; }
+    .box { width: min(380px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px 26px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p { color: var(--muted); margin: 0 0 20px; }
+    input { width: 100%; padding: 11px 12px; font: 15px -apple-system, sans-serif; color: var(--text); background: var(--term-bg);
+      border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; }
+    button { width: 100%; padding: 11px; font-size: 15px; }
+    .err { color: var(--needs-text); margin: -4px 0 14px; min-height: 1em; }
+  </style>
+</head>
+<body>
+  <form class="box" method="post" action="/login">
+    <h1><span class="logo">▦</span> Claude Grid</h1>
+    <p>Sign in to see all your machines.</p>
+    <input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
+    <div class="err" id="err"></div>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+  <script>
+    const e = new URLSearchParams(location.search).get('e');
+    document.getElementById('err').textContent =
+      e === 'wrong' ? 'Wrong password.' : e === 'locked' ? 'Too many tries. Wait 15 minutes and try again.' : '';
+  </script>
+</body>
+</html>

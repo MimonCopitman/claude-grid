@@ -1,0 +1,1359 @@
+/* Claude Grid — UI */
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const TOKEN = qs.get('token') || localStorage.getItem('cg-token') || '';
+  if (qs.get('token')) { localStorage.setItem('cg-token', TOKEN); history.replaceState(null, '', '/'); }
+
+  const native = window.claudeGridNative || null; // present inside the Mac app
+  const isLocalPage = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(location.host);
+  let isHub = false, hubName = '';
+  if (native) {
+    document.body.classList.add('native');
+    document.getElementById('keys').innerHTML = [
+      '<span><kbd>⌘</kbd><kbd>J</kbd> next that needs you</span>',
+      '<span><kbd>⌘</kbd><kbd>↩</kbd> grid ⇄ focus</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>[</kbd><kbd>]</kbd> or two-finger swipe: switch</span>',
+      '<span><kbd>⌘</kbd><kbd>1</kbd>–<kbd>9</kbd> go to session</span>',
+      '<span><kbd>⌘</kbd><kbd>D</kbd> mark done</span>',
+      '<span><kbd>⌘</kbd><kbd>R</kbd> rename</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> tag</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>H</kbd> hide · <kbd>U</kbd> show all</span>',
+      '<span><kbd>⌘</kbd><kbd>T</kbd> new session</span>',
+      '<span>Drag a header to move · drag the gaps to resize</span>',
+      '<span><kbd>⇧</kbd><kbd>↩</kbd> new line</span>',
+    ].join('');
+  }
+
+  // ---------------- appearance: themes, auto / light / dark, text size ----------------
+  const TH = window.CG_THEMES;
+  const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+  const termTheme = () => ({ cursorAccent: TH.current().theme.term.background, ...TH.current().theme.term });
+  const fontSize = () => TH.prefs().fontSize;
+  function applyTheme() {
+    const cur = TH.applyVars();
+    document.querySelectorAll('#theme-switch button[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === cur.prefs.mode));
+    for (const f of frames.values()) {
+      f.term.options.theme = termTheme();
+      if (f.term.options.fontSize !== cur.prefs.fontSize) f.term.options.fontSize = cur.prefs.fontSize;
+    }
+    requestAnimationFrame(() => frames.forEach(refit));
+    native?.setTheme?.(cur.prefs.mode);
+    if (document.getElementById('theme-dialog').open) renderThemePicker();
+  }
+  function setTheme(mode) { localStorage.setItem('cg-theme', mode); applyTheme(); }
+  function pickTheme(id) {
+    const t = TH.THEMES[id];
+    localStorage.setItem(`cg-theme-${t.family}`, id);
+    // if you're looking at the other family, switch so you can see your pick
+    const p = TH.prefs();
+    if (p.mode !== 'auto' && p.mode !== t.family) localStorage.setItem('cg-theme', t.family);
+    applyTheme();
+  }
+  darkMQ.addEventListener('change', () => { if (TH.prefs().mode === 'auto') applyTheme(); });
+
+  function renderThemePicker() {
+    const p = TH.prefs();
+    const cur = TH.current();
+    for (const family of ['light', 'dark']) {
+      const box = document.getElementById(`themes-${family}`);
+      box.innerHTML = '';
+      for (const [id, t] of Object.entries(TH.THEMES)) {
+        if (t.family !== family) continue;
+        const c = t.term, u = t.ui;
+        const col = (k, fb) => c[k] || fb;
+        const card = document.createElement('div');
+        card.className = 'tcard' + (p[family] === id ? ' selected' : '');
+        card.innerHTML = `
+          <div class="pv" style="background:${c.background};color:${c.foreground}">
+            <div class="bar" style="background:${u.panel};color:${u.text || c.foreground};border-bottom:1px solid ${u.line}">
+              <i style="background:${u.needs}"></i><i style="background:${u.done}"></i><i style="background:${u.working}"></i>&nbsp;my-project
+            </div>
+            <div class="body"><span style="color:${col('green', u.done)}">✓</span> Tests passed
+<span style="color:${col('blue', u.working)}">●</span> Edit <span style="color:${col('yellow', u.needs)}">src/app.ts</span>
+<span style="color:${col('red', u.needs)}">-</span> old line  <span style="color:${col('green', u.done)}">+</span> new
+<span style="color:${col('magenta', u.working)}">&gt;</span> your turn</div>
+          </div>
+          <div class="meta">${p[family] === id ? '<span class="badge">' + (cur.id === id ? 'IN USE' : 'SELECTED') + '</span>' : ''}<b></b><span></span></div>`;
+        card.querySelector('.meta b').textContent = t.name;
+        card.querySelector('.meta span:last-child').textContent = t.desc;
+        card.onclick = () => pickTheme(id);
+        box.appendChild(card);
+      }
+    }
+    const fs = document.getElementById('font-size');
+    fs.value = p.fontSize;
+    document.getElementById('font-size-val').textContent = `${p.fontSize}px`;
+  }
+  function openThemes() { renderThemePicker(); document.getElementById('theme-dialog').showModal(); }
+
+  const grid = document.getElementById('grid');
+  const stash = document.getElementById('stash');
+  const attention = document.getElementById('attention');
+  const tabsBar = document.getElementById('tabs');
+  const tablist = document.getElementById('tablist');
+  const frames = new Map(); // id -> frame
+  let order = [];
+  let ws = null;
+  let focusedId = null;   // terminal with keyboard focus
+  let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
+  const isTouch = matchMedia('(pointer: coarse)').matches;
+  if (isTouch) document.body.classList.add('touch');
+  // iPad/phone: start in Focus mode (one terminal) unless you chose otherwise
+  let view = (localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid')) === 'focus' ? 'focus' : 'grid';
+  let soundOn = localStorage.getItem('cg-sound') !== 'off';
+
+  const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
+
+  // ---------------- websocket ----------------
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`);
+    let opened = false;
+    ws.onopen = () => { opened = true; document.getElementById('conn').hidden = true; };
+    ws.onclose = async () => {
+      document.getElementById('conn').hidden = false;
+      if (!opened) { // could not connect: hub login expired, or a local page opened without its link
+        try {
+          const r = await fetch('/api/machines');
+          if (r.status === 401) { location.href = '/login'; return; }
+          if (!TOKEN) { document.getElementById('conn').textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
+        } catch {}
+      }
+      setTimeout(connect, 1500);
+    };
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.t === 'list') { if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); } syncList(m.sessions); }
+      else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
+      else if (m.t === 'hubState') paintHubState(m);
+      else if (m.t === 'output') frames.get(m.id)?.term.write(m.data);
+      else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); f.term.write(m.data); } }
+      else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
+      else if (m.t === 'closed') removeFrame(m.id);
+      else if (m.t === 'error') toast(m.message, true);
+    };
+  }
+  const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+  // ---------------- frames ----------------
+  let pendingFocusNew = false;
+  function syncList(list) {
+    gotList = true;
+    const ids = list.map((s) => s.id);
+    for (const id of [...frames.keys()]) if (!ids.includes(id)) removeFrame(id);
+    let created = null;
+    for (const s of list) {
+      let f = frames.get(s.id);
+      if (!f) { f = createFrame(s); created = s.id; }
+      f.meta = { ...f.meta, ...s };
+      f.el.querySelector('.fname').textContent = s.name;
+      f.el.querySelector('.fcwd').textContent = shortPath(s.cwd);
+      f.el.querySelector('.fcwd').title = s.cwd;
+      paintTag(f);
+      const mEl = f.el.querySelector('.fmach');
+      mEl.textContent = s.machine ? `💻 ${s.machine}` : '';
+      f.el.classList.toggle('offline', !!s.offline);
+      updateStatus(s.id, s.status, s.message, s.since, true);
+    }
+    order = ids;
+    machines = [...new Map(list.map((x) => [x.machineKey || 'local', x.machine || ''])).entries()];
+    document.body.classList.toggle('multi-machine', machines.length > 1 || isHub);
+    for (const id of [...hiddenIds]) if (!frames.has(id)) hiddenIds.delete(id);
+    renderAttention();
+    renderTagBar();
+    if (!currentId || !frames.has(currentId) || !isVisible(currentId)) currentId = shownIds()[0] || null;
+    if (created && pendingFocusNew) {
+      pendingFocusNew = false;
+      if (!isVisible(created)) { hiddenIds.delete(created); hiddenTags.delete(tagKey(frames.get(created).meta.tag)); saveHidden(); }
+      currentId = created;
+      setTimeout(() => focusFrame(created), 50);
+    }
+    layout();
+  }
+
+  function createFrame(s) {
+    const el = document.createElement('section');
+    el.className = 'frame';
+    el.dataset.id = s.id;
+    el.innerHTML = `
+      <div class="fhead" draggable="true">
+        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fname"></span><span class="fcwd"></span>
+        <span class="fmsg"></span>
+        <span class="fbtns">
+          <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">✓ Done</button>
+          <button data-act="rename" title="Rename (or double-click the name)">✎</button>
+          <button data-act="hide" title="Hide this terminal — for screen sharing (⌘⇧H)">🙈</button>
+          <button data-act="view" title="Focus on this terminal / back to grid (Ctrl+Shift+F)">⤢</button>
+          <button data-act="restart" title="Restart (resumes the same Claude conversation)">↻</button>
+          <button data-act="close" title="Close session">✕</button>
+        </span>
+      </div>
+      <div class="fterm"></div>
+      <div class="drop-hint"></div>`;
+    grid.appendChild(el);
+
+    const term = new Terminal({
+      fontFamily: 'Menlo, "SF Mono", Monaco, monospace',
+      fontSize: fontSize(),
+      scrollback: 10000,
+      macOptionIsMeta: true,
+      cursorBlink: true,
+      allowProposedApi: true,
+      theme: termTheme(),
+      linkHandler: { activate: (e, uri) => openLink(uri), allowNonHttpProtocols: false },
+      minimumContrastRatio: 4.5, // keeps text readable even if a program picks low-contrast colors
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri)));
+    term.open(el.querySelector('.fterm'));
+
+    const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '' };
+    frames.set(s.id, f);
+
+    term.onData((data) => { claimSize(f); send({ t: 'input', id: s.id, data }); });
+    term.onTitleChange((title) => { f.title = title; renderMsg(f); });
+    term.textarea.addEventListener('focus', () => { setFocused(s.id); claimSize(f); });
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown') return true;
+      if (isShortcut(e)) return false; // handled by the window listener
+      if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        send({ t: 'input', id: s.id, data: '\x1b\r' }); // new line inside Claude's prompt
+        e.preventDefault();
+        return false;
+      }
+      return true;
+    });
+
+    el.querySelector('.fbtns').addEventListener('click', (e) => {
+      const act = e.target.closest('button')?.dataset.act;
+      if (act === 'ack') send({ t: 'ack', id: s.id });
+      if (act === 'rename') startRename(f, el.querySelector('.fname'));
+      if (act === 'hide') hideSession(s.id);
+      if (act === 'view') { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
+      if (act === 'restart' && ask(`Restart "${f.meta.name}"? The Claude conversation will be resumed.`)) send({ t: 'restart', id: s.id });
+      if (act === 'close' && ask(`Close "${f.meta.name}"? This ends the terminal.`)) send({ t: 'close', id: s.id });
+    });
+    el.querySelector('.fhead').addEventListener('click', (e) => { if (!e.target.closest('button')) term.focus(); });
+    el.querySelector('.fhead').addEventListener('dblclick', (e) => {
+      if (e.target.closest('.fname')) return;
+      if (!e.target.closest('button')) { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
+    });
+    el.querySelector('.fname').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
+    el.querySelector('.ftag').addEventListener('click', (e) => { e.stopPropagation(); startTagEdit(f, e.currentTarget); });
+    el.querySelector('.ftag').addEventListener('dblclick', (e) => e.stopPropagation());
+
+    makeFrameDraggable(el, s.id);
+
+    new ResizeObserver(() => refit(f)).observe(el.querySelector('.fterm'));
+    return f;
+  }
+
+  // ---------- tags & hiding (for screen sharing) ----------
+  const TAG_COLORS = ['#e5484d', '#3e8ed0', '#30a46c', '#f5a524', '#8e4ec6', '#12a594', '#e54d9a', '#d97706', '#6e56cf', '#0d9488'];
+  const NO_TAG = '\u0000none';
+  const tagKey = (t) => (t ? t.toLowerCase() : NO_TAG);
+  function tagColor(t) {
+    if (!t) return 'transparent';
+    let h = 0;
+    for (const c of t.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return TAG_COLORS[h % TAG_COLORS.length];
+  }
+  const loadSet = (k) => { try { return new Set(JSON.parse(localStorage.getItem(k)) || []); } catch { return new Set(); } };
+  let hiddenTags = loadSet('cg-hidden-tags');
+  let hiddenMachines = loadSet('cg-hidden-machines');
+  let machines = []; // [[key, name]]
+  let hiddenIds = loadSet('cg-hidden-ids');
+  const saveHidden = () => {
+    localStorage.setItem('cg-hidden-tags', JSON.stringify([...hiddenTags]));
+    localStorage.setItem('cg-hidden-ids', JSON.stringify([...hiddenIds]));
+    localStorage.setItem('cg-hidden-machines', JSON.stringify([...hiddenMachines]));
+  };
+  function isVisible(id) {
+    const f = frames.get(id);
+    if (!f) return false;
+    return !hiddenIds.has(id) && !hiddenTags.has(tagKey(f.meta.tag)) && !hiddenMachines.has(f.meta.machineKey || 'local');
+  }
+  const shownIds = () => order.filter(isVisible);
+  const allTags = () => {
+    const seen = new Map();
+    for (const id of order) { const t = frames.get(id)?.meta.tag; if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
+    return [...seen.values()];
+  };
+  function setHidden(fn) { fn(); saveHidden(); afterVisibilityChange(); }
+  function afterVisibilityChange() {
+    const shown = shownIds();
+    if (!shown.includes(currentId)) currentId = shown[0] || null;
+    if (focusedId && !shown.includes(focusedId)) focusedId = null;
+    layout();
+    renderAttention();
+    renderTagBar();
+  }
+  const hideSession = (id) => id && setHidden(() => hiddenIds.add(id));
+  const showSession = (id) => setHidden(() => {
+    hiddenIds.delete(id);
+    const f = frames.get(id); if (f) { hiddenTags.delete(tagKey(f.meta.tag)); hiddenMachines.delete(f.meta.machineKey || 'local'); } // showing one also shows its groups
+  });
+  const toggleTag = (key) => setHidden(() => (hiddenTags.has(key) ? hiddenTags.delete(key) : hiddenTags.add(key)));
+  function onlyTag(key) { // show only this tag (handy right before sharing your screen)
+    setHidden(() => {
+      hiddenTags = new Set([NO_TAG, ...allTags().map(tagKey)].filter((k) => k !== key));
+      for (const id of [...hiddenIds]) if (tagKey(frames.get(id)?.meta.tag) === key) hiddenIds.delete(id);
+    });
+  }
+  const showAll = () => setHidden(() => { hiddenTags.clear(); hiddenIds.clear(); hiddenMachines.clear(); });
+  const toggleMachine = (key) => setHidden(() => (hiddenMachines.has(key) ? hiddenMachines.delete(key) : hiddenMachines.add(key)));
+
+  // ---------- split-pane layout (rows of frames, sizes as fractions) ----------
+  // rows: [{ h, items: [{ id, w }] }]   — saved per window in localStorage
+  // A separate layout is remembered for each "what's hidden" combination,
+  // so hiding/showing terminals never scrambles your normal layout.
+  let rowsMap = {};
+  try { rowsMap = JSON.parse(localStorage.getItem('cg-rows-map')) || {}; } catch { rowsMap = {}; }
+  if (!rowsMap['']) { try { const legacy = JSON.parse(localStorage.getItem('cg-rows')); if (legacy) rowsMap[''] = legacy; } catch {} }
+  let rowsKey = '';
+  let rows = rowsMap[''] || [];
+  function useRowsFor(key) {
+    if (key === rowsKey) return;
+    rowsMap[rowsKey] = rows;
+    rowsKey = key;
+    rows = rowsMap[key] || [];
+    rowsSig = '';
+  }
+  const saveRows = () => {
+    rowsMap[rowsKey] = rows;
+    const keys = Object.keys(rowsMap);
+    if (keys.length > 15) for (const k of keys.slice(0, keys.length - 15)) if (k !== '' && k !== rowsKey) delete rowsMap[k];
+    localStorage.setItem('cg-rows-map', JSON.stringify(rowsMap));
+  };
+
+  function defaultRows(ids) {
+    const n = ids.length;
+    const cols = n <= 3 ? Math.max(1, n) : Math.ceil(Math.sqrt(n));
+    const out = [];
+    for (let i = 0; i < n; i += cols) out.push({ h: 1, items: ids.slice(i, i + cols).map((id) => ({ id, w: 1 })) });
+    return normalize(out);
+  }
+  function normalize(rs) {
+    rs = rs.filter((r) => r.items.length);
+    const th = rs.reduce((a, r) => a + r.h, 0) || 1;
+    for (const r of rs) {
+      r.h /= th;
+      const tw = r.items.reduce((a, it) => a + it.w, 0) || 1;
+      for (const it of r.items) it.w /= tw;
+    }
+    return rs;
+  }
+  // keep rows in sync with the list of sessions
+  let gotList = false;
+  function reconcileRows() {
+    if (!gotList) return; // wait for the server's session list before touching the saved layout
+    const shown = shownIds();
+    const ids = new Set(shown);
+    for (const r of rows) r.items = r.items.filter((it) => ids.has(it.id));
+    rows = rows.filter((r) => r.items.length);
+    const placed = new Set(rows.flatMap((r) => r.items.map((it) => it.id)));
+    const missing = shown.filter((id) => !placed.has(id));
+    if (!rows.length) { rows = defaultRows(shown); saveRows(); return; }
+    const maxPerRow = Math.max(2, Math.ceil(Math.sqrt(shown.length)));
+    for (const id of missing) {
+      let r = rows.slice().sort((a, b) => a.items.length - b.items.length)[0];
+      if (!r || r.items.length >= maxPerRow) { r = { h: 1 / Math.max(1, rows.length), items: [] }; rows.push(r); }
+      r.items.push({ id, w: 1 / Math.max(1, r.items.length) });
+    }
+    rows = normalize(rows);
+    // slots always follow the session order (numbers 1,2,3… read left→right, top→bottom)
+    const flat = rows.flatMap((r) => r.items.map((it) => it.id));
+    if (flat.join() !== shown.join()) { let i = 0; for (const r of rows) for (const it of r.items) it.id = shown[i++]; rowsSig = ''; }
+    saveRows();
+  }
+  const flatIds = () => rows.flatMap((r) => r.items.map((it) => it.id));
+  // put a new order of the *visible* sessions back into the full list (hidden ones keep their places)
+  function mergeOrder(visibleIds) {
+    const it = visibleIds[Symbol.iterator]();
+    return order.map((id) => (isVisible(id) ? it.next().value || id : id));
+  }
+  // saved layouts for other "hidden" combinations follow the new order too (same slots, new order)
+  function resortOtherLayouts(full) {
+    for (const [k, rs] of Object.entries(rowsMap)) {
+      if (k === rowsKey || !Array.isArray(rs)) continue;
+      const ids = rs.flatMap((r) => r.items.map((it) => it.id)).sort((a, b) => full.indexOf(a) - full.indexOf(b));
+      let i = 0;
+      for (const r of rs) for (const it of r.items) it.id = ids[i++];
+    }
+  }
+  function syncServerOrder() {
+    const full = mergeOrder(flatIds());
+    if (full.join() !== order.join()) { order = full; resortOtherLayouts(full); saveRows(); send({ t: 'setOrder', ids: full }); }
+  }
+  function commitOrder(full) {
+    const vis = full.filter(isVisible);
+    let k = 0;
+    for (const r of rows) for (const it of r.items) it.id = vis[k++];
+    resortOtherLayouts(full);
+    saveRows();
+    if (full.join() !== order.join()) send({ t: 'setOrder', ids: full });
+    order = full.slice();
+    rowsSig = '';
+    layout();
+  }
+  // reorder so each tag's terminals sit together (order of first appearance, untagged last)
+  function groupByTag() {
+    const tags = allTags().map(tagKey);
+    const rank = (id) => { const k = tagKey(frames.get(id)?.meta.tag); const i = tags.indexOf(k); return i < 0 ? tags.length : i; };
+    const full = order.map((id, i) => [id, rank(id), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
+    commitOrder(full);
+    toast('Grouped by tag');
+  }
+
+  let rowsSig = '';
+  function renderRows() {
+    const sig = rows.map((r) => r.items.map((it) => it.id).join(',')).join('|') + '#' + frames.size;
+    if (sig === rowsSig) { // same structure: only update sizes
+      [...grid.querySelectorAll(':scope > .row')].forEach((rowEl, ri) => {
+        const r = rows[ri]; if (!r) return;
+        rowEl.style.flex = `${r.h} 1 0`;
+        r.items.forEach((it) => { const f = frames.get(it.id); if (f) f.el.style.flex = `${it.w} 1 0`; });
+      });
+      return;
+    }
+    rowsSig = sig;
+    const active = document.activeElement;
+    // detach frames, rebuild row containers + gutters, reattach frames
+    for (const f of frames.values()) f.el.remove();
+    grid.innerHTML = '';
+    for (const f of frames.values()) if (!isVisible(f.id)) stash.appendChild(f.el); // hidden: kept alive, off screen
+    rows.forEach((r, ri) => {
+      if (ri > 0) grid.appendChild(gutter('row', ri));
+      const rowEl = document.createElement('div');
+      rowEl.className = 'row';
+      rowEl.style.flex = `${r.h} 1 0`;
+      r.items.forEach((it, ii) => {
+        if (ii > 0) rowEl.appendChild(gutter('col', ri, ii));
+        const f = frames.get(it.id);
+        if (!f) return;
+        f.el.style.flex = `${it.w} 1 0`;
+        rowEl.appendChild(f.el);
+      });
+      grid.appendChild(rowEl);
+    });
+    if (active && active !== document.body && document.contains(active)) active.focus();
+  }
+
+  // drag the gap between two frames (or two rows) to resize
+  function gutter(kind, ri, ii) {
+    const g = document.createElement('div');
+    g.className = `gutter g-${kind}`;
+    g.title = 'Drag to resize · double-click to make equal';
+    g.addEventListener('dblclick', () => {
+      if (kind === 'row') rows.forEach((r) => (r.h = 1));
+      else rows[ri].items.forEach((it) => (it.w = 1));
+      rows = normalize(rows); saveRows(); layout();
+    });
+    g.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      g.classList.add('active');
+      const A = kind === 'row' ? rows[ri - 1] : rows[ri].items[ii - 1];
+      const B = kind === 'row' ? rows[ri] : rows[ri].items[ii];
+      const key = kind === 'row' ? 'h' : 'w';
+      const prevEl = g.previousElementSibling, nextEl = g.nextElementSibling;
+      const a0 = A[key], b0 = B[key];
+      const pxA = kind === 'row' ? prevEl.offsetHeight : prevEl.offsetWidth;
+      const pxB = kind === 'row' ? nextEl.offsetHeight : nextEl.offsetWidth;
+      const start = kind === 'row' ? e.clientY : e.clientX;
+      const move = (ev) => {
+        const d = (kind === 'row' ? ev.clientY : ev.clientX) - start;
+        const total = pxA + pxB, sum = a0 + b0;
+        const na = clamp(pxA + d, 80, total - 80);
+        A[key] = (na / total) * sum;
+        B[key] = sum - A[key];
+        prevEl.style.flex = `${A[key]} 1 0`;
+        nextEl.style.flex = `${B[key]} 1 0`;
+      };
+      const up = () => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.classList.remove('active');
+        saveRows();
+        frames.forEach(refit);
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+    });
+    return g;
+  }
+
+  // drag a frame's header onto another frame:
+  //   left / right edge → put it beside, bottom edge → new row below, middle → swap
+  function dropZone(el, e) {
+    const r = el.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    if (y > 0.75) return 'bottom';
+    if (x < 0.25) return 'left';
+    if (x > 0.75) return 'right';
+    return 'center';
+  }
+  function makeFrameDraggable(el, id) {
+    const head = el.querySelector('.fhead');
+    head.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/cg-id', id); e.dataTransfer.effectAllowed = 'move'; document.body.classList.add('dragging'); });
+    head.addEventListener('dragend', () => document.body.classList.remove('dragging'));
+    el.addEventListener('dragover', (e) => {
+      if (isFileDrag(e)) { // files from Finder → type their paths into this terminal
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        el.dataset.drop = 'files';
+        return;
+      }
+      if (!e.dataTransfer.types.includes('text/cg-id')) return;
+      e.preventDefault();
+      el.dataset.drop = dropZone(el, e);
+    });
+    el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) delete el.dataset.drop; });
+    el.addEventListener('drop', (e) => {
+      if (isFileDrag(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        delete el.dataset.drop;
+        dropFiles(id, e.dataTransfer.files);
+        return;
+      }
+      const zone = el.dataset.drop; delete el.dataset.drop;
+      document.body.classList.remove('dragging');
+      const from = e.dataTransfer.getData('text/cg-id');
+      if (!from || from === id) return;
+      e.preventDefault();
+      placeFrame(from, id, zone || 'center');
+    });
+  }
+  // ---------- drop files from Finder into a terminal ----------
+  const isFileDrag = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !e.dataTransfer.types.includes('text/cg-id');
+  // escape like Terminal.app does: /My Folder/a.png → /My\ Folder/a.png
+  const shellEscape = (p) => p.replace(/([^A-Za-z0-9_\-.,:\/@+=%])/g, '\\$1');
+  function dropFiles(id, fileList) {
+    const f = frames.get(id);
+    if (!f) return;
+    const paths = [...fileList].map((file) => native?.pathForFile?.(file) || '').filter(Boolean);
+    if (!paths.length) {
+      toast(native ? 'Could not read the dropped file path.' : 'Dropping files works in the Mac app.', true);
+      return;
+    }
+    f.term.paste(paths.map(shellEscape).join(' ') + ' ');
+    focusFrame(id);
+  }
+  // dropping a file anywhere else must not navigate away from the app
+  window.addEventListener('dragover', (e) => { if (isFileDrag(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (isFileDrag(e)) e.preventDefault(); });
+
+  function locate(id) {
+    for (let ri = 0; ri < rows.length; ri++) {
+      const ii = rows[ri].items.findIndex((it) => it.id === id);
+      if (ii >= 0) return { ri, ii };
+    }
+    return null;
+  }
+  function placeFrame(from, to, zone) {
+    const a = locate(from), b = locate(to);
+    if (!a || !b) return;
+    if (zone === 'center') {
+      const A = rows[a.ri].items[a.ii], B = rows[b.ri].items[b.ii];
+      [A.id, B.id] = [B.id, A.id];
+    } else {
+      const [moved] = rows[a.ri].items.splice(a.ii, 1);
+      const nb = locate(to);
+      if (zone === 'bottom') {
+        rows.splice(nb.ri + 1, 0, { h: rows[nb.ri].h, items: [{ id: moved.id, w: 1 }] });
+      } else {
+        const row = rows[nb.ri];
+        moved.w = 1 / Math.max(1, row.items.length);
+        row.items.splice(nb.ii + (zone === 'right' ? 1 : 0), 0, moved);
+      }
+    }
+    rows = normalize(rows);
+    saveRows();
+    syncServerOrder();
+    layout();
+  }
+  // reorder from the focus-mode tab strip
+  // ---------- reorder tabs (focus mode): drag like browser tabs ----------
+  // The grid keeps its shape; sessions just fill the slots in the new order.
+  function applyOrder(visibleIds) { commitOrder(mergeOrder(visibleIds)); }
+  function moveInOrder(from, to, after) {
+    const ids = flatIds().filter((x) => x !== from);
+    let i = ids.indexOf(to);
+    if (i < 0) return;
+    ids.splice(after ? i + 1 : i, 0, from);
+    if (ids.join() !== flatIds().join()) applyOrder(ids);
+  }
+  function moveCurrent(d) { // ⌘⇧← / ⌘⇧→
+    const id = view === 'focus' ? currentId : (focusedId || currentId);
+    const ids = flatIds();
+    const i = ids.indexOf(id), j = i + d;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    applyOrder(ids);
+    frames.get(id)?.term.focus();
+  }
+  let tabDrag = null;
+  function makeTabDraggable(t, id) {
+    t.addEventListener('dragstart', (e) => {
+      tabDrag = id;
+      e.dataTransfer.setData('text/cg-id', id);
+      e.dataTransfer.effectAllowed = 'move';
+      t.classList.add('dragging');
+    });
+    t.addEventListener('dragend', () => {
+      tabDrag = null;
+      tablist.querySelectorAll('.tab').forEach((x) => x.classList.remove('dragging', 'drop-before', 'drop-after'));
+      renderTabs();
+    });
+    t.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes('text/cg-id')) return;
+      e.preventDefault();
+      const r = t.getBoundingClientRect();
+      const after = e.clientX > r.left + r.width / 2;
+      t.classList.toggle('drop-after', after);
+      t.classList.toggle('drop-before', !after);
+    });
+    t.addEventListener('dragleave', () => t.classList.remove('drop-before', 'drop-after'));
+    t.addEventListener('drop', (e) => {
+      const after = t.classList.contains('drop-after');
+      t.classList.remove('drop-before', 'drop-after');
+      const from = e.dataTransfer.getData('text/cg-id') || tabDrag;
+      tabDrag = null;
+      if (from && from !== id) { e.preventDefault(); moveInOrder(from, id, after); }
+    });
+  }
+
+  // rename in place: Enter saves, Esc cancels
+  function startRename(f, nameEl) {
+    if (!nameEl || nameEl.querySelector('input')) return;
+    const input = document.createElement('input');
+    input.className = 'rename';
+    input.value = f.meta.name;
+    input.size = Math.max(8, f.meta.name.length + 2);
+    nameEl.textContent = '';
+    nameEl.appendChild(input);
+    const head = nameEl.closest('[draggable]');
+    if (head) head.draggable = false;
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      if (head) head.draggable = true;
+      nameEl.textContent = save && v ? v : f.meta.name;
+      if (save && v && v !== f.meta.name) send({ t: 'rename', id: f.id, name: v });
+      setTimeout(renderTabs, 0);
+      if (view === 'focus' || f.id === focusedId) f.term.focus();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('input', () => { input.size = Math.max(8, input.value.length + 2); });
+    input.addEventListener('blur', () => finish(true));
+    ['click', 'dblclick', 'mousedown'].forEach((ev) => input.addEventListener(ev, (e) => e.stopPropagation()));
+  }
+
+  function paintTag(f) {
+    const t = f.meta.tag || '';
+    const el = f.el.querySelector('.ftag');
+    if (el.querySelector('input')) return;
+    el.textContent = t || '+ tag';
+    el.classList.toggle('empty', !t);
+    el.style.setProperty('--tagc', tagColor(t));
+    f.el.style.setProperty('--tagc', t ? tagColor(t) : 'transparent');
+    f.el.classList.toggle('has-tag', !!t);
+  }
+  // edit a tag in place (suggests existing tags); empty = remove the tag
+  function startTagEdit(f, el) {
+    if (!el || el.querySelector('input')) return;
+    const input = document.createElement('input');
+    input.className = 'rename tagedit';
+    input.value = f.meta.tag || '';
+    input.placeholder = 'tag';
+    input.setAttribute('list', 'tag-list');
+    input.size = Math.max(8, input.value.length + 2);
+    el.textContent = '';
+    el.appendChild(input);
+    const head = el.closest('[draggable]');
+    if (head) head.draggable = false;
+    input.focus(); input.select();
+    let done = false;
+    const finish = (save) => {
+      if (done) return; done = true;
+      if (head) head.draggable = true;
+      const v = input.value.replace(/\s+/g, ' ').trim();
+      input.remove();
+      if (save && v !== (f.meta.tag || '')) { send({ t: 'setTag', id: f.id, tag: v }); f.meta.tag = v; if (v) localStorage.setItem('cg-last-tag', v); }
+      paintTag(f);
+      f.term.focus();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('input', () => { input.size = Math.max(8, input.value.length + 2); });
+    input.addEventListener('blur', () => finish(true));
+    ['click', 'dblclick', 'mousedown'].forEach((ev) => input.addEventListener(ev, (e) => e.stopPropagation()));
+  }
+
+  // bar under the top bar: one chip per tag (click = hide/show, ⌥-click = show only this tag)
+  function renderTagBar() {
+    const bar = document.getElementById('tagbar');
+    const list = document.getElementById('taglist');
+    const tags = allTags();
+    const hiddenCount = order.filter((id) => !isVisible(id)).length;
+    document.getElementById('tag-list').innerHTML = tags.map((t) => `<option value="${esc(t)}">`).join('');
+    const show = tags.length > 0 || hiddenCount > 0 || machines.length > 1;
+    bar.hidden = !show;
+    document.body.classList.toggle('has-tagbar', show);
+    list.innerHTML = '';
+    if (machines.length > 1) {
+      for (const [key, name] of machines) {
+        const n = order.filter((id) => (frames.get(id)?.meta.machineKey || 'local') === key).length;
+        const offline = order.some((id) => (frames.get(id)?.meta.machineKey || 'local') === key && frames.get(id)?.meta.offline);
+        const c = document.createElement('button');
+        c.className = 'tagchip machine' + (hiddenMachines.has(key) ? ' off' : '') + (offline ? ' is-offline' : '');
+        c.innerHTML = `<span></span><em>${n}</em>`;
+        c.querySelector('span').textContent = `💻 ${name || 'This Mac'}${offline ? ' (offline)' : ''}`;
+        c.title = hiddenMachines.has(key) ? 'Hidden — click to show' : 'Click to hide this machine’s terminals';
+        c.onclick = () => toggleMachine(key);
+        list.appendChild(c);
+      }
+      const sep = document.createElement('span'); sep.className = 'tagsep'; list.appendChild(sep);
+    }
+    const entries = tags.map((t) => [t, tagKey(t)]);
+    const untagged = order.filter((id) => !frames.get(id)?.meta.tag).length;
+    if (tags.length && untagged) entries.push(['no tag', NO_TAG]);
+    for (const [label, key] of entries) {
+      const n = order.filter((id) => tagKey(frames.get(id)?.meta.tag) === key).length;
+      const c = document.createElement('button');
+      c.className = 'tagchip' + (hiddenTags.has(key) ? ' off' : '');
+      c.style.setProperty('--tagc', key === NO_TAG ? 'var(--muted)' : tagColor(label));
+      c.innerHTML = `<i></i><span></span><em>${n}</em>`;
+      c.querySelector('span').textContent = label;
+      c.title = hiddenTags.has(key)
+        ? `"${label}" is hidden — click to show`
+        : `Click to hide "${label}" · ⌥-click to show ONLY "${label}" (before sharing your screen)`;
+      c.onclick = (e) => (e.altKey ? onlyTag(key) : toggleTag(key));
+      list.appendChild(c);
+    }
+    const g = document.getElementById('btn-group');
+    g.hidden = tags.length < 2;
+    const h = document.getElementById('btn-hidden');
+    h.hidden = hiddenCount === 0;
+    h.textContent = `🙈 ${hiddenCount} hidden`;
+    requestAnimationFrame(() => frames.forEach(refit));
+  }
+
+  // list of hidden terminals (opened only when you click it)
+  function openHiddenMenu() {
+    closeHiddenMenu();
+    const hidden = order.filter((id) => !isVisible(id));
+    if (!hidden.length) return;
+    const m = document.createElement('div');
+    m.id = 'hidden-menu';
+    m.innerHTML = '<div class="hm-title">Hidden terminals</div>';
+    for (const id of hidden) {
+      const f = frames.get(id);
+      const row = document.createElement('div');
+      row.className = `hm-row s-${f.meta.status}`;
+      row.innerHTML = '<span class="dot"></span><span class="hm-tag"></span><b></b><button>Show</button>';
+      row.querySelector('b').textContent = f.meta.name;
+      const tg = row.querySelector('.hm-tag');
+      if (f.meta.tag) { tg.textContent = f.meta.tag; tg.style.setProperty('--tagc', tagColor(f.meta.tag)); } else tg.remove();
+      row.querySelector('button').onclick = () => { closeHiddenMenu(); showSession(id); focusFrame(id); };
+      m.appendChild(row);
+    }
+    const all = document.createElement('button');
+    all.className = 'primary hm-all';
+    all.textContent = 'Show all';
+    all.onclick = () => { closeHiddenMenu(); showAll(); };
+    m.appendChild(all);
+    document.body.appendChild(m);
+    const r = document.getElementById('btn-hidden').getBoundingClientRect();
+    const anchor = r.width ? r : attention.getBoundingClientRect();
+    m.style.top = `${anchor.bottom + 6}px`;
+    m.style.left = `${Math.max(8, Math.min(window.innerWidth - m.offsetWidth - 8, anchor.right - m.offsetWidth))}px`;
+    setTimeout(() => document.addEventListener('mousedown', outsideClose), 0);
+  }
+  function outsideClose(e) { if (!e.target.closest('#hidden-menu')) closeHiddenMenu(); }
+  function closeHiddenMenu() { document.getElementById('hidden-menu')?.remove(); document.removeEventListener('mousedown', outsideClose); }
+  function currentSessionId() { return view === 'focus' ? currentId : (focusedId || currentId); }
+
+  // ---------- Mac: connect to a hub ----------
+  function paintHubState(st) {
+    const b = document.getElementById('btn-hub');
+    if (!b) return;
+    const label = { connected: '☁ Hub', connecting: '☁ …', disconnected: '☁ offline', error: '☁ offline', rejected: '☁ ✗', off: '☁ Hub' }[st.state] || '☁ Hub';
+    b.textContent = label;
+    b.className = `hub-${st.state}`;
+    b.title = st.state === 'connected' ? `Connected to ${st.url}` : st.state === 'off' ? 'Connect this Mac to your hub' : `${st.url || ''} — ${st.error || st.state}`;
+    const s = document.getElementById('hub-status');
+    if (s) s.textContent = st.state === 'connected' ? `✓ Connected to ${st.url}` : st.state === 'off' ? 'Not connected' : `${st.state}${st.error ? ' — ' + st.error : ''}`;
+  }
+  async function openHubDialog() {
+    const d = document.getElementById('hub-dialog');
+    const st = await api('hub-config', {});
+    d.querySelector('[name=url]').value = st.url || '';
+    d.querySelector('[name=name]').value = st.name || '';
+    d.querySelector('[name=token]').value = '';
+    paintHubState(st);
+    d.showModal();
+  }
+  async function saveHub(e) {
+    e.preventDefault();
+    const d = document.getElementById('hub-dialog');
+    const body = { url: d.querySelector('[name=url]').value.trim(), token: d.querySelector('[name=token]').value.trim(), name: d.querySelector('[name=name]').value.trim() };
+    const r = await fetch(`/api/hub-config?token=${encodeURIComponent(TOKEN)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(j.error || 'Could not save', true);
+    toast('Connecting to the hub…');
+  }
+  async function disconnectHub() {
+    if (!ask('Disconnect this Mac from the hub? Its sessions keep running here.')) return;
+    await fetch(`/api/hub-config?token=${encodeURIComponent(TOKEN)}`, { method: 'DELETE' });
+    document.getElementById('hub-dialog').close();
+  }
+
+  // ---------- hub: paired machines ----------
+  async function openMachines() {
+    const d = document.getElementById('machines-dialog');
+    await renderMachines();
+    document.getElementById('pair-result').hidden = true;
+    d.showModal();
+  }
+  async function renderMachines() {
+    const { machines: list = [], hub = '' } = await api('machines', {});
+    const box = document.getElementById('machines-list');
+    box.innerHTML = `<div class="mrow"><b>💻 ${esc(hub || 'Server')}</b><span class="ok">this server</span></div>` + (list.length ? '' : '<p class="note">No Macs paired yet.</p>');
+    for (const m of list) {
+      const row = document.createElement('div');
+      row.className = 'mrow';
+      row.innerHTML = `<b></b><span class="${m.online ? 'ok' : 'off'}">${m.online ? `online · ${m.sessions} sessions` : 'offline'}</span><button>Remove</button>`;
+      row.querySelector('b').textContent = `💻 ${m.name}`;
+      row.querySelector('button').onclick = async () => {
+        if (!ask(`Remove "${m.name}"? It will be disconnected and its pairing code stops working.`)) return;
+        await fetch(`/api/machines?key=${encodeURIComponent(m.key)}`, { method: 'DELETE' });
+        renderMachines();
+      };
+      box.appendChild(row);
+    }
+  }
+  async function pairNew(e) {
+    e.preventDefault();
+    const name = document.getElementById('pair-name').value.trim() || 'Mac';
+    const r = await fetch('/api/machines', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const j = await r.json();
+    document.getElementById('pair-url').textContent = j.url;
+    document.getElementById('pair-code').textContent = j.token;
+    document.getElementById('pair-result').hidden = false;
+    renderMachines();
+  }
+
+  function toast(msg, error) {
+    const t = document.createElement('div');
+    t.className = 'toast' + (error ? ' error' : '');
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 4000);
+  }
+
+  // open web links in your normal browser (only http/https, never local files or apps)
+  function openLink(uri) {
+    if (!/^https?:\/\//i.test(uri)) return;
+    if (native) native.openExternal(uri);
+    else window.open(uri, '_blank', 'noopener');
+  }
+
+  function markDone(id) { if (id) send({ t: 'ack', id }); }
+  function markAllDone() { send({ t: 'ack', all: true }); }
+
+  function refit(f) {
+    if (!f.el.isConnected || f.el.offsetParent === null || f.el.parentElement === stash) return;
+    try { f.fit.fit(); } catch { return; }
+    const size = `${f.term.cols}x${f.term.rows}`;
+    if (size !== f.lastSize) {
+      f.lastSize = size;
+      f.meta.cols = f.term.cols; f.meta.rows = f.term.rows;
+      send({ t: 'resize', id: f.id, cols: f.term.cols, rows: f.term.rows });
+    }
+  }
+
+  // Several screens can show the same terminal (Mac + iPad). The one you type in decides its size.
+  function claimSize(f) {
+    if (!f || f.el.parentElement === stash) return;
+    if (f.meta.cols !== f.term.cols || f.meta.rows !== f.term.rows) {
+      f.meta.cols = f.term.cols; f.meta.rows = f.term.rows;
+      send({ t: 'resize', id: f.id, cols: f.term.cols, rows: f.term.rows });
+    }
+  }
+
+  function removeFrame(id) {
+    const f = frames.get(id);
+    if (!f) return;
+    f.term.dispose();
+    f.el.remove();
+    frames.delete(id);
+    order = order.filter((x) => x !== id);
+    if (focusedId === id) focusedId = null;
+    if (currentId === id) currentId = shownIds()[0] || null;
+    layout();
+    renderAttention();
+    renderTagBar();
+  }
+
+  function layout() {
+    const n = order.length;
+    const shown = shownIds();
+    document.getElementById('empty').hidden = n > 0;
+    document.getElementById('all-hidden').hidden = !(n > 0 && shown.length === 0);
+    useRowsFor([...order.filter((id) => !isVisible(id))].sort().join(','));
+    document.body.classList.toggle('view-focus', view === 'focus');
+    tabsBar.hidden = view !== 'focus';
+    document.querySelectorAll('#view-switch button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    reconcileRows();
+    renderRows();
+    for (const f of frames.values()) f.el.classList.toggle('current', f.id === currentId);
+    shown.forEach((id, i) => { frames.get(id).el.querySelector('.num').textContent = i < 9 ? String(i + 1) : ''; });
+    renderTabs();
+    requestAnimationFrame(() => frames.forEach(refit));
+  }
+
+  function setView(v) {
+    view = v;
+    localStorage.setItem('cg-view', v);
+    layout();
+    const f = frames.get(view === 'focus' ? currentId : (focusedId || currentId));
+    if (f) { f.term.focus(); f.el.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  function setFocused(id) {
+    focusedId = id;
+    if (view === 'grid') { currentId = id; localStorage.setItem('cg-current', id); }
+    for (const f of frames.values()) f.el.classList.toggle('focused', f.id === id);
+  }
+
+  // show a frame: in focus mode it slides in, in grid mode it gets keyboard focus
+  function focusFrame(id, dir) {
+    const f = frames.get(id);
+    if (!f) return;
+    if (!isVisible(id)) { showSession(id); }
+    if (view === 'focus' && currentId !== id) {
+      const vis = shownIds();
+      const from = vis.indexOf(currentId), to = vis.indexOf(id);
+      currentId = id;
+      localStorage.setItem('cg-current', id);
+      layout();
+      const cls = (dir || (to > from ? 1 : -1)) > 0 ? 'slide-next' : 'slide-prev';
+      f.el.classList.remove('slide-next', 'slide-prev');
+      void f.el.offsetWidth;
+      f.el.classList.add(cls);
+      setTimeout(() => f.el.classList.remove(cls), 260);
+    }
+    const changed = currentId !== id;
+    currentId = id;
+    f.term.focus();
+    // repaint the terminal we just showed (cheap, avoids any stale drawing)
+    requestAnimationFrame(() => { refit(f); f.term.refresh(0, f.term.rows - 1); });
+    if (view === 'grid') f.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (changed) renderTabs();
+  }
+
+  function step(d) {
+    const vis = shownIds();
+    if (!vis.length) return;
+    const base = view === 'focus' ? currentId : (focusedId || currentId);
+    const i = Math.max(0, vis.indexOf(base));
+    focusFrame(vis[(i + d + vis.length) % vis.length], d);
+  }
+
+  // ---------------- focus-mode tabs ----------------
+  function renderTabs() {
+    if (view !== 'focus') return;
+    if (tablist.querySelector('input.rename')) return; // don't redraw while renaming
+    if (tabDrag) return;                                 // …or while dragging a tab
+    tablist.innerHTML = '';
+    let prevTag = null;
+    shownIds().forEach((id, i) => {
+      const f = frames.get(id);
+      const tg = f.meta.tag || '';
+      if (allTags().length && tagKey(tg) !== prevTag) { // small label where a tag group starts
+        const g = document.createElement('span');
+        g.className = 'tabgroup';
+        g.textContent = tg || 'no tag';
+        g.style.setProperty('--tagc', tg ? tagColor(tg) : 'var(--muted)');
+        tablist.appendChild(g);
+      }
+      prevTag = tagKey(tg);
+      const t = document.createElement('div');
+      t.className = `tab s-${f.meta.status}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
+      if (tg) t.style.setProperty('--tagc', tagColor(tg));
+      t.draggable = true;
+      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span><span class="nm"></span>` +
+        (f.meta.status === 'done' ? '<span class="tack" title="Mark as done">✓</span>' : '');
+      t.querySelector('.nm').textContent = f.meta.name;
+      t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
+      t.querySelector('.tack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(id); });
+      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${f.meta.message || STATUS_LABEL[f.meta.status] || ''}`;
+      t.onclick = () => focusFrame(id);
+      makeTabDraggable(t, id);
+      tablist.appendChild(t);
+      if (id === currentId) requestAnimationFrame(() => t.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
+    });
+  }
+  document.getElementById('prev').onclick = () => step(-1);
+  document.getElementById('next').onclick = () => step(1);
+
+  // two-finger horizontal swipe (trackpad) switches terminals in focus mode
+  let swipeAcc = 0, swipeLock = 0, swipeTimer;
+  grid.addEventListener('wheel', (e) => {
+    if (view !== 'focus') return;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (Date.now() < swipeLock) return;
+    swipeAcc += e.deltaX;
+    clearTimeout(swipeTimer);
+    swipeTimer = setTimeout(() => { swipeAcc = 0; }, 180);
+    if (Math.abs(swipeAcc) > 90) {
+      step(swipeAcc > 0 ? 1 : -1);
+      swipeAcc = 0;
+      swipeLock = Date.now() + 550; // ignore trackpad inertia
+    }
+  }, { capture: true, passive: false });
+
+  // ---------------- status ----------------
+  function updateStatus(id, status, message, since, quiet) {
+    const f = frames.get(id);
+    if (!f) return;
+    const prev = f.meta.status;
+    f.meta.status = status;
+    f.meta.message = message;
+    f.meta.since = since || Date.now();
+    f.el.className = f.el.className.replace(/\bs-\w+/g, '').replace(/\s+/g, ' ').trim() + ` s-${status}`;
+    renderMsg(f);
+    renderAttention();
+    renderTabs();
+    if (!quiet && prev !== status && (status === 'needs' || status === 'done')) alertUser(f, status);
+  }
+
+  function renderMsg(f) {
+    const label = STATUS_LABEL[f.meta.status] || f.meta.status;
+    const parts = [f.meta.message || label];
+    if (f.title && f.meta.status !== 'needs') parts.push(f.title);
+    const el = f.el.querySelector('.fmsg');
+    el.textContent = parts.join(' · ');
+    el.title = el.textContent;
+  }
+
+  function renderAttention() {
+    const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && (f.meta.status === 'needs' || f.meta.status === 'done'));
+    const waiting = allWaiting.filter((f) => isVisible(f.id));
+    const hiddenWaiting = allWaiting.length - waiting.length;
+    waiting.sort((a, b) => (a.meta.status === b.meta.status ? a.meta.since - b.meta.since : a.meta.status === 'needs' ? -1 : 1));
+    attention.innerHTML = '';
+    if (!waiting.length && !hiddenWaiting) attention.innerHTML = '<span class="calm">All quiet — nothing needs you</span>';
+    for (const f of waiting) {
+      const chip = document.createElement('span');
+      chip.className = `chip ${f.meta.status}`;
+      chip.innerHTML = `<b></b><span class="txt"></span><span class="age"></span>` +
+        (f.meta.status === 'done' ? '<span class="cack" title="Mark as done">✓</span>' : '');
+      chip.querySelector('b').textContent = f.meta.name;
+      chip.querySelector('.txt').textContent = f.meta.status === 'needs' ? (f.meta.message || 'needs you') : 'your turn';
+      chip.querySelector('.age').textContent = age(f.meta.since);
+      chip.title = f.meta.message || '';
+      chip.onclick = () => focusFrame(f.id);
+      chip.querySelector('.cack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(f.id); });
+      attention.appendChild(chip);
+    }
+    if (hiddenWaiting) { // no names — safe while sharing your screen
+      const h = document.createElement('span');
+      h.className = 'chip hidden-waiting';
+      h.textContent = `🙈 ${hiddenWaiting} hidden waiting`;
+      h.title = 'Hidden terminals waiting for you — click to see the hidden list';
+      h.onclick = openHiddenMenu;
+      attention.appendChild(h);
+    }
+    if (waiting.filter((f) => f.meta.status === 'done').length > 1) {
+      const all = document.createElement('span');
+      all.className = 'chip clear';
+      all.textContent = '✓ All done';
+      all.title = 'Mark every "your turn" session as done (⌘⇧D)';
+      all.onclick = markAllDone;
+      attention.appendChild(all);
+    }
+    const needs = allWaiting.filter((f) => f.meta.status === 'needs').length;
+    document.title = needs ? `(${needs}) Claude Grid — needs you` : allWaiting.length ? `(${allWaiting.length}) Claude Grid` : 'Claude Grid';
+    native?.setBadge(needs ? String(needs) : allWaiting.length ? '•' : '');
+  }
+  setInterval(renderAttention, 30000);
+
+  // ---------------- alerts ----------------
+  let audio;
+  function beep(urgent) {
+    if (!soundOn) return;
+    try {
+      audio = audio || new AudioContext();
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.connect(g); g.connect(audio.destination);
+      o.frequency.value = urgent ? 880 : 620;
+      g.gain.setValueAtTime(0.0001, audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.15, audio.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + (urgent ? 0.35 : 0.2));
+      o.start(); o.stop(audio.currentTime + 0.4);
+    } catch {}
+  }
+  function alertUser(f, status) {
+    const visible = !document.hidden && document.hasFocus();
+    const looking = visible && (view === 'focus' ? currentId === f.id : focusedId === f.id);
+    if (looking) return;
+    beep(status === 'needs');
+    if (!visible) {
+      if (status === 'needs') native?.attention();
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const secret = !isVisible(f.id); // hidden → don't show its name or message (screen sharing)
+        const n = new Notification(secret ? `A hidden session ${status === 'needs' ? 'needs you' : 'finished'}` : `${f.meta.name}: ${status === 'needs' ? 'needs you' : 'finished'}`, {
+          body: secret ? '' : f.meta.message || '', tag: `cg-${f.id}`, silent: true,
+        });
+        n.onclick = () => { native ? native.show() : window.focus(); focusFrame(f.id); n.close(); };
+      }
+    }
+  }
+  const notifyBtn = document.getElementById('btn-notify');
+  const paintNotify = () => notifyBtn.classList.toggle('on', soundOn && 'Notification' in window && Notification.permission === 'granted');
+  notifyBtn.onclick = async () => {
+    if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+    else { soundOn = !soundOn; localStorage.setItem('cg-sound', soundOn ? 'on' : 'off'); }
+    beep(false);
+    paintNotify();
+    notifyBtn.title = `Sound ${soundOn ? 'on' : 'off'} · notifications ${'Notification' in window ? Notification.permission : 'unavailable'} (click to toggle sound)`;
+  };
+  paintNotify();
+  if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
+
+  // ---------------- shortcuts ----------------
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT'];
+  function isShortcut(e) {
+    if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
+    return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
+  }
+  function handleShortcut(e) {
+    if (!isShortcut(e)) return false;
+    if (e.code === 'Space') nextNeeding();
+    else if (e.code === 'KeyF' || e.code === 'KeyM') toggleView();
+    else if (e.code === 'KeyN') openNew();
+    else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
+    else if (e.code === 'KeyR') { const f = frames.get(view === 'focus' ? currentId : focusedId); if (f) startRename(f, f.el.querySelector('.fname')); }
+    else if (e.code === 'KeyH') hideSession(currentSessionId());
+    else if (e.code === 'KeyU') showAll();
+    else if (e.code === 'KeyT') { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); }
+    else if (e.code === 'ArrowRight') (e.altKey ? moveCurrent(1) : step(1));
+    else if (e.code === 'ArrowLeft') (e.altKey ? moveCurrent(-1) : step(-1));
+    else if (e.code.startsWith('Digit')) goTo(Number(e.code.slice(5)) - 1);
+    return true;
+  }
+  window.addEventListener('keydown', (e) => { if (handleShortcut(e)) e.preventDefault(); });
+
+  function toggleView() {
+    if (view === 'grid' && focusedId) currentId = focusedId;
+    setView(view === 'focus' ? 'grid' : 'focus');
+  }
+  function goTo(i) { const vis = shownIds(); if (vis[i]) focusFrame(vis[i]); }
+  function nextNeeding() {
+    const all = shownIds().map((id) => frames.get(id));
+    const list = all.filter((f) => f.meta.status === 'needs').concat(all.filter((f) => f.meta.status === 'done'));
+    if (!list.length) return;
+    const cur = view === 'focus' ? currentId : focusedId;
+    const i = list.findIndex((f) => f.id === cur);
+    focusFrame(list[(i + 1) % list.length].id);
+  }
+
+  // ---------- touch: key bar + swipe ----------
+  const KEYS = { esc: '\x1b', tab: '\t', stab: '\x1b[Z', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r', newline: '\x1b\r' };
+  document.getElementById('touchkeys').addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
+  document.getElementById('touchkeys').addEventListener('click', async (e) => {
+    const k = e.target.closest('button')?.dataset.k;
+    if (!k) return;
+    const f = frames.get(currentSessionId());
+    if (k === 'needing') return nextNeeding();
+    if (!f) return;
+    if (k === 'kbd') { f.term.blur(); document.activeElement?.blur(); return; }
+    if (k === 'paste') {
+      try { const t = await navigator.clipboard.readText(); if (t) f.term.paste(t); } catch { toast('Allow pasting when Safari asks, or long-press the terminal → Paste', true); }
+      return;
+    }
+    claimSize(f);
+    send({ t: 'input', id: f.id, data: KEYS[k] });
+  });
+  // swipe left/right with one finger in Focus mode to switch terminals
+  let touch0 = null;
+  grid.addEventListener('touchstart', (e) => { if (view === 'focus' && e.touches.length === 1) touch0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }; }, { passive: true });
+  // a sideways swipe belongs to Claude Grid, not to the browser's "go back" gesture
+  grid.addEventListener('touchmove', (e) => {
+    if (!touch0 || view !== 'focus' || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touch0.x, dy = e.touches[0].clientY - touch0.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) e.preventDefault();
+  }, { passive: false });
+  grid.addEventListener('touchend', (e) => {
+    if (!touch0 || view !== 'focus') return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touch0.x, dy = t.clientY - touch0.y, dt = Date.now() - touch0.t;
+    touch0 = null;
+    if (dt < 600 && Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 2) step(dx < 0 ? 1 : -1);
+  }, { passive: true });
+
+  // menu actions from the Mac app
+  native?.onAction((name, arg) => {
+    const actions = {
+      new: openNew, next: () => step(1), prev: () => step(-1), needing: nextNeeding,
+      grid: () => setView('grid'), focus: () => { if (focusedId) currentId = focusedId; setView('focus'); },
+      toggleView, goTo: () => goTo(arg), resetSizes: resetSizes,
+      done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
+      allDone: markAllDone,
+      theme: () => setTheme(arg),
+      tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
+      hide: () => hideSession(currentSessionId()),
+      showAll,
+      groupTags: groupByTag,
+      themes: openThemes,
+      moveLeft: () => moveCurrent(-1),
+      moveRight: () => moveCurrent(1),
+      fontBigger: () => { localStorage.setItem('cg-font-size', Math.min(20, fontSize() + 1)); applyTheme(); },
+      fontSmaller: () => { localStorage.setItem('cg-font-size', Math.max(10, fontSize() - 1)); applyTheme(); },
+      fontReset: () => { localStorage.setItem('cg-font-size', 12); applyTheme(); },
+      rename: () => { const f = frames.get(view === 'focus' ? currentId : (focusedId || currentId)); if (f) startRename(f, f.el.querySelector('.fname')); },
+    };
+    actions[name]?.();
+  });
+
+  document.querySelectorAll('#theme-switch button[data-theme]').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
+  document.getElementById('btn-themes').onclick = openThemes;
+  document.getElementById('font-size').addEventListener('input', (e) => {
+    localStorage.setItem('cg-font-size', e.target.value);
+    document.getElementById('font-size-val').textContent = `${e.target.value}px`;
+    applyTheme();
+  });
+  applyTheme();
+
+  document.querySelectorAll('#view-switch button').forEach((b) => (b.onclick = () => {
+    if (b.dataset.view === 'focus' && focusedId) currentId = focusedId;
+    setView(b.dataset.view);
+  }));
+  function resetSizes() { rows = defaultRows(shownIds()); saveRows(); rowsSig = ''; layout(); }
+  document.getElementById('btn-group').onclick = groupByTag;
+  // live server browser: loaded only while open (saves bandwidth on the iPad)
+  const bPanel = document.getElementById('browser-panel'), bFrame = document.getElementById('browser-frame');
+  const openBrowser = () => { bPanel.hidden = false; if (!bFrame.src) bFrame.src = '/browser.html'; };
+  const closeBrowser = () => { bPanel.hidden = true; bFrame.removeAttribute('src'); };
+  document.getElementById('btn-browser').onclick = () => (bPanel.hidden ? openBrowser() : closeBrowser());
+  document.getElementById('browser-close').onclick = closeBrowser;
+  document.getElementById('btn-hub').onclick = openHubDialog;
+  document.getElementById('hub-form').addEventListener('submit', saveHub);
+  document.getElementById('hub-disconnect').onclick = disconnectHub;
+  document.getElementById('btn-machines').onclick = openMachines;
+  document.getElementById('pair-form').addEventListener('submit', pairNew);
+  document.getElementById('pair-copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('pair-code').textContent).then(() => toast('Copied'));
+  document.querySelectorAll('dialog [data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
+  if (TOKEN) setTimeout(() => api('hub-config', {}).then((st) => paintHubState(st)), 0); // after everything below is set up
+  document.getElementById('btn-hidden').onclick = openHiddenMenu;
+  document.getElementById('btn-show-all').onclick = showAll;
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHiddenMenu(); });
+  document.getElementById('btn-reset').onclick = () => { if (ask('Reset the layout to an even grid?')) resetSizes(); };
+
+  // ---------------- new session dialog ----------------
+  const dlg = document.getElementById('new-dialog');
+  const form = document.getElementById('new-form');
+  const dirList = document.getElementById('dir-list');
+  const convWarn = document.getElementById('conv-warn');
+  let dirTimer, convTimer, convData = [];
+  const api = (p, params) => fetch(`/api/${p}?${TOKEN ? `token=${encodeURIComponent(TOKEN)}&` : ''}${new URLSearchParams(params)}`).then((r) => (r.ok ? r.json() : {}));
+
+  function openNew() {
+    form.reset();
+    const msel = form.machine;
+    msel.innerHTML = machines.filter(([k]) => !order.some((id) => frames.get(id)?.meta.machineKey === k && frames.get(id)?.meta.offline))
+      .map(([k, n]) => `<option value="${esc(k)}">${esc(n || 'This machine')}</option>`).join('');
+    if (isHub && !machines.some(([k]) => k === 'local')) msel.insertAdjacentHTML('afterbegin', `<option value="local">${esc(hubName || 'Server')}</option>`);
+    const lastM = localStorage.getItem('cg-last-machine');
+    if (lastM && [...msel.options].some((o) => o.value === lastM)) msel.value = lastM;
+    document.getElementById('machine-row').hidden = msel.options.length < 2;
+    form.tag.value = localStorage.getItem('cg-last-tag') || '';
+    convWarn.hidden = true;
+    form.conv.innerHTML = '<option value="">Start a new conversation</option>';
+    const recent = [...new Set([...frames.values()].filter((f) => (f.meta.machineKey || 'local') === (form.machine.value || 'local')).map((f) => f.meta.cwd))];
+    dirList.innerHTML = recent.map((d) => `<option value="${esc(d)}">`).join('');
+    dlg.showModal();
+    form.cwd.focus();
+  }
+  async function loadConversations() {
+    const cwd = form.cwd.value.trim().replace(/\/+$/, '');
+    if (!cwd) return;
+    const { conversations = [] } = await api('conversations', { path: cwd, machine: form.machine.value || 'local' });
+    convData = conversations;
+    form.conv.innerHTML = '<option value="">Start a new conversation</option>' + conversations.map((c) =>
+      `<option value="${esc(c.id)}">${c.open ? '● ' : ''}${esc(ago(c.mtime))} — ${esc(c.title)}</option>`).join('');
+  }
+  form.cwd.addEventListener('input', () => {
+    clearTimeout(dirTimer);
+    dirTimer = setTimeout(async () => {
+      const { dirs = [] } = await api('dirs', { path: form.cwd.value, machine: form.machine.value || 'local' });
+      dirList.innerHTML = dirs.map((d) => `<option value="${esc(d)}/">`).join('');
+    }, 120);
+    clearTimeout(convTimer);
+    convTimer = setTimeout(loadConversations, 400);
+  });
+  form.cwd.addEventListener('change', loadConversations);
+  form.conv.addEventListener('change', () => {
+    const c = convData.find((x) => x.id === form.conv.value);
+    convWarn.hidden = !(c && c.open);
+    if (form.conv.value) form.sid.value = '';
+  });
+  form.sid.addEventListener('input', () => { if (form.sid.value) form.conv.value = ''; convWarn.hidden = true; });
+  dlg.addEventListener('close', () => {
+    if (dlg.returnValue !== 'ok') return;
+    pendingFocusNew = true;
+    localStorage.setItem('cg-last-machine', form.machine.value || 'local');
+    if (form.tag.value.trim()) localStorage.setItem('cg-last-tag', form.tag.value.trim()); else localStorage.removeItem('cg-last-tag');
+    send({
+      t: 'create',
+      cwd: form.cwd.value.trim().replace(/\/+$/, '') || '~',
+      name: form.name.value.trim(),
+      mode: form.shell.checked ? 'shell' : 'claude',
+      tag: form.tag.value.trim(),
+      machine: form.machine.value || 'local',
+      resumeId: form.sid.value.trim() || form.conv.value || '',
+    });
+  });
+  document.getElementById('btn-new').onclick = openNew;
+  document.getElementById('btn-new-empty').onclick = openNew;
+
+  // ---------------- helpers ----------------
+  function ask(q) { return native?.confirm ? native.confirm(q) : confirm(q); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function shortPath(p) { return (p || '').replace(/^\/(Users|home)\/[^/]+/, '~'); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+  function age(t) {
+    const s = Math.round((Date.now() - t) / 1000);
+    if (s < 60) return 'now';
+    if (s < 3600) return `${Math.round(s / 60)}m`;
+    return `${Math.round(s / 3600)}h`;
+  }
+  function ago(t) {
+    const s = (Date.now() - t) / 1000;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+  let resizeTimer;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 80); });
+
+  layout();
+  connect();
+})();

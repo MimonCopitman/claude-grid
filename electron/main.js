@@ -1,0 +1,240 @@
+// Claude Grid — macOS app shell (Electron).
+// Runs the same server in-process and shows the UI in a native window.
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const http = require('http');
+
+app.setName('Claude Grid');
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win = null;
+let grid = null;     // server module when we host it ourselves
+let quitting = false;
+const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
+const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+const viewFile = () => path.join(app.getPath('userData'), 'view.json');
+// "This Mac" shows only local sessions; "All Machines" opens your hub in this window.
+const hubUrl = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude-grid', 'hub.json'), 'utf8')).url || null; } catch { return null; } };
+let viewMode = (() => { try { return JSON.parse(fs.readFileSync(viewFile(), 'utf8')).mode || 'local'; } catch { return 'local'; } })();
+let localUrl = null;
+let themePrefForMenu = 'auto';
+function setViewMode(mode) {
+  viewMode = mode;
+  try { fs.writeFileSync(viewFile(), JSON.stringify({ mode })); } catch {}
+  loadCurrentView();
+  buildMenu(themePrefForMenu);
+}
+function loadCurrentView() {
+  if (!win) return;
+  const hub = hubUrl();
+  if (viewMode === 'hub' && hub) win.loadURL(hub + '/');
+  else if (localUrl) win.loadURL(localUrl);
+}
+
+function isUp() {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: PORT, path: '/', timeout: 800 }, (res) => { res.resume(); resolve(true); });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+  });
+}
+
+async function serverUrl() {
+  // If Claude Grid is already running from Terminal (./start.sh), just connect to it.
+  if (await isUp()) return fs.readFileSync(path.join(os.homedir(), '.claude-grid', 'url'), 'utf8').trim();
+  grid = require('../server.js');
+  return grid.start();
+}
+
+function send(action, arg) {
+  if (!win) return;
+  showWindow();
+  win.webContents.send('action', action, arg);
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+async function createWindow() {
+  let bounds = { width: 1600, height: 1000 };
+  try { bounds = { ...bounds, ...JSON.parse(fs.readFileSync(boundsFile(), 'utf8')) }; } catch {}
+
+  win = new BrowserWindow({
+    ...bounds,
+    minWidth: 700,
+    minHeight: 450,
+    title: 'Claude Grid',
+    backgroundColor: '#0e1013',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 15 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  // links open in your normal browser
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith(`http://127.0.0.1:${PORT}`)) return;
+    const hub = hubUrl();
+    if (hub && url.startsWith(hub)) return; // your hub (login page, etc.)
+    e.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url); // never open dropped local files
+  });
+
+  win.on('focus', () => buildMenu(themePrefForMenu)); // picks up a newly connected hub
+  const saveBounds = () => { try { fs.writeFileSync(boundsFile(), JSON.stringify(win.getBounds())); } catch {} };
+  win.on('resize', saveBounds);
+  win.on('move', saveBounds);
+
+  // Closing the window keeps your sessions running (like any Mac app). Cmd+Q quits.
+  win.on('close', (e) => {
+    if (!quitting) { e.preventDefault(); win.hide(); }
+  });
+
+  // if the hub can't be reached, fall back to this Mac's own view
+  win.webContents.on('did-fail-load', (_e, code, _desc, url, isMain) => {
+    const hub = hubUrl();
+    if (isMain && hub && url.startsWith(hub) && localUrl && code !== -3) {
+      win.loadURL(localUrl);
+      dialog.showMessageBox(win, { type: 'warning', message: 'Your hub can’t be reached right now', detail: 'Showing this Mac’s sessions. Choose View → All Machines to try again.' });
+    }
+  });
+  try {
+    localUrl = await serverUrl();
+    if (viewMode === 'hub' && hubUrl()) await win.loadURL(hubUrl() + '/').catch(() => {});
+    else await win.loadURL(localUrl);
+  } catch (e) {
+    dialog.showErrorBox('Claude Grid could not start', `${e.message}\n\nIs port ${PORT} used by another app?`);
+    quitting = true;
+    app.quit();
+  }
+}
+
+function buildMenu(themePref = 'auto') {
+  themePrefForMenu = themePref;
+  const hub = hubUrl();
+  const views = [
+    { label: 'This Mac', type: 'radio', checked: viewMode !== 'hub' || !hub, accelerator: 'CmdOrCtrl+Alt+1', click: () => setViewMode('local') },
+    { label: hub ? 'All Machines (Hub)' : 'All Machines (connect to a hub first: ☁ Hub)', type: 'radio', enabled: !!hub, checked: viewMode === 'hub' && !!hub, accelerator: 'CmdOrCtrl+Alt+2', click: () => setViewMode('hub') },
+  ];
+  const appearance = [['auto', 'Auto (follow macOS)'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => ({
+    label, type: 'radio', checked: themePref === id, click: () => send('theme', id),
+  }));
+  const goTo = Array.from({ length: 9 }, (_, i) => ({
+    label: `Session ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: () => send('goTo', i),
+  }));
+  const template = [
+    { role: 'appMenu' },
+    {
+      label: 'Session',
+      submenu: [
+        { label: 'New Session…', accelerator: 'CmdOrCtrl+T', click: () => send('new') },
+        { label: 'New Session… ', accelerator: 'CmdOrCtrl+N', click: () => send('new'), visible: false },
+        { label: 'Rename Session', accelerator: 'CmdOrCtrl+R', click: () => send('rename') },
+        { label: 'Set Tag…', accelerator: 'CmdOrCtrl+Shift+T', click: () => send('tag') },
+        { label: 'Group by Tag', click: () => send('groupTags') },
+        { label: 'Hide This Session', accelerator: 'CmdOrCtrl+Shift+H', click: () => send('hide') },
+        { label: 'Show All Hidden', accelerator: 'CmdOrCtrl+Shift+U', click: () => send('showAll') },
+        { type: 'separator' },
+        { label: 'Mark as Done', accelerator: 'CmdOrCtrl+D', click: () => send('done') },
+        { label: 'Mark All as Done', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('allDone') },
+        { type: 'separator' },
+        { label: 'Jump to Next That Needs You', accelerator: 'CmdOrCtrl+J', click: () => send('needing') },
+        { label: 'Next Session', accelerator: 'CmdOrCtrl+Shift+]', click: () => send('next') },
+        { label: 'Previous Session', accelerator: 'CmdOrCtrl+Shift+[', click: () => send('prev') },
+        { label: 'Next Session ', accelerator: 'CmdOrCtrl+Alt+Right', click: () => send('next'), visible: false },
+        { label: 'Previous Session ', accelerator: 'CmdOrCtrl+Alt+Left', click: () => send('prev'), visible: false },
+        { label: 'Move Tab Left', accelerator: 'CmdOrCtrl+Shift+Left', click: () => send('moveLeft') },
+        { label: 'Move Tab Right', accelerator: 'CmdOrCtrl+Shift+Right', click: () => send('moveRight') },
+        { type: 'separator' },
+        ...goTo,
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        ...views,
+        { type: 'separator' },
+        { label: 'Grid', accelerator: 'CmdOrCtrl+G', click: () => send('grid') },
+        { label: 'Focus on One Terminal', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('focus') },
+        { label: 'Toggle Grid / Focus', accelerator: 'CmdOrCtrl+Enter', click: () => send('toggleView') },
+        { label: 'Reset Layout', click: () => send('resetSizes') },
+        { label: 'Appearance', submenu: [...appearance, { type: 'separator' }, { label: 'Themes & Text Size…', accelerator: 'CmdOrCtrl+,', click: () => send('themes') }] },
+        { type: 'separator' },
+        { label: 'Bigger Text', accelerator: 'CmdOrCtrl+=', click: () => send('fontBigger') },
+        { label: 'Bigger Text ', accelerator: 'CmdOrCtrl+Plus', click: () => send('fontBigger'), visible: false },
+        { label: 'Smaller Text', accelerator: 'CmdOrCtrl+-', click: () => send('fontSmaller') },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => send('fontReset') },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        { role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---------- bridge from the page ----------
+ipcMain.on('badge', (_e, text) => { if (app.dock) app.dock.setBadge(text || ''); });
+ipcMain.on('attention', () => { if (app.dock && (!win || !win.isFocused())) app.dock.bounce('informational'); });
+ipcMain.on('show', () => showWindow());
+ipcMain.on('theme', (_e, pref) => {
+  nativeTheme.themeSource = pref === 'light' ? 'light' : pref === 'dark' ? 'dark' : 'system';
+  buildMenu(pref);
+});
+ipcMain.on('confirm', (e, q) => {
+  const r = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['OK', 'Cancel'], defaultId: 0, cancelId: 1, message: q });
+  e.returnValue = r === 0;
+});
+ipcMain.on('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
+
+app.on('second-instance', showWindow);
+app.on('activate', showWindow); // click on the Dock icon
+
+app.on('before-quit', (e) => {
+  // make sure layout, tags shown/hidden and themes are written to disk
+  try { win && win.webContents.session.flushStorageData(); } catch {}
+  if (quitting) return;
+  if (grid) {
+    const busy = grid.summary().filter((s) => s.status === 'working' || s.status === 'needs');
+    if (busy.length) {
+      const r = dialog.showMessageBoxSync({
+        type: 'question',
+        buttons: ['Quit', 'Cancel'],
+        defaultId: 1,
+        message: `${busy.length} session${busy.length > 1 ? 's are' : ' is'} still working`,
+        detail: `${busy.map((s) => s.name).join(', ')}\n\nQuitting stops them. Next time you open Claude Grid every session comes back and resumes its conversation.`,
+      });
+      if (r === 1) { e.preventDefault(); return; }
+    }
+    grid.shutdown();
+  }
+  quitting = true;
+});
+
+app.whenReady().then(() => {
+  if (process.platform === 'darwin' && app.dock) {
+    try { app.dock.setIcon(path.join(__dirname, '..', 'build', 'icon.png')); } catch {}
+  }
+  buildMenu();
+  createWindow();
+});
+
+app.on('window-all-closed', () => { /* stay alive in the Dock */ });

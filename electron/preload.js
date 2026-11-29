@@ -1,0 +1,14 @@
+// Small, safe bridge between the page and the Mac app.
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('claudeGridNative', {
+  setBadge: (text) => ipcRenderer.send('badge', String(text || '')),
+  attention: () => ipcRenderer.send('attention'),
+  show: () => ipcRenderer.send('show'),
+  openExternal: (url) => ipcRenderer.send('open', String(url)),
+  setTheme: (pref) => ipcRenderer.send('theme', String(pref)),
+  confirm: (q) => ipcRenderer.sendSync('confirm', String(q)),
+  // full path of a file dragged in from Finder
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
+  onAction: (cb) => ipcRenderer.on('action', (_e, name, arg) => cb(name, arg)),
+});

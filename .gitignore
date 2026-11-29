@@ -1,0 +1,20 @@
+# dependencies and build output (recreated by install-app.sh / npm install)
+node_modules/
+dist/
+package-lock.json
+
+# update zips I put in this folder
+update-*.zip
+*.zip
+
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# never commit secrets (Claude Grid keeps its tokens in ~/.claude-grid, not here)
+.env
+*.pem
+
+# helper script (local only)
+push-to-github.command

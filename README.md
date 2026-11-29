@@ -1,0 +1,161 @@
+# Claude Grid
+
+A Mac app with all your Claude Code terminals in one window. Each terminal lights up when its session needs you.
+
+| Color | Meaning |
+|---|---|
+| 🟠 Orange, pulsing | **Needs you**: a permission prompt or a question from Claude |
+| 🟢 Green | **Your turn**: Claude finished |
+| 🔵 Blue, blinking dot | Working |
+| ⚪ Grey | Ready / idle |
+
+The Dock icon shows a badge with how many sessions need you. It also bounces when one needs you while you're in another app.
+
+Every frame is a real terminal (your zsh, with your `.zshrc`). Everything works the same way: `cd`, `git`, slash commands, `!` bash mode, Esc, Shift+Tab, `/resume`.
+
+## All your machines + iPad + a cloud server (Hub)
+
+Claude Grid can run on a cloud server as a **hub**. The hub:
+- runs its own Claude Code sessions, with a **browser** you can watch live (🖥 Browser)
+- shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even with a company VPN.
+- works from the **iPad** in Safari, and can be added to the Home Screen like an app. It has a touch key bar and finger swiping.
+
+Full step-by-step guide (in Hebrew): **SERVER-SETUP.md**. In short:
+1. Create an Ubuntu 24.04 (x86) server, upload this folder, run `bash server-setup.sh`.
+2. Open the address it prints, then sign in with your password.
+3. In the hub: **💻 Machines → Add a Mac**. On each Mac: **☁ Hub** → paste the address and the code.
+4. On a Mac, **View → All Machines** shows everything in the app window.
+
+When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
+
+## Install (once)
+
+You need Node.js (`brew install node`) and Claude Code. Then run:
+
+```bash
+unzip ~/Downloads/claude-grid.zip -d ~/dev/
+cd ~/dev/claude-grid
+./install-app.sh
+```
+
+This builds **Claude Grid.app** on your Mac, copies it to /Applications and opens it. You can then keep it in the Dock like any other app. Run `./install-app.sh` again whenever you get an updated version. Your sessions are kept.
+
+The browser version still works if you prefer it: `./start.sh`.
+
+## Two views
+
+**Grid**: every session at once, as split panes.
+- Drag the **gap** between two frames to resize them. Double-click a gap to make the frames equal.
+- Drag a frame's **header** onto another frame to move it:
+  - onto the **middle**: the two frames swap places
+  - onto the **left or right edge**: the frame goes beside that one
+  - onto the **bottom edge**: the frame goes on a new row below
+- **↺ Layout** resets everything to an even grid.
+
+**Focus**: one terminal fills the window, with tabs at the top.
+- **Two-finger swipe** left or right on the trackpad, or press ⌘⇧[ / ⌘⇧], to move to the previous or next terminal.
+- Click a tab to jump to it.
+- **Reorder tabs** like browser tabs: drag a tab, and an orange line shows where it will land. You can also press **⌘⇧←** or **⌘⇧→** to move the current tab left or right. The grid uses the same order: the frames keep their sizes, and the sessions fill them in the new order.
+
+Switch between the two views with ⌘↩. You can also click ⤢ on a frame or double-click its header.
+
+## Shortcuts (Mac app)
+
+| Keys | Action |
+|---|---|
+| ⌘J | Jump to the next session that needs you |
+| ⌘↩ | Grid ⇄ Focus |
+| ⌘⇧[ / ⌘⇧] | Previous / next session |
+| ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
+| ⌘1 … ⌘9 | Go to session 1–9 |
+| ⌘T | New session |
+| ⌘R | Rename the current session |
+| ⌘D | Mark as done (stop the green "your turn" highlight) |
+| ⌘⇧T | Set the tag of the current session |
+| ⌘⇧H | Hide the current session |
+| ⌘⇧U | Show all hidden sessions |
+| ⌘⇧D | Mark all as done |
+| ⇧↩ or ⌥↩ | New line inside the Claude prompt |
+| ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
+| ⌘, | Themes & text size |
+
+## Appearance and themes
+
+The switch at the top (◐ Auto · ☀ · ☾) sets the mode:
+- **Auto**: follows macOS. Your light theme is used by day and your dark theme at night, if your Mac switches automatically.
+- **☀ Light** / **☾ Dark**: always light or always dark.
+
+Click **🎨** (or **View → Appearance → Themes & Text Size…**, ⌘,) to choose your favorite **light theme** and **dark theme**:
+
+- **Light themes:** Claude Light (high contrast, best in bright sun), Paper (warm sepia, softest on the eyes), Solarized Light, Gruvbox Light, Catppuccin Latte, GitHub Light
+- **Dark themes:** Claude Dark, Nord, Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Solarized Dark, Dracula, One Dark
+
+The same window has a **text size** slider. You can also use ⌘+ / ⌘− / ⌘0.
+
+Tip: Claude Code has its own color theme. If you use a light theme here, run `/theme` inside Claude and choose a light option. Claude Grid also raises the contrast automatically for any text that would be too faint.
+
+## Tags and hiding (for screen sharing)
+
+**Tags** show which terminals belong where, for example *olah* or *private*.
+- Choose a tag in **New session**, or click the small tag label on a frame's header (⌘⇧T). Hover over a header without a tag to see **+ tag**. To remove a tag, clear it and press Enter.
+- Each tag gets its own color, on the frame and on its tab.
+- **⇅ Group by tag** puts each tag's terminals next to each other. In Focus mode the tabs are grouped under their tag names.
+
+**Hiding** keeps terminals running but takes them off the screen, which is useful before sharing your screen.
+- In the **Tags** bar, click a tag to hide or show all its terminals. **⌥-click** a tag to show **only** that tag.
+- Click **🙈** on a frame (or press ⌘⇧H) to hide just that terminal.
+- Hidden terminals disappear from the grid, the tabs and the top bar. The top bar only shows "🙈 2 hidden waiting", with no names, and notifications from hidden terminals say "A hidden session needs you" without the name or message.
+- **🙈 N hidden** opens the list of hidden terminals, where you can bring one back or **Show all** (⌘⇧U).
+- Each combination of hidden terminals has its own remembered layout, so your normal layout is still there when you show everything again.
+
+## Dropping files
+
+Drag files from Finder onto a terminal, and their paths are typed in, escaped like Terminal.app does (`My\ File.png`). Drop a screenshot or image while Claude is waiting for your message, and Claude receives it as an image.
+
+## Renaming and "mark as done"
+
+- **Rename**: double-click a name (on a frame or a Focus tab), click ✎, or press ⌘R. Type the new name and press Enter. Esc cancels.
+- **Mark as done**: when a session is green ("your turn") but you don't want to reply now, click **✓ Done** on the frame, click ✓ on its tab or top-bar chip, or press ⌘D. The highlight stops and the session leaves the top bar. A hollow green dot stays, so you still know it's waiting. **✓ All done** in the top bar clears every green session at once.
+- As soon as you send that session a new message, it goes back to normal tracking.
+
+## Sessions and conversation IDs
+
+- **New session** asks for a folder, then lists that folder's **previous Claude conversations** (newest first). You can start a new conversation, pick an old one to continue it, or **paste a session ID** (shown by `/status` in Claude Code).
+- Claude Grid remembers the session ID of every frame. When you restart a frame (↻) or reopen the app, each frame comes back in its folder and **resumes the same conversation**.
+- If you run `/clear` or `/resume` inside Claude, the grid follows the new conversation.
+- **`cd` works.** Exit Claude (`/exit` or Ctrl+D), `cd` somewhere else, and type `claude`. The frame keeps its highlighting, and the folder shown in its header updates.
+- Don't resume a conversation that is still open in another terminal. Close it there first. The picker marks conversations already open in the grid with ●.
+
+## Closing and quitting
+
+- Closing the window (⌘W or the red button) keeps every session running in the background. Click the Dock icon to bring the window back.
+- Quitting (⌘Q) stops the sessions. If any are still working, the app asks first. When you open the app again, every session comes back and resumes its conversation, **with its highlight**:
+  - green ("your turn") stays green
+  - orange ("needs you") stays orange
+  - a session that was **in the middle of a task** turns orange with "Interrupted — tell Claude to continue"
+  - sessions you marked ✓ Done stay done
+  
+  This also works if the app crashed.
+
+## How it works
+
+- Each frame runs your login shell through `node-pty` and draws it with `xterm.js`.
+- Claude starts with `--settings ~/.claude-grid/hooks-settings.json`. That file adds Claude Code **hooks** (`UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`…) that report each session's state to the app. Your own `~/.claude` settings and hooks still apply. Claude Grid never edits them.
+- Inside a frame, `claude` is a small shell function that adds these hooks. It works even if your `.zshrc` has its own `alias claude=…`.
+- Everything stays on your Mac. The internal server listens only on `127.0.0.1` and requires a random token.
+
+Settings: `CLAUDE_GRID_PORT` (default `7681`) and `CLAUDE_GRID_CMD`, for example `claude --model opus`.
+
+Saved data lives in `~/.claude-grid/`.
+
+## Limits
+
+- You can't paste images with ⌘V into a frame yet. Drag the image file onto the terminal instead.
+- If your Mac sleeps, the sessions pause.
+
+## For developers and AI agents
+
+Read **CLAUDE.md** first. It covers how the app works (hooks → statuses, the WebSocket
+protocol, hub and machines), the security rules that must not be broken, the bugs
+already fixed (and how to avoid them again), how to test without a Claude account
+(`dev/fake-claude.sh`), and how to ship an update.
