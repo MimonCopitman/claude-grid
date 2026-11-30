@@ -247,12 +247,12 @@
       cursorBlink: true,
       allowProposedApi: true,
       theme: termTheme(),
-      linkHandler: { activate: (e, uri) => openLink(uri), allowNonHttpProtocols: false },
+      linkHandler: { activate: (e, uri) => openLink(uri, s.id), allowNonHttpProtocols: false },
       minimumContrastRatio: 4.5, // keeps text readable even if a program picks low-contrast colors
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri)));
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri, s.id)));
     // OSC 8 links: keep the last addresses for the 📄 Text & links sheet (false = xterm still handles it too)
     const links = [];
     try { term.parser.registerOscHandler(8, (d) => { const uri = d.slice(d.indexOf(';') + 1); if (/^https?:\/\//i.test(uri) && links[links.length - 1] !== uri) { links.push(uri); if (links.length > 40) links.shift(); } return false; }); } catch {}
@@ -1008,8 +1008,27 @@
   }
 
   // open web links in your normal browser (only http/https, never local files or apps)
-  function openLink(uri) {
+  // id = the session the link was printed in. "localhost" there means the computer that runs that session:
+  // for a session on the server, the link opens in the server's own Chrome (🖥 Desktop); for a session on a
+  // Mac seen from somewhere else it can't open at all (we say so instead of loading a dead page).
+  const isLocalhostLink = (uri) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?([/?#]|$)/i.test(uri);
+  async function openLink(uri, id) {
     if (!/^https?:\/\//i.test(uri)) return;
+    const f = id && frames.get(id);
+    if (isHub && f && isLocalhostLink(uri)) {
+      if ((f.meta.machineKey || 'local') === 'local') {
+        if (!document.body.classList.contains('has-browser')) return toast('This link is on the server itself, which has no browser to show it.', true);
+        try {
+          const r = await fetch('/api/browser-open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: uri }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) return toast(j.error || 'Could not open the link on the server', true);
+          toast('Opened in the server\'s Chrome');
+          openBrowser();
+        } catch { toast('Could not reach the hub to open the link', true); }
+        return;
+      }
+      if (!native) return toast(`This link only works on ${f.meta.machine || 'that Mac'} itself (it points to that computer's own localhost).`, true);
+    }
     if (native) native.openExternal(uri);
     else window.open(uri, '_blank', 'noopener');
   }
@@ -2067,7 +2086,7 @@
       try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy: select the text and use Copy', true); }
     };
     sheet('Text & links', [
-      ...urls.map((u) => ({ icon: '🔗', label: u.replace(/^https?:\/\//, ''), run: () => openLink(u) })),
+      ...urls.map((u) => ({ icon: '🔗', label: u.replace(/^https?:\/\//, ''), run: () => openLink(u, f.id) })),
       { node: copy }, { node: pre },
     ], `${f.meta.name}: ${urls.length ? urls.length + ' link' + (urls.length === 1 ? '' : 's') + ' · ' : ''}${lines.length} lines`);
     sheetEl.classList.add('wide');

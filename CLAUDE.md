@@ -120,7 +120,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    **👁 Watch only** turns clicks and keys off. The desktop (XFCE) runs as `claude`, never as the hub.
 5. Hidden terminals (screen-sharing privacy): their names/messages must not appear on
    screen — not in the top bar, tabs, or notifications ("A hidden session needs you").
-6. Links: only `http(s)` are opened, in the default browser (`openLink`). Never open
+6. Links: only `http(s)` are opened, in the default browser (`openLink`). On the hub, a **localhost** link
+   printed by a *server* session opens in the server's own Chrome (`POST /api/browser-open`: login + same origin,
+   loopback hosts only, via Chrome's DevTools port on 127.0.0.1); one from a Mac's session is not opened from
+   other devices (a toast says why). There is deliberately no proxy to a Mac's localhost. Never open
    `file://` or app URLs; dropped files must never navigate the window.
 7. No secrets in the repo (`.gitignore` covers zips, node_modules, .env). Tokens live in
    `~/.claude-grid`, not in the project folder.

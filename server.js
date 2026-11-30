@@ -54,6 +54,7 @@ const { UPLOAD_MAX } = files;   // attachments are saved by files.js, as the ses
 const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
+const CDP_PORT = Number(process.env.CLAUDE_GRID_CDP_PORT || 9222);   // the hub's always-open Chrome (cg-browser.service), localhost only
 const VNC_PORT = Number(process.env.CLAUDE_GRID_VNC_PORT || 5900);
 
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -601,6 +602,28 @@ const server = http.createServer(async (req, res) => {
     const fb = `${w - (w % 2)}x${h - (h % 2)}`;
     // xrandr also complains that the (virtual) monitor keeps its old mode; the screen itself changes, which is all we need
     execFile('xrandr', ['--fb', fb], { env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' }, timeout: 5000 }, () => json(res, 200, { ok: true, size: fb }));
+    return;
+  }
+
+  // ----- hub: open a localhost link of a server session in the server's own Chrome (🖥 Desktop) -----
+  // "localhost" in a session that runs here means this server, not the iPad that tapped the link.
+  if (url.pathname === '/api/browser-open') {
+    if (!authed || !HUB || !BROWSER) return json(res, 403, {});
+    if (req.method !== 'POST') return json(res, 405, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    let body = {}; try { body = JSON.parse(await readBody(req, 5000)); } catch {}
+    let target;
+    try { target = new URL(String(body.url || '')); } catch { return json(res, 400, { error: 'Not a link' }); }
+    // only this server's own addresses, only http(s): this is not a way to send the server's Chrome anywhere else
+    if (!/^https?:$/.test(target.protocol) || !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(target.hostname)) return json(res, 400, { error: 'Only localhost links open in the server\'s Chrome' });
+    if (target.hostname === '0.0.0.0') target.hostname = '127.0.0.1';
+    const cdp = http.request({ host: '127.0.0.1', port: CDP_PORT, method: 'PUT', path: `/json/new?${encodeURIComponent(target.href)}`, timeout: 5000 }, (r) => {
+      r.resume();
+      json(res, r.statusCode === 200 ? 200 : 502, r.statusCode === 200 ? { ok: true } : { error: 'The server\'s Chrome did not open the link' });
+    });
+    cdp.on('timeout', () => cdp.destroy(new Error('timeout')));
+    cdp.on('error', () => json(res, 502, { error: 'The server\'s Chrome is not running (systemctl restart cg-browser)' }));
+    cdp.end();
     return;
   }
 

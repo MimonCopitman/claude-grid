@@ -162,6 +162,9 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
   **Applications** menu (terminal, files, text editor) and **Chrome**, which is always open.
   Claude uses this same Chrome (through Playwright), so sites you sign in to there stay signed in for Claude.
 - Claude uses the browser automatically when you ask, for example: *"Open the site, go to the checkout page and check that the button works."*
+- A **localhost link** (for example `http://localhost:3000`) printed in a session that runs on the **Server**
+  opens in this Chrome when you tap it: localhost there means the server. (A localhost link from a session on
+  one of your Macs only works on that Mac.)
 - You can use it right away:
   - **Tap** = click · **long-press** or **two-finger tap** = right-click · **two fingers** = scroll · **pinch** = zoom the page.
   - **⌨︎ Keyboard** opens your iPad/iPhone keyboard (any language); a hardware keyboard works too (⌘ = Ctrl).
