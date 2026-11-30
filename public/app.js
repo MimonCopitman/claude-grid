@@ -1027,6 +1027,7 @@
       try { f.term.resize(c, r); } catch {}
     }
     f.term.write(data);
+    if (isTouch && f.id === currentSessionId()) scheduleChoices();
     if (f.foreign) {
       clearTimeout(f.backT);
       f.backT = setTimeout(() => {
@@ -1431,6 +1432,87 @@
     }, { passive: true, capture: true });
   }
 
+
+  // ---------- phone/iPad: answer Claude's menus with big buttons ----------
+  // Claude Code's questions (single choice, several choices) and permission prompts ("Do you want to
+  // proceed?") are numbered menus ending in a line with "Esc to cancel". Pressing a number answers:
+  // single choice and permission → picks it at once; several choices → ticks/unticks it, and → moves to
+  // the next question / the "Submit answers" page. We read the menu off the bottom of the screen and show
+  // it as buttons; nothing is sent until you tap one.
+  const choicesEl = document.getElementById('choices');
+  let choicesT = 0, choicesSig = '', choicesHiddenSig = '';
+  function scheduleChoices() { clearTimeout(choicesT); choicesT = setTimeout(renderChoices, 120); }
+  function readMenu(f) {
+    const b = f.term.buffer.active, lines = [];
+    for (let i = 0; i < f.term.rows; i++) {
+      const ln = b.getLine(b.baseY + i);
+      const t = (ln?.translateToString(true) || '').replace(/\s+$/, '');
+      if (ln?.isWrapped && lines.length) lines[lines.length - 1] += t; // a line the terminal wrapped: one line again
+      else lines.push(t);
+    }
+    // the menu ends right after the last text on screen (a short conversation leaves empty lines below)
+    let last = lines.length - 1;
+    while (last > 0 && !lines[last].trim()) last--;
+    let foot = -1;
+    for (let i = last; i >= Math.max(0, last - 6); i--) if (/Esc to cancel/.test(lines[i])) { foot = i; break; }
+    if (foot < 0) return null;
+    const opts = []; let first = -1, tabs = null;
+    for (let i = foot - 1; i >= Math.max(0, foot - 40); i--) {
+      const l = lines[i];
+      const m = l.match(/^\s*(❯\s*)?(\d{1,2})\.\s+(.*)$/);
+      if (m) { opts.unshift({ n: +m[2], label: m[3].trim(), cur: !!m[1] }); first = i; continue; }
+      if (/^\s*←.*→\s*$/.test(l)) { tabs = l.replace(/[←→]/g, '').trim().replace(/\s{2,}/g, ' · '); break; }
+      // the question itself (starts at column 0–1; options' extra lines are indented further) ends the menu
+      if (opts.length && /^ ?\S/.test(l) && !/^[─╌━\s]+$/.test(l)) break;
+    }
+    if (opts.length < 2 || opts[0].n !== 1) return null;
+    let title = '';
+    for (let i = first - 1; i >= Math.max(0, first - 4); i--) {
+      const t = lines[i].trim();
+      if (/^←.*→$/.test(t)) { tabs = t.replace(/[←→]/g, '').trim().replace(/\s{2,}/g, ' · '); break; } // several questions
+      if (t && !title && !/^[─╌━]+$/.test(t)) title = t;
+    }
+    for (const o of opts) { const c = o.label.match(/^\[([ ✔✓xX])\]\s*(.*)$/); if (c) { o.box = true; o.on = c[1] !== ' '; o.label = c[2]; } }
+    return { title, opts, tabs, multi: opts.some((o) => o.box) };
+  }
+  function renderChoices() {
+    const f = frames.get(currentSessionId());
+    const on = isTouch && f && !document.body.classList.contains('at-home') && !sheetEl.open && view === 'focus';
+    const menu = on ? readMenu(f) : null;
+    const sig = menu ? JSON.stringify(menu) : '';
+    if (!menu || sig === choicesHiddenSig) { choicesEl.hidden = true; document.body.classList.remove('has-choices'); choicesSig = ''; return; }
+    if (sig === choicesSig && !choicesEl.hidden) return;
+    choicesSig = sig;
+    choicesEl.innerHTML = '';
+    const head = document.createElement('div'); head.className = 'ch-head';
+    head.innerHTML = '<b></b><button type="button" class="ch-hide" title="Hide (show the terminal)">⌄</button>';
+    head.querySelector('b').textContent = menu.title || 'Claude is asking';
+    head.querySelector('.ch-hide').onclick = () => { choicesHiddenSig = sig; renderChoices(); };
+    choicesEl.appendChild(head);
+    if (menu.tabs) { const t = document.createElement('div'); t.className = 'ch-tabs'; t.textContent = menu.tabs; choicesEl.appendChild(t); }
+    const list = document.createElement('div'); list.className = 'ch-list';
+    for (const o of menu.opts) {
+      const btn = document.createElement('button'); btn.type = 'button';
+      btn.className = 'ch-opt' + (o.box ? ' box' : '') + (o.on ? ' on' : '') + (/^no\b/i.test(o.label) ? ' no' : '');
+      btn.innerHTML = '<span class="n"></span><span class="l"></span>';
+      btn.querySelector('.n').textContent = o.box ? (o.on ? '☑' : '☐') : o.n;
+      btn.querySelector('.l').textContent = o.label;
+      btn.onclick = () => {
+        claimSize(f); send({ t: 'input', id: f.id, data: String(o.n) });
+        if (/^type something|^chat about/i.test(o.label)) setTimeout(() => f.term.focus(), 200); // you type next
+      };
+      list.appendChild(btn);
+    }
+    choicesEl.appendChild(list);
+    const nav = document.createElement('div'); nav.className = 'ch-nav';
+    const key = (label, data, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls; b.onclick = () => { claimSize(f); send({ t: 'input', id: f.id, data }); }; nav.appendChild(b); };
+    key('Esc · cancel', '\x1b');
+    if (menu.tabs) { key('← Back', '\x1b[D'); key(menu.multi ? 'Next / Submit →' : 'Next →', '\x1b[C', 'primary'); }
+    choicesEl.appendChild(nav);
+    choicesEl.hidden = false;
+    document.body.classList.add('has-choices');
+  }
+
   // ---------- 🎤 speak instead of typing (hub with an OpenAI key) ----------
   // Tap: record. Tap again: the hub turns the recording into text (OpenAI), and the text is typed
   // into the prompt without Enter, so you can check it first.
@@ -1772,7 +1854,7 @@
     requestAnimationFrame(() => { const f = frames.get(id); if (f) refit(f); });
   }
 
-  function renderShell() { if (isTouch) { renderHome(); renderNav(); } }
+  function renderShell() { if (isTouch) { renderHome(); renderNav(); scheduleChoices(); } }
   const isWaiting = (f) => f.meta.status === 'needs' || f.meta.status === 'done';
   function renderNav() {
     if (!isPhone()) return;

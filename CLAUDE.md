@@ -171,6 +171,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   a session sized for the Mac's wide window otherwise wraps into a mess on the phone. Phone default font: 11 px.
 - Tests that restart the server: kill only the listener (`lsof -ti tcp:PORT -sTCP:LISTEN`); plain `lsof -ti`
   also kills the test browser's connection and looks like a lost login.
+- **Answer buttons (`#choices`, touch only)** are read off the screen (`readMenu`): a Claude Code menu ends with a line
+  containing "Esc to cancel" just below the last text; options are `N. label` lines above it; the question is the first
+  line at column 0–1 above them; a `← … →` row above that means several questions (tabs). Wrapped lines are joined
+  (`isWrapped`) first. Keys (checked on real Claude Code 2.1): a **digit** answers single-choice questions and permission
+  prompts at once, and ticks/unticks in several-choice ones; **→** goes to the next question / "Submit answers".
 - A `<dialog>`'s `close` event arrives *after* the next `showModal()`: when one sheet opens another, ignore
   `close` while `dialog.open` (see `sheetInput`).
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical

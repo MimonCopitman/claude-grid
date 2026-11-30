@@ -578,3 +578,29 @@ body.side #topbar .actions { margin-left: auto; }
 body.side #topbar .lbl, body.side #tagbar .hint { display: none; }
 body.side #theme-switch button[data-theme] { display: none; }
 body.side #btn-new { font-size: 18px; min-width: 44px; }
+
+/* ---------- phone/iPad: Claude's question as big buttons (#choices) ---------- */
+#choices { display: none; }
+body.touch #choices:not([hidden]) { display: flex; flex-direction: column; gap: 8px; position: fixed; z-index: 31;
+  left: var(--side-left, 0px); right: 0; bottom: calc(var(--foot-h) + env(safe-area-inset-bottom) + var(--kb, 0px));
+  max-height: 58%; overflow-y: auto; padding: 12px 12px 10px; background: var(--panel);
+  border-top: 2px solid var(--needs); box-shadow: 0 -8px 24px rgba(0,0,0,.25); border-radius: 16px 16px 0 0; }
+body.touch.kb-open #choices:not([hidden]) { bottom: calc(var(--foot-h) + var(--kb, 0px)); }
+body.side { --side-left: var(--side-w); }
+.ch-head { display: flex; align-items: flex-start; gap: 8px; }
+.ch-head b { flex: 1; font-size: 16px; line-height: 1.3; }
+.ch-head .ch-hide { border: 0; background: transparent; font-size: 20px; padding: 0 8px; color: var(--muted); min-width: 40px; min-height: 32px; }
+.ch-tabs { font-size: 12px; color: var(--muted); }
+.ch-list { display: flex; flex-direction: column; gap: 6px; }
+.ch-opt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 14px; text-align: left;
+  font-size: 16px; border-radius: 12px; background: var(--btn); border: 1px solid var(--line); }
+.ch-opt .n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--needs) 20%, var(--panel)); color: var(--needs-text); font-weight: 700; font-size: 14px; }
+.ch-opt.box .n { background: transparent; font-size: 22px; color: var(--text); }
+.ch-opt.on { border-color: var(--done); background: var(--done-soft); }
+.ch-opt .l { flex: 1; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ch-opt.no .l { color: var(--exited); }
+.ch-opt:active { background: var(--btn-hover); }
+.ch-nav { display: flex; gap: 8px; flex-wrap: wrap; }
+.ch-nav button { flex: 1; min-height: 44px; font-size: 15px; border-radius: 12px; }
+@media (min-width: 700px) { body.touch #choices:not([hidden]) { left: auto; right: 16px; width: 460px; border-radius: 16px; bottom: calc(var(--foot-h) + env(safe-area-inset-bottom) + var(--kb, 0px) + 10px); border: 1px solid var(--line); border-top: 3px solid var(--needs); } }
