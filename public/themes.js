@@ -97,7 +97,8 @@
       mode: localStorage.getItem('cg-theme') || 'auto',             // auto | light | dark
       light: localStorage.getItem('cg-theme-light') || DEFAULTS.light,
       dark: localStorage.getItem('cg-theme-dark') || DEFAULTS.dark,
-      fontSize: Number(localStorage.getItem('cg-font-size')) || 12,
+      // phones: 11 px by default so Claude's screen gets a few more columns
+      fontSize: Number(localStorage.getItem('cg-font-size')) || (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600 ? 11 : 12),
     };
   }
 

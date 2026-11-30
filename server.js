@@ -9,6 +9,7 @@
  * each frame knows when it needs you.
  */
 const http = require('http');
+const APP_VERSION = require('./package.json').version; // sent to the UI: an open page reloads itself after an update
 const https = require('https');
 const net = require('net');
 const fs = require('fs');
@@ -197,7 +198,7 @@ const uiList = () => (uiListHook ? uiListHook() : localList());
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
   const local = JSON.stringify({ t: 'list', sessions: localList() });
-  const ui = JSON.stringify({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn() });
+  const ui = JSON.stringify({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION });
   for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
 }
 
@@ -1002,7 +1003,7 @@ function connectHub() {
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
-  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn() }));
+  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION }));
   for (const id of order) {
     const s = sessions.get(id);
     ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));

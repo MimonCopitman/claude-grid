@@ -7,6 +7,7 @@
   const native = window.claudeGridNative || null; // present inside the Mac app
   const isLocalPage = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(location.host);
   let isHub = false, hubName = '';
+  let uiVersion = '';             // server version this page was loaded with (see 'list')
   let pushSub = null;            // this device's push subscription (hub only), see setupPush()
   let focusFromUrl = qs.get('focus'); // opened by tapping a notification
   if (native) {
@@ -148,6 +149,12 @@
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data);
       if (m.t === 'list') {
+        // The server was updated while this page stayed open (an iPhone/iPad home-screen app resumes
+        // the old page instead of reloading it): load the new version once.
+        if (m.version) {
+          if (!uiVersion) uiVersion = m.version;
+          else if (m.version !== uiVersion) { location.reload(); return; }
+        }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
         if (isHub) setupPush();
@@ -1077,7 +1084,9 @@
     const typing = document.activeElement?.classList.contains('xterm-helper-textarea');
     if (!isPhone() || typing) f.term.focus();
     // repaint the terminal we just showed (cheap, avoids any stale drawing)
-    requestAnimationFrame(() => { refit(f); f.term.refresh(0, f.term.rows - 1); });
+    // phone: opening a session = using it here, so it takes the phone's size right away (otherwise a
+    // session sized for the Mac's wide window wraps into a mess until you type)
+    requestAnimationFrame(() => { refit(f); if (isPhone()) claimSize(f); f.term.refresh(0, f.term.rows - 1); });
     if (view === 'grid') f.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (changed) renderTabs();
     renderShell();

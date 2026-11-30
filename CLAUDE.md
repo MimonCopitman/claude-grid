@@ -151,6 +151,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`body.side-over`, ☰). On phones, opening a session doesn't focus the terminal (no surprise keyboard) unless you were typing.
   Phone key bar: one row, `.tk-scroll` scrolls sideways and `.tk-pin` (🎤 ↩ ⌨︎↓) is always visible.
   Dialogs become bottom sheets on phones; inputs are 16 px on touch (smaller makes iOS zoom in).
+- **An open page reloads itself after an update**: the server sends `version` in `list`; if it differs from the
+  version the page started with, `location.reload()`. iPhone/iPad home-screen apps resume the old page instead of
+  reloading, so without this they keep showing the previous version.
+- Phones claim the terminal size when a session is **opened** (`focusFrame` → `claimSize`), not only on typing:
+  a session sized for the Mac's wide window otherwise wraps into a mess on the phone. Phone default font: 11 px.
+- Tests that restart the server: kill only the listener (`lsof -ti tcp:PORT -sTCP:LISTEN`); plain `lsof -ti`
+  also kills the test browser's connection and looks like a lost login.
 - A `<dialog>`'s `close` event arrives *after* the next `showModal()`: when one sheet opens another, ignore
   `close` while `dialog.open` (see `sheetInput`).
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical
