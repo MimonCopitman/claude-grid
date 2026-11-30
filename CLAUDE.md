@@ -174,7 +174,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - A `<dialog>`'s `close` event arrives *after* the next `showModal()`: when one sheet opens another, ignore
   `close` while `dialog.open` (see `sheetInput`).
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical
-  swipe (with momentum); it only takes over once the finger moved up/down, so taps and
+  swipe (with momentum; listeners in the **capture** phase and `touch-action: none` on `.fterm`, so neither
+  xterm's own handlers nor Safari get the finger first); it only takes over once the finger moved up/down, so taps and
   sideways swipes keep working.
 - iPad Safari draws the on-screen keyboard **over** the page (no layout resize). `visualViewport`
   sets `--kb`; the key bar sits on it (⌨︎↓ always reachable) and `#grid` shrinks by it.

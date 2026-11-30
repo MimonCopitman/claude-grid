@@ -1402,7 +1402,7 @@
       cancelAnimationFrame(raf);
       if (e.touches.length !== 1) { y0 = null; return; }
       y0 = lastY = e.touches[0].clientY; x0 = e.touches[0].clientX; lastT = performance.now(); v = 0; carry = 0; mode = null;
-    }, { passive: true });
+    }, { passive: true, capture: true }); // capture: we see the finger before xterm's own handlers (iOS)
     area.addEventListener('touchmove', (e) => {
       if (y0 === null || e.touches.length !== 1) return;
       const t = e.touches[0], dy = t.clientY - y0, dx = t.clientX - x0;
@@ -1415,7 +1415,7 @@
       const now = performance.now();
       scrollBy(lastY - t.clientY);           // finger down → back in history
       v = (lastY - t.clientY) / Math.max(1, now - lastT); lastY = t.clientY; lastT = now;
-    }, { passive: false });
+    }, { passive: false, capture: true });
     area.addEventListener('touchend', () => {
       if (mode === null && y0 !== null) claimSize(f); // a tap (not a scroll): you're using it on this screen
       if (mode !== 'scroll') { y0 = null; return; }
@@ -1428,7 +1428,7 @@
         raf = requestAnimationFrame(glide);
       };
       raf = requestAnimationFrame(glide);
-    }, { passive: true });
+    }, { passive: true, capture: true });
   }
 
   // ---------- 🎤 speak instead of typing (hub with an OpenAI key) ----------

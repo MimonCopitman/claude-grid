@@ -556,6 +556,8 @@ body.phone #browser-panel .bp-head .hint { display: none; }
   dialog { max-height: calc(100dvh - 20px); overflow: auto; }
 }
 body.touch.view-focus #grid { touch-action: pan-y; }
+/* the terminal handles every finger move itself (scroll back, swipe to switch): Safari must not pan or zoom it */
+body.touch .fterm, body.touch .fterm * { touch-action: none; }
 
 /* ---------- live server browser ---------- */
 body:not(.has-browser) .browser-only { display: none !important; }
