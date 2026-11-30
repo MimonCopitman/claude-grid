@@ -148,7 +148,7 @@
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data);
       if (m.t === 'list') {
-        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); }
+        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
         if (isHub) setupPush();
         if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => focusFrame(id), 50); } }
@@ -1372,6 +1372,54 @@
     }, { passive: true });
   }
 
+  // ---------- 🎤 speak instead of typing (hub with an OpenAI key) ----------
+  // Tap: record. Tap again: the hub turns the recording into text (OpenAI), and the text is typed
+  // into the prompt without Enter, so you can check it first.
+  let rec = null; // { mr, chunks, id, timer, started }
+  const micBtn = () => document.querySelector('#touchkeys [data-k=mic]');
+  function micLabel() {
+    const b = micBtn(); if (!b) return;
+    if (!rec) { b.classList.remove('rec'); b.textContent = '🎤'; return; }
+    const s = Math.floor((Date.now() - rec.started) / 1000);
+    b.classList.add('rec'); b.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  async function startVoice(id) {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('This browser cannot record audio.', true);
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } // asks for the microphone (first time)
+    catch { return toast('Microphone blocked. Allow it in Settings → Safari (or the app) → Microphone.', true); }
+    const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    rec = { mr, chunks: [], id, started: Date.now(), stream };
+    mr.ondataavailable = (e) => { if (e.data.size) rec?.chunks.push(e.data); };
+    mr.start(1000);
+    rec.timer = setInterval(() => { micLabel(); if (Date.now() - rec.started > 5 * 60e3) stopVoice(); }, 500); // 5 min max
+    micLabel();
+    toast('Listening… tap ■ when you are done');
+  }
+  async function stopVoice() {
+    if (!rec) return;
+    const r = rec; rec = null;
+    clearInterval(r.timer); micLabel();
+    await new Promise((ok) => { r.mr.onstop = ok; r.mr.stop(); });
+    r.stream.getTracks().forEach((t) => t.stop()); // release the microphone
+    const blob = new Blob(r.chunks, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
+    if (Date.now() - r.started < 600 || !blob.size) return toast('Too short. Tap 🎤, speak, then tap ■.', true);
+    toast('Turning your voice into text…');
+    try {
+      const res = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || typeof j.text !== 'string') throw new Error(j.error || `HTTP ${res.status}`);
+      if (!j.text) return toast('No speech was recognised. Try again a bit closer to the mic.', true);
+      const f = frames.get(r.id) || frames.get(currentSessionId());
+      if (!f) return;
+      claimSize(f);
+      f.term.paste(j.text);
+      toast('Check the text, then press ↩');
+      focusFrame(f.id);
+    } catch (e) { toast(`Voice: ${e.message}`, true); }
+  }
+
   // ---------- touch: key bar + swipe ----------
   const KEYS = { esc: '\x1b', tab: '\t', stab: '\x1b[Z', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r', newline: '\x1b\r' };
   document.getElementById('touchkeys').addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
@@ -1383,6 +1431,7 @@
     if (!f) return;
     if (k === 'kbd') { f.term.blur(); document.activeElement?.blur(); return; }
     if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
+    if (k === 'mic') { if (rec) stopVoice(); else startVoice(f.id); return; } // the mic prompt needs the tap too
     if (k === 'paste') {
       try {
         // a copied image (screenshot, photo) → attach it; otherwise paste text as before

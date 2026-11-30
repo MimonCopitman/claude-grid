@@ -329,6 +329,9 @@ body.touch #touchkeys { display: flex; position: fixed; left: 0; right: 0; botto
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px; background: var(--panel); border-top: 1px solid var(--line); overflow-x: auto; z-index: 30; }
 body.touch #touchkeys button { min-width: 44px; height: 38px; font-size: 15px; padding: 0 10px; flex: none; }
 body.touch #touchkeys .tk-sp { flex: 1; }
+/* 🎤 only when the hub has a voice key; red while recording */
+body:not(.has-voice) #touchkeys [data-k=mic] { display: none; }
+body.touch #touchkeys [data-k=mic].rec { background: var(--needs); border-color: var(--needs); color: #fff; font-variant-numeric: tabular-nums; }
 /* Space above the top bar on touch devices. In the iPad home-screen app, iPadOS blurs the top of the
    window (under the clock/battery bar and a bit below it), so the bar moves down out of that zone. */
 body.touch { --top-pad: env(safe-area-inset-top); }

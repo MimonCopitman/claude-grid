@@ -75,7 +75,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `hub.json` (Mac: hub address +
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
   cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `push-vapid.json` (push signing
-  key), `push-subs.json` (devices + each device's hidden list; mode 600).
+  key), `push-subs.json` (devices + each device's hidden list; mode 600), `voice.json` (OpenAI key
+  for 🎤, set with `node server.js set-voice-key`; mode 600; never sent to clients).
 - `~/.claude-grid/uploads/` (every machine): images/videos attached from the iPad/browser (`POST /api/upload`,
   login/token + same-origin; type checked by magic bytes; images 20 MB, videos 95 MB = under
   Cloudflare's 100 MB; deleted after 7 days; the Mac link accepts messages up to 256 MB). For a Mac's
@@ -106,6 +107,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    Push notifications are the one exception, kept narrow: only session name, machine and status
    line, end-to-end encrypted (RFC 8291), only to push services in `push.js` ALLOWED_HOSTS,
    hidden sessions without name. Never put terminal output in a push.
+   Voice (🎤) is the other opt-in exception: only the user's recording, only to api.openai.com,
+   only when a key is set on the hub; audio/text/key are never stored or logged by the hub.
 
 ## Hard-won lessons — don't reintroduce these bugs
 - **A new server-side file must be added to `build.files` in package.json** (like `push.js`),

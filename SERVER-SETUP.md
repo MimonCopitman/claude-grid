@@ -96,6 +96,17 @@ The tunnel is remembered too: later updates keep it.
    Attached images are kept for 7 days in `~/.claude-grid/uploads` on that computer, never in your project.
    In a browser on a computer you can also paste (⌘V) or drop an image onto a terminal.
 
+6. **Speak instead of typing (🎤):** uses OpenAI's speech-to-text (`gpt-transcribe`, very accurate,
+   English and Hebrew, about $0.006 per minute). Create an API key at **platform.openai.com → API keys**,
+   then on your Mac run (it asks for the key and hides what you type; the key is checked, then stored
+   only on the server, readable only by Claude Grid):
+   ```bash
+   ssh -t root@YOUR.SERVER.IP 'runuser -u claude -- env HOME=/home/claude node /opt/claude-grid/server.js set-voice-key && systemctl restart claude-grid'
+   ```
+   Then **🎤** appears in the key bar: tap, speak, tap **■**. The text appears in the prompt (not sent),
+   so you can check it and press ↩. Only the recording goes to OpenAI; it is not stored or logged on the
+   server. To remove the key: same command with `remove-voice-key`.
+
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
 > Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.

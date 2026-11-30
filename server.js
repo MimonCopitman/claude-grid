@@ -9,6 +9,7 @@
  * each frame knows when it needs you.
  */
 const http = require('http');
+const https = require('https');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
@@ -41,6 +42,7 @@ const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub:
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');               // images attached from the iPad (kept 7 days)
 const UPLOAD_MAX = 95 * 1024 * 1024;   // videos; Cloudflare's upload limit is 100 MB
 const IMAGE_MAX = 20 * 1024 * 1024;
+const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
 const VNC_PORT = Number(process.env.CLAUDE_GRID_VNC_PORT || 5900);
@@ -165,7 +167,7 @@ const uiList = () => (uiListHook ? uiListHook() : localList());
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
   const local = JSON.stringify({ t: 'list', sessions: localList() });
-  const ui = JSON.stringify({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER });
+  const ui = JSON.stringify({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn() });
   for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
 }
 
@@ -463,6 +465,47 @@ function cleanUploads() { // keep a week
     }
   } catch {}
 }
+// ---------- 🎤 voice to text (hub only, opt-in: needs an OpenAI key set on the server) ----------
+// The app records your voice and sends it here; the hub forwards it to OpenAI's transcription API
+// (the key never leaves the server) and returns the text, which the app types into the prompt.
+// Only the recording goes out, only to api.openai.com; it is neither stored nor logged here.
+const voiceConfig = () => (HUB ? loadJSON(VOICE_FILE, null) : null);
+const voiceOn = () => !!(voiceConfig() || {}).key;
+const VOICE_HINT = 'Claude Code, terminal, git, GitHub, npm, Node.js, TypeScript, JavaScript, Python, React, API, JSON, commit, push, pull request, deploy, server, hub, iPad.';
+function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
+  return new Promise((resolve) => {
+    const boundary = `----cg${crypto.randomBytes(12).toString('hex')}`;
+    const ext = /mp4|m4a|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : /wav/.test(type) ? 'wav' : 'webm';
+    const field = (name, value) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    let head = field('model', cfg.model || 'gpt-transcribe') + field('response_format', 'json') + field('prompt', VOICE_HINT);
+    if (languages) for (const l of cfg.languages || ['he', 'en']) head += field('languages[]', l);
+    head += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="voice.${ext}"\r\nContent-Type: ${type || 'application/octet-stream'}\r\n\r\n`;
+    const body = Buffer.concat([Buffer.from(head), audio, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    const req = https.request('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', timeout: 90000,
+      headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length } }, (res) => {
+      let data = ''; res.setEncoding('utf8');
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => { let j = {}; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, text: j.text, error: j.error && j.error.message }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (e) => resolve({ status: 0, error: e.message }));
+    req.end(body);
+  });
+}
+async function transcribe(audio, type) {
+  const cfg = voiceConfig();
+  if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up on the hub yet' };
+  let r = await openaiTranscribe(cfg, audio, type);
+  // the language hint (he, en) is optional: if OpenAI refuses it, let the model detect the language
+  if (r.status === 400 && /language/i.test(r.error || '')) r = await openaiTranscribe(cfg, audio, type, { languages: false });
+  if (r.status === 200 && typeof r.text === 'string') return { status: 200, text: r.text.trim() };
+  const why = r.status === 401 ? 'The OpenAI key was refused. Set it again on the server.'
+    : r.status === 429 ? 'OpenAI says the quota is used up or too many requests. Check your OpenAI billing.'
+    : r.status === 0 ? `Could not reach OpenAI (${r.error})` : `OpenAI error ${r.status}: ${r.error || 'unknown'}`;
+  console.error(`Voice: transcription failed (HTTP ${r.status})`); // never the audio, text or key
+  return { status: 502, error: why };
+}
+
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const HUB_PUBLIC = new Set(['/login', '/login.html', '/style.css', '/themes.js', '/manifest.webmanifest', '/icon-180.png', '/icon-512.png']);
 
@@ -566,6 +609,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (!sessions.has(id)) return json(res, 404, { error: 'Session not found' });
     try { return json(res, 200, { path: saveUpload(name, buf) }); } catch (e) { return json(res, 400, { error: e.message }); }
+  }
+
+  // ----- 🎤 voice → text -----
+  if (url.pathname === '/api/voice') {
+    if (!authed || !HUB) return json(res, 403, {});
+    if (req.method !== 'POST') return json(res, 405, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    const audio = await readBuffer(req, 24 * 1024 * 1024); // OpenAI's limit is 25 MB
+    if (!audio) return json(res, 413, { error: 'Recording is too long' });
+    if (!audio.length) return json(res, 400, { error: 'Nothing was recorded' });
+    const r = await transcribe(audio, String(req.headers['content-type'] || '').split(';')[0]);
+    return json(res, r.status, r.status === 200 ? { text: r.text } : { error: r.error });
   }
 
   // ----- hub: push notifications (this device's subscription) -----
@@ -984,7 +1039,7 @@ function connectHub() {
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
-  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER }));
+  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn() }));
   for (const id of order) {
     const s = sessions.get(id);
     ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));
@@ -1125,6 +1180,33 @@ async function cli(cmd, arg) {
     console.log('Password saved. Everyone is logged out.');
     return true;
   }
+  if (cmd === 'set-voice-key') { // 🎤: store the OpenAI key on the hub (typed hidden, checked, mode 600)
+    let key = (process.env.CLAUDE_GRID_VOICE_KEY || '').trim();
+    if (!key) {
+      process.stdout.write('Paste your OpenAI API key (it will not be shown): ');
+      key = await new Promise((resolve) => {
+        let k = ''; const stdin = process.stdin;
+        if (stdin.isTTY) stdin.setRawMode(true);
+        stdin.resume(); stdin.setEncoding('utf8');
+        stdin.on('data', function onData(ch) {
+          for (const c of ch) {
+            if (c === '\r' || c === '\n' || c === '\u0004') { if (stdin.isTTY) stdin.setRawMode(false); stdin.pause(); stdin.off('data', onData); process.stdout.write('\n'); return resolve(k.trim()); }
+            if (c === '\u0003') { process.stdout.write('\n'); process.exit(1); }
+            if (c === '\u007f') k = k.slice(0, -1); else k += c;
+          }
+        });
+      });
+    }
+    if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) { console.log('That does not look like an OpenAI API key (it starts with "sk-"). Nothing was saved.'); return true; }
+    const ok = await new Promise((resolve) => {
+      https.get('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, timeout: 15000 }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', () => resolve(0));
+    });
+    if (ok !== 200) { console.log(ok === 401 ? 'OpenAI refused this key. Nothing was saved.' : `Could not check the key (HTTP ${ok}). Nothing was saved.`); return true; }
+    saveJSON(VOICE_FILE, { provider: 'openai', model: 'gpt-transcribe', languages: ['he', 'en'], key });
+    console.log('Key checked and saved. 🎤 appears in Claude Grid after a restart: systemctl restart claude-grid');
+    return true;
+  }
+  if (cmd === 'remove-voice-key') { try { fs.unlinkSync(VOICE_FILE); } catch {} console.log('Voice key removed.'); return true; }
   if (cmd === 'pair') {
     const { token } = pairMachine(arg || 'Mac');
     console.log(`Pairing code for "${arg || 'Mac'}" (shown once):\n\n  ${token}\n`);
