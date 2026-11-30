@@ -446,6 +446,7 @@ dialog.sheet { width: 400px; padding: 10px; background: var(--panel); }
 .sheet-seg { display: flex; margin: 10px; } .sheet-seg button { flex: 1; padding: 9px 0; font-size: 15px; }
 .sheet-cancel { display: block; width: 100%; margin-top: 8px; min-height: 50px; border-radius: 13px; font-size: 16px; font-weight: 600; background: var(--btn); }
 .sheet-form { padding: 4px 6px; }
+.sheet-form textarea { display: block; width: 100%; padding: 11px 12px; font: 16px ui-monospace, Menlo, monospace; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; resize: vertical; }
 .sheet-form input { display: block; width: 100%; padding: 11px 12px; font-size: 16px; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; }
 .sheet-form .note { margin: 8px 2px 0; }
 .sheet-form .note:empty { display: none; }

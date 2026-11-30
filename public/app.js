@@ -1492,23 +1492,51 @@
     if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
     if (k === 'mic') { if (rec) stopVoice(); else startVoice(f.id); return; } // the mic prompt needs the tap too
     if (k === 'paste') {
+      // Only one clipboard request per tap works on iOS (a second one, after waiting, is refused).
+      // Other apps often copy as rich text (HTML) or a link, not plain text: take any of them.
+      // Anything we can't read → a "Paste here" box, where iOS's own long-press → Paste always works.
       try {
-        // a copied image (screenshot, photo) → attach it; otherwise paste text as before
-        if (navigator.clipboard.read) {
-          const items = await navigator.clipboard.read();
-          const imgs = [];
-          for (const it of items) { const t = it.types.find((x) => x.startsWith('image/')); if (t) imgs.push(new File([await it.getType(t)], `pasted.${t.split('/')[1]}`, { type: t })); }
-          if (imgs.length) return attachFiles(f.id, imgs);
-          const tt = items.find((it) => it.types.includes('text/plain'));
-          if (tt) { const t = await (await tt.getType('text/plain')).text(); if (t) f.term.paste(t); return; }
+        if (!navigator.clipboard?.read) {
+          const t = await navigator.clipboard.readText();
+          return t ? pasteText(f, t) : pasteSheet(f);
         }
-        const t = await navigator.clipboard.readText(); if (t) f.term.paste(t);
-      } catch { toast('Allow pasting when Safari asks, or long-press the terminal → Paste', true); }
+        const items = await navigator.clipboard.read();
+        const imgs = [];
+        for (const it of items) { const t = it.types.find((x) => x.startsWith('image/')); if (t) imgs.push(new File([await it.getType(t)], `pasted.${t.split('/')[1]}`, { type: t })); }
+        if (imgs.length) return attachFiles(f.id, imgs); // a copied screenshot/photo → attach it
+        for (const type of ['text/plain', 'text/uri-list', 'text/html']) {
+          const it = items.find((x) => x.types.includes(type));
+          if (!it) continue;
+          let t = await (await it.getType(type)).text();
+          if (type === 'text/html') t = htmlToText(t);
+          if (type === 'text/uri-list') t = t.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).join('\n');
+          if (t.trim()) return pasteText(f, t);
+        }
+        pasteSheet(f);
+      } catch { pasteSheet(f); }
       return;
     }
     claimSize(f);
     send({ t: 'input', id: f.id, data: KEYS[k] });
   });
+  function pasteText(f, t) { claimSize(f); f.term.paste(t.replace(/\r\n/g, '\n')); }
+  function htmlToText(html) { // rich text from another app → plain text with its line breaks
+    const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d|tr)>/gi, '$&\n'), 'text/html');
+    return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  // a plain text box: long-press → Paste is the iPhone/iPad's own and always works there
+  function pasteSheet(f) {
+    sheetEl.innerHTML = `<form class="sheet-form"><div class="sheet-title"><b>Paste into the terminal</b></div>
+      <textarea name="v" rows="5" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Touch and hold here, then tap Paste"></textarea>
+      <p class="note">It goes into the prompt; nothing is sent until you press ↩.</p>
+      <menu><button type="button" value="cancel">Cancel</button><button type="submit" class="primary">Insert</button></menu></form>`;
+    const fm = sheetEl.querySelector('form');
+    fm.onsubmit = (e) => { e.preventDefault(); const t = fm.v.value; sheetEl.close(); if (t) pasteText(f, t); };
+    fm.querySelector('[value=cancel]').onclick = () => sheetEl.close();
+    sheetEl.showModal();
+    fm.v.focus();
+  }
+
   // swipe left/right with one finger in Focus mode to switch terminals
   let touch0 = null;
   grid.addEventListener('touchstart', (e) => { if (view === 'focus' && e.touches.length === 1) touch0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }; }, { passive: true });
