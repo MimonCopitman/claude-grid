@@ -346,6 +346,47 @@ body.touch .fhead .fbtns button { height: 30px; min-width: 32px; }
 body.touch .brand { display: none; }
 @media (max-width: 900px) { #tagbar .hint, #attention .age { display: none; } }
 body.touch #grid, body.touch #tabs { overscroll-behavior: none; }
+
+/* ---------- phones (and narrow iPad split-screen) ----------
+   Same app, less chrome: icon-only top bar, a compact title bar per terminal, and a key bar where
+   every key stays reachable. Portrait: keys in two rows. Landscape: one row, the terminal gets the
+   height. Only touch devices; the Mac and full-size iPad layout are untouched. */
+body.phone #view-switch { display: none; }  /* phones always show one terminal (Focus) */
+@media (max-width: 640px) {
+  body.touch { --head-h: 44px; --foot-h: 92px; }
+  body.touch.standalone { --top-pad: calc(env(safe-area-inset-top) + 16px); }
+  body.touch #topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  body.touch #topbar .lbl { display: none; }
+  body.touch #topbar button { padding: 0 9px; min-width: 38px; height: 34px; }
+  body.touch #theme-switch button[data-theme] { display: none; }   /* Auto/Light/Dark: in 🎨 */
+  body.touch #btn-reset { display: none; }
+  body.touch #attention { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+  body.touch #attention .calm { overflow: hidden; text-overflow: ellipsis; }
+  body.touch .fhead { height: 32px; gap: 6px; padding: 0 4px 0 8px; }
+  body.touch .fhead .num, body.touch .fhead .fmach, body.touch .fhead .fcwd { display: none; }
+  body.touch .fhead .fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  body.touch .fhead .fbtns [data-act=rename], body.touch .fhead .fbtns [data-act=view] { display: none; }
+  body.touch .fhead .fbtns button { min-width: 30px; padding: 0 4px; }
+  body.touch #touchkeys { flex-wrap: wrap; align-content: center; gap: 5px; padding-left: 6px; padding-right: 6px; overflow: visible; }
+  body.touch #touchkeys button { min-width: 0; flex: 1 0 auto; height: 38px; padding: 0 6px; font-size: 14px; }
+  body.touch #touchkeys .tk-sp { display: none; }
+  body.touch .tab { padding: 6px 10px; }
+  dialog { width: auto; max-width: calc(100vw - 20px); max-height: calc(100dvh - 40px); overflow: auto; padding: 14px; }
+}
+@media (max-height: 500px) and (pointer: coarse) {   /* phone held sideways */
+  body.touch { --head-h: 38px; --foot-h: 44px; }
+  body.view-focus.touch { --tabs-h: 32px; }
+  body.touch.standalone { --top-pad: env(safe-area-inset-top); }  /* iPhone hides the status bar sideways */
+  body.touch #topbar .lbl { display: none; }
+  body.touch #topbar button { height: 30px; padding: 0 9px; }
+  body.touch .fhead { height: 26px; }
+  body.touch .fhead .fbtns button { height: 22px; }
+  body.touch .fhead .fmach, body.touch .fhead .fcwd { display: none; }
+  body.touch #touchkeys { flex-wrap: nowrap; overflow-x: auto; padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
+  body.touch #touchkeys button { height: 34px; min-width: 40px; padding: 0 8px; }
+  body.touch .tab { padding: 3px 10px; }
+  dialog { max-height: calc(100dvh - 20px); overflow: auto; }
+}
 body.touch.view-focus #grid { touch-action: pan-y; }
 
 /* ---------- live server browser ---------- */

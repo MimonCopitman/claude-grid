@@ -125,6 +125,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `claude` fires hooks that would overwrite statuses). Statuses survive restarts
   (`restoreStatus`): working → "Interrupted — tell Claude to continue".
 - Touch: a horizontal swipe must `preventDefault` or Safari/Chrome navigates "back".
+- Phones (`body.phone`: touch + screen < 600 px) always use Focus; phone/narrow layout is pure CSS
+  (`@media (max-width: 640px)` portrait: icon-only top bar via `.lbl`, two-row key bar;
+  `(max-height: 500px)` landscape: one row). Re-check all 14 keys stay on screen after changes.
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical
   swipe (with momentum); it only takes over once the finger moved up/down, so taps and
   sideways swipes keep working.

@@ -33,7 +33,7 @@
   const fontSize = () => TH.prefs().fontSize;
   function applyTheme() {
     const cur = TH.applyVars();
-    document.querySelectorAll('#theme-switch button[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === cur.prefs.mode));
+    document.querySelectorAll('.theme-modes button[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === cur.prefs.mode));
     for (const f of frames.values()) {
       f.term.options.theme = termTheme();
       if (f.term.options.fontSize !== cur.prefs.fontSize) f.term.options.fontSize = cur.prefs.fontSize;
@@ -104,6 +104,8 @@
   if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.body.classList.add('standalone');
   // iPad/phone: start in Focus mode (one terminal) unless you chose otherwise
   let view = (localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid')) === 'focus' ? 'focus' : 'grid';
+  const isPhone = () => isTouch && Math.min(screen.width, screen.height) < 600; // phones: always Focus
+  if (isPhone()) { view = 'focus'; document.body.classList.add('phone'); }
   let soundOn = localStorage.getItem('cg-sound') !== 'off';
 
   const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
@@ -1036,6 +1038,7 @@
   }
 
   function setView(v) {
+    if (isPhone()) v = 'focus';
     view = v;
     localStorage.setItem('cg-view', v);
     layout();
@@ -1439,7 +1442,7 @@
     actions[name]?.();
   });
 
-  document.querySelectorAll('#theme-switch button[data-theme]').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
+  document.querySelectorAll('.theme-modes button[data-theme]').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
   document.getElementById('btn-themes').onclick = openThemes;
   document.getElementById('font-size').addEventListener('input', (e) => {
     localStorage.setItem('cg-font-size', e.target.value);
