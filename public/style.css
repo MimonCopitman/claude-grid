@@ -613,3 +613,11 @@ dialog.sheet.wide { width: min(760px, 96vw); }
 .sheet-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
 .sheet-row .note { flex: 1; margin: 0; font-size: 12px; color: var(--muted); }
 .sheet-row button { min-height: 40px; }
+
+/* iPad with the on-screen keyboard open: only ~370 pt of height are left, and the bars above the terminal
+   took 160 of them (5 terminal lines, the typing line cut off; seen on a real iPad). While typing, the
+   terminal gets the space: top bar, tags, tabs and the frame's title bar step aside until the keyboard closes. */
+body.touch:not(.phone).kb-open { --top-pad: env(safe-area-inset-top); --head-h: 0px; --tabs-h: 0px; --tagbar-h: 0px; }
+body.touch:not(.phone).kb-open #topbar, body.touch:not(.phone).kb-open #tagbar, body.touch:not(.phone).kb-open #tabs { display: none !important; }
+body.touch:not(.phone).kb-open .fhead { display: none; }
+body.touch:not(.phone).kb-open #grid { margin-top: var(--top-pad); }

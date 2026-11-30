@@ -1409,6 +1409,14 @@
   // xterm.js has no touch scrolling, so a vertical swipe moves its scrollback here, with a
   // short "flick" momentum like the rest of iPadOS. A tap still focuses the terminal (we only
   // take over once the finger has clearly moved up/down), and sideways swipes still switch.
+  // n lines of mouse-wheel input to the program in this terminal (exactly what a trackpad sends); + = down
+  function wheelLines(f, n) {
+    const el = f.el.querySelector('.xterm-screen'); if (!el || !n) return;
+    const r = el.getBoundingClientRect(), lh = (r.height / Math.max(1, f.term.rows)) || 16;
+    for (let i = 0; i < Math.abs(n); i++) {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(n) * lh, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    }
+  }
   function addTouchScroll(f, area) {
     let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0, holdT = 0;
     const lineH = () => (area.clientHeight / Math.max(1, f.term.rows)) || 16;
@@ -1423,10 +1431,7 @@
         // in the terminal, seen on a real iPad: 0 lines of scrollback) and full-screen ones (less, vim) scroll
         // on mouse-wheel input. Hand xterm a wheel event per line, so it sends exactly what a trackpad would
         // (a wheel report, or ↑/↓ if the program doesn't use the mouse).
-        const el = area.querySelector('.xterm-screen') || area, r = el.getBoundingClientRect();
-        for (let i = 0; i < Math.min(Math.abs(n), 12); i++) {
-          el.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(n) * lineH(), deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
-        }
+        wheelLines(f, Math.max(-12, Math.min(12, n)));
         return;
       }
       // absolute line, from where the buffer really is: after a resize xterm 6's own scroll position can lag
@@ -2144,7 +2149,11 @@
         layout();
         // keyboard open: show the line you're typing on (the bottom of the terminal)
         const f = frames.get(currentSessionId());
-        if (open && f) { f.term.scrollToBottom(); }
+        if (open && f) {
+          f.term.scrollToBottom();
+          // Claude Code keeps its own scroll position (mouse mode): bring it back to the bottom, where you type
+          if (f.term.modes.mouseTrackingMode !== 'none') wheelLines(f, 60);
+        }
         setTimeout(() => {
           const g = document.getElementById('grid').getBoundingClientRect(), k = document.getElementById('touchkeys').getBoundingClientRect();
           const fr = f && f.el.querySelector('.fterm').getBoundingClientRect();
