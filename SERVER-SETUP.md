@@ -80,6 +80,10 @@ The tunnel is remembered too: later updates keep it.
 2. **Share → "Add to Home Screen"**. Claude Grid then opens full-screen, like an app.
 3. On the iPad, Claude Grid opens in **Focus** mode: one terminal at a time, swipe left or right to switch, and a key bar at the bottom (Esc, Tab, ⇧Tab, Ctrl-C, arrows, Paste). With a hardware keyboard everything works as usual.
 
+> **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
+> for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
+> Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.
+
 ## 4. Sign Claude in on the server (once)
 
 In Claude Grid: **+ New session**, set Machine to **Server** and the folder to `~/projects`.

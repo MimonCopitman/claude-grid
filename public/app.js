@@ -114,7 +114,21 @@
       document.getElementById('conn').hidden = false;
       if (!opened) { // could not connect: hub login expired, or a local page opened without its link
         try {
-          const r = await fetch('/api/machines');
+          // redirect:'manual' — a gate in front of the hub (e.g. Cloudflare Access) answers with a
+          // redirect to its own login. fetch can't follow that cross-site, so we'd retry forever
+          // (seen on the iPad home-screen app, which has its own cookies). Reload instead: the
+          // full page load shows the gate's login, which then returns here.
+          const r = await fetch('/api/machines', { redirect: 'manual' });
+          if (r.type === 'opaqueredirect') {
+            let last = 0;
+            try { last = +sessionStorage.getItem('cg-gate-reload') || 0; } catch {}
+            if (Date.now() - last > 30000) { // at most once per 30 s, never a reload loop
+              try { sessionStorage.setItem('cg-gate-reload', String(Date.now())); } catch {}
+              location.reload(); return;
+            }
+            document.getElementById('conn').textContent = 'Sign-in needed: reload this page to sign in again.';
+            setTimeout(connect, 5000); return; // keep trying quietly; it reconnects once signed in
+          }
           if (r.status === 401) { location.href = '/login'; return; }
           if (!TOKEN) { document.getElementById('conn').textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
         } catch {}
