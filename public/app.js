@@ -98,6 +98,8 @@
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
   const isTouch = matchMedia('(pointer: coarse)').matches;
   if (isTouch) document.body.classList.add('touch');
+  // Opened from the home screen (full-screen web app): see --top-pad in style.css
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.body.classList.add('standalone');
   // iPad/phone: start in Focus mode (one terminal) unless you chose otherwise
   let view = (localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid')) === 'focus' ? 'focus' : 'grid';
   let soundOn = localStorage.getItem('cg-sound') !== 'off';

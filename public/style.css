@@ -329,8 +329,14 @@ body.touch #touchkeys { display: flex; position: fixed; left: 0; right: 0; botto
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px; background: var(--panel); border-top: 1px solid var(--line); overflow-x: auto; z-index: 30; }
 body.touch #touchkeys button { min-width: 44px; height: 38px; font-size: 15px; padding: 0 10px; flex: none; }
 body.touch #touchkeys .tk-sp { flex: 1; }
-body.touch #topbar { padding-top: env(safe-area-inset-top); height: calc(var(--head-h) + env(safe-area-inset-top)); overflow-x: auto; }
-body.touch #grid { height: calc(100dvh - var(--head-h) - env(safe-area-inset-top) - var(--tagbar-h, 0px) - var(--tabs-h) - var(--foot-h) - env(safe-area-inset-bottom)); }
+/* Space above the top bar on touch devices. In the iPad home-screen app, iPadOS blurs the top of the
+   window (under the clock/battery bar and a bit below it), so the bar moves down out of that zone. */
+body.touch { --top-pad: env(safe-area-inset-top); }
+body.touch.standalone { --top-pad: calc(env(safe-area-inset-top) + 44px); }
+body.touch #topbar { padding-top: var(--top-pad); height: calc(var(--head-h) + var(--top-pad)); overflow-x: auto; }
+body.touch #grid { height: calc(100dvh - var(--head-h) - var(--top-pad) - var(--tagbar-h, 0px) - var(--tabs-h) - var(--foot-h) - env(safe-area-inset-bottom)); }
+body.touch #empty, body.touch #all-hidden { top: calc(var(--head-h) + var(--top-pad)); }
+body.touch #browser-panel { top: calc(var(--head-h) + var(--top-pad)); }
 body.touch .tab { padding: 8px 14px; }
 body.touch .fhead { height: 36px; }
 body.touch .fhead .fbtns button { height: 30px; min-width: 32px; }
