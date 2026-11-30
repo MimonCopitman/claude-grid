@@ -80,6 +80,13 @@ The tunnel is remembered too: later updates keep it.
 2. **Share → "Add to Home Screen"**. Claude Grid then opens full-screen, like an app.
 3. On the iPad, Claude Grid opens in **Focus** mode: one terminal at a time, swipe left or right to switch, and a key bar at the bottom (Esc, Tab, ⇧Tab, Ctrl-C, arrows, Paste). With a hardware keyboard everything works as usual.
 
+4. **Notifications while Claude Grid is closed:** in the home-screen app, tap **🔔** once and allow
+   notifications. You get a test notification right away. From then on the iPad shows
+   "*session* (*computer*): needs you" or "…: finished", even when the app is closed, but not while
+   you're looking at Claude Grid. Tapping one opens that session. Hidden sessions only say
+   "A hidden session needs you". Notifications travel end-to-end encrypted through Apple's push
+   service and never contain terminal text. To turn them off: iPad **Settings → Notifications → Claude Grid**.
+
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
 > Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.

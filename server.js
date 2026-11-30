@@ -16,6 +16,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const pty = require('node-pty');
+const webPush = require('./push');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
 const HOST = '127.0.0.1';
@@ -35,6 +36,8 @@ const AGENTS_FILE = path.join(DATA_DIR, 'hub-machines.json');    // on the hub: 
 const AUTH_FILE = path.join(DATA_DIR, 'hub-auth.json');          // on the hub: password hash
 const LOGINS_FILE = path.join(DATA_DIR, 'hub-logins.json');      // on the hub: login cookies (hashed)
 const ORDER_FILE = path.join(DATA_DIR, 'hub-order.json');        // on the hub: order across machines
+const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub: key pair that signs pushes
+const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
 const VNC_PORT = Number(process.env.CLAUDE_GRID_VNC_PORT || 5900);
@@ -163,13 +166,16 @@ function sendList() {
   for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
 }
 
-function setStatus(s, status, message = '') {
+// restored: a status brought back after a restart (not news, so no push notification)
+function setStatus(s, status, message = '', { restored = false } = {}) {
   if (s.status === status && s.message === message) return;
+  const prev = s.status;
   s.status = status;
   s.message = message;
   s.since = Date.now();
-  broadcast({ t: 'status', id: s.id, status, message, since: s.since });
+  broadcast({ t: 'status', id: s.id, status, message, since: s.since, ...(restored ? { restored: true } : {}) });
   if (['needs', 'done', 'seen', 'working', 'idle'].includes(status)) saveSoon();
+  if (prev !== status && !restored) pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, status, message);
 }
 
 function startPty(s, { resume = false } = {}) {
@@ -297,7 +303,7 @@ function handleHook(id, ev, payload) {
       if (s.restoreStatus) {
         const r = s.restoreStatus;
         s.restoreStatus = null;
-        setStatus(s, r.status, r.message);
+        setStatus(s, r.status, r.message, { restored: true });
         s.since = r.since; // keep the original time ("waiting 2h")
         broadcast({ t: 'status', id: s.id, status: r.status, message: r.message, since: s.since });
       } else {
@@ -489,6 +495,34 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { hub: MACHINE_NAME, machines: machinesStatus() });
   }
 
+  // ----- hub: push notifications (this device's subscription) -----
+  if (url.pathname === '/api/push') {
+    if (!authed || !HUB) return json(res, 403, {});
+    // only from the hub's own pages (the login cookie is SameSite=Lax, this is a second check)
+    if (req.method !== 'GET') { try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); } }
+    if (req.method === 'GET') return json(res, 200, { key: pushVapid().publicKey });
+    let body = {};
+    try { body = JSON.parse(await readBody(req, 20000)); } catch {}
+    const sub = body.subscription || {};
+    if (req.method === 'DELETE') { pushSubs = pushSubs.filter((x) => x.endpoint !== sub.endpoint); savePushSubs(); return json(res, 200, { ok: true }); }
+    if (req.method !== 'POST') return json(res, 405, {});
+    if (!webPush.allowedEndpoint(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json(res, 400, { error: 'This browser\'s push service is not supported' });
+    const list = (v) => (Array.isArray(v) ? v.slice(0, 500).map((x) => String(x).slice(0, 200)) : []);
+    const h = body.hidden || {};
+    const rec = { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) },
+      hidden: { ids: list(h.ids), tags: list(h.tags), machines: list(h.machines) }, since: Date.now() };
+    const old = pushSubs.find((x) => x.endpoint === rec.endpoint);
+    pushSubs = [...pushSubs.filter((x) => x.endpoint !== rec.endpoint), { ...rec, since: old ? old.since : rec.since }].slice(-20);
+    if (!pushVapid().subject) { pushVapid().subject = `https://${req.headers.host}`; saveJSON(PUSH_VAPID_FILE, pushVapid()); }
+    savePushSubs();
+    if (body.test) {
+      const r = await webPush.send(pushVapid(), pushVapid().subject, rec, { title: 'Claude Grid', body: 'Notifications are on for this device.', tag: 'cg-test' });
+      if (r.gone) { pushSubs = pushSubs.filter((x) => x.endpoint !== rec.endpoint); savePushSubs(); }
+      return json(res, 200, { ok: r.status >= 200 && r.status < 300, status: r.status });
+    }
+    return json(res, 200, { ok: true });
+  }
+
   // ----- Mac: connection to a hub -----
   if (url.pathname === '/api/hub-config') {
     if (!tokenOk) return json(res, 403, {});
@@ -566,6 +600,45 @@ const sha = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
 const toUI = (obj) => { const str = JSON.stringify(obj); for (const ws of clients) if (!ws.isHubLink && ws.readyState === 1) ws.send(str); };
 
 // =====================================================================
+// HUB: push notifications (see push.js) — "needs you" / "finished" while Claude Grid is closed
+// =====================================================================
+let vapidCache = null;
+function pushVapid() {
+  if (!vapidCache) {
+    vapidCache = loadJSON(PUSH_VAPID_FILE, null);
+    if (!vapidCache || !vapidCache.privateKeyPem) { vapidCache = webPush.makeVapid(); saveJSON(PUSH_VAPID_FILE, vapidCache); }
+  }
+  return vapidCache;
+}
+let pushSubs = HUB ? loadJSON(PUSH_SUBS_FILE, []) : [];
+const savePushSubs = () => { try { saveJSON(PUSH_SUBS_FILE, pushSubs); } catch {} };
+const lastPush = new Map(); // id → time, so a flapping session can't flood the iPad
+function pushStatus(id, m, status, message) {
+  if (!HUB || restoring || shuttingDown || !pushSubs.length) return;
+  if (status !== 'needs' && status !== 'done') return;
+  // someone is looking at Claude Grid right now → the page itself shows it, no push
+  for (const ws of clients) if (!ws.isHubLink && ws.visible && ws.readyState === 1) return;
+  const key = `${id}:${status}`;
+  if (Date.now() - (lastPush.get(key) || 0) < 10_000) return;
+  lastPush.set(key, Date.now());
+  const what = status === 'needs' ? 'needs you' : 'finished';
+  for (const sub of pushSubs.slice()) {
+    const h = sub.hidden || {};
+    const tagKey = m.tag ? String(m.tag).toLowerCase() : '\u0000none';
+    // hidden on that device (screen-sharing privacy) → no name, no message
+    const secret = (h.ids || []).includes(id) || (h.tags || []).includes(tagKey) || (h.machines || []).includes(m.machineKey || 'local');
+    const payload = secret
+      ? { title: `A hidden session ${what}`, body: '', tag: `cg-${id}` }
+      : { title: `${m.name}${m.machine ? ` (${m.machine})` : ''}: ${what}`, body: String(message || '').slice(0, 140), tag: `cg-${id}`, id };
+    webPush.send(pushVapid(), pushVapid().subject || 'https://localhost', sub, payload, { urgency: status === 'needs' ? 'high' : 'normal', topic: crypto.createHash('sha256').update(id).digest('base64url').slice(0, 32) })
+      .then((r) => {
+        if (r.gone) { pushSubs = pushSubs.filter((x) => x.endpoint !== sub.endpoint); savePushSubs(); }
+        else if (r.status && (r.status < 200 || r.status >= 300)) console.error(`Push failed: HTTP ${r.status}`);
+      });
+  }
+}
+
+// =====================================================================
 // HUB: other machines' sessions (only when CLAUDE_GRID_HUB=1)
 // =====================================================================
 const SEP = '~';
@@ -624,8 +697,10 @@ function onAgentMessage(a, m) {
     case 'snapshot': a.buffers.set(m.id, m.data || ''); toUI({ t: 'snapshot', id, data: m.data || '' }); break;
     case 'status': {
       const x = a.sessions.get(m.id);
+      const prev = x && x.status;
       if (x) { x.status = m.status; x.message = m.message; x.since = m.since; }
       toUI({ ...m, id });
+      if (x && prev !== m.status && !m.restored) pushStatus(id, { name: x.name, tag: x.tag, machine: a.name, machineKey: a.key }, m.status, m.message);
       break;
     }
     case 'size': { const x = a.sessions.get(m.id); if (x) { x.cols = m.cols; x.rows = m.rows; } toUI({ ...m, id }); break; }
@@ -858,6 +933,7 @@ function handleClientMessage(m, ws) {
   try {
     switch (m.t) {
       case 'input': if (s && s.pty) s.pty.write(m.data); break;
+      case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
       case 'resize':
         if (s && m.cols > 1 && m.rows > 1) {
           if (s.cols !== (m.cols | 0) || s.rows !== (m.rows | 0)) {

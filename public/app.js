@@ -7,6 +7,8 @@
   const native = window.claudeGridNative || null; // present inside the Mac app
   const isLocalPage = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(location.host);
   let isHub = false, hubName = '';
+  let pushSub = null;            // this device's push subscription (hub only), see setupPush()
+  let focusFromUrl = qs.get('focus'); // opened by tapping a notification
   if (native) {
     document.body.classList.add('native');
     document.getElementById('keys').innerHTML = [
@@ -111,7 +113,7 @@
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`);
     let opened = false;
-    ws.onopen = () => { opened = true; document.getElementById('conn').hidden = true; };
+    ws.onopen = () => { opened = true; document.getElementById('conn').hidden = true; sendVisible(); };
     ws.onclose = async () => {
       document.getElementById('conn').hidden = false;
       if (!opened) { // could not connect: hub login expired, or a local page opened without its link
@@ -139,7 +141,12 @@
     };
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data);
-      if (m.t === 'list') { if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); } syncList(m.sessions); }
+      if (m.t === 'list') {
+        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); }
+        syncList(m.sessions);
+        if (isHub) setupPush();
+        if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => focusFrame(id), 50); } }
+      }
       else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
       else if (m.t === 'hubState') paintHubState(m);
       else if (m.t === 'output') frames.get(m.id)?.term.write(m.data);
@@ -284,6 +291,7 @@
     localStorage.setItem('cg-hidden-tags', JSON.stringify([...hiddenTags]));
     localStorage.setItem('cg-hidden-ids', JSON.stringify([...hiddenIds]));
     localStorage.setItem('cg-hidden-machines', JSON.stringify([...hiddenMachines]));
+    if (pushSub) syncPush(false);
   };
   function isVisible(id) {
     const f = frames.get(id);
@@ -1142,14 +1150,55 @@
       }
     }
   }
+  // ---------------- push notifications (hub): alerts while Claude Grid is closed ----------------
+  // The hub sends "<session>: needs you / finished" through the browser's push service, end-to-end
+  // encrypted (see push.js). Hidden sessions arrive as "A hidden session needs you".
+  const pushSupported = () => isHub && !native && window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let pushReady = null;
+  function setupPush() {
+    if (pushReady || !pushSupported()) return;
+    pushReady = (async () => {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.t === 'focus' && frames.has(e.data.id)) { showSession(e.data.id); focusFrame(e.data.id); } });
+      pushSub = await reg.pushManager.getSubscription();
+      if (pushSub) syncPush(false); // keeps the hub's copy (and this device's hidden list) current
+      paintNotify();
+      return reg;
+    })().catch(() => null);
+  }
+  async function syncPush(test) {
+    if (!pushSub) return {};
+    try {
+      const r = await fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: pushSub.toJSON(), test, hidden: { ids: [...hiddenIds], tags: [...hiddenTags], machines: [...hiddenMachines] } }) });
+      return await r.json();
+    } catch { return {}; }
+  }
+  async function enablePush() {
+    // iPad: the permission prompt must come straight from the tap, before anything else is awaited
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { paintNotify(); return toast('Notifications are blocked. Allow them in Settings → Notifications → Claude Grid.', true); }
+    try {
+      const reg = await (pushReady || navigator.serviceWorker.ready);
+      const { key } = await (await fetch('/api/push')).json();
+      pushSub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)) });
+      const r = await syncPush(true);
+      toast(r.ok ? 'Notifications are on for this device. A test notification was sent.' : 'Notifications are on, but the test could not be sent.', !r.ok);
+    } catch (e) { toast(`Could not turn on notifications: ${e.message}`, true); }
+    paintNotify();
+  }
+  function sendVisible() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'visible', v: !document.hidden })); }
+  document.addEventListener('visibilitychange', sendVisible);
+
   const notifyBtn = document.getElementById('btn-notify');
   const paintNotify = () => notifyBtn.classList.toggle('on', soundOn && 'Notification' in window && Notification.permission === 'granted');
   notifyBtn.onclick = async () => {
+    if (pushSupported() && !pushSub) return enablePush(); // first tap on the iPad/hub: turn on notifications
     if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
     else { soundOn = !soundOn; localStorage.setItem('cg-sound', soundOn ? 'on' : 'off'); }
     beep(false);
     paintNotify();
-    notifyBtn.title = `Sound ${soundOn ? 'on' : 'off'} · notifications ${'Notification' in window ? Notification.permission : 'unavailable'} (click to toggle sound)`;
+    notifyBtn.title = `Sound ${soundOn ? 'on' : 'off'} · notifications ${'Notification' in window ? Notification.permission : 'unavailable'}${pushSub ? ' · push on for this device' : ''} (click to toggle sound)`;
   };
   paintNotify();
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);

@@ -1,7 +1,7 @@
 {
   "name": "claude-grid",
   "productName": "Claude Grid",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "private": true,
   "description": "One window with all your Claude Code terminals, highlighted when they need you",
   "main": "electron/main.js",
@@ -34,6 +34,7 @@
     ],
     "files": [
       "server.js",
+      "push.js",
       "public/**",
       "electron/**",
       "build/icon.png",

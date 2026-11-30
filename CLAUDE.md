@@ -32,6 +32,8 @@ public/app.js        All UI logic (one IIFE): frames (xterm.js), grid split-pane
 public/style.css     All styles; colors come from CSS variables (see themes)
 public/themes.js     Theme palettes; sets CSS variables on <html>; loaded before CSS paints
 public/login.html    Hub login page          public/browser.html  live server browser (noVNC)
+push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
+public/sw.js         Service worker: shows push notifications, opens the session on tap. No caching.
 electron/main.js     Mac app shell: runs server.js in-process, window, menus, dock badge,
                      "This Mac" / "All Machines (Hub)" view
 electron/preload.js  The only bridge page→app (window.claudeGridNative). Keep it tiny.
@@ -58,7 +60,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `output`, `snapshot` (recent screen on connect), `status`, `size`, `closed`,
   `error`, `hubState` (Mac's link to its hub).
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
-  `ack` (mark done; `all:true`), `setOrder`, plus `rpc` (hub → Mac: dirs/conversations).
+  `ack` (mark done; `all:true`), `setOrder`, `visible` (window on screen → hub sends no push),
+  plus `rpc` (hub → Mac: dirs/conversations).
+- `status` may carry `restored:true` (brought back after a restart): never pushed.
 - A **Mac connects OUT to the hub** at `/agent` (Bearer pairing token) and is treated by
   its own server exactly like a UI client (`attachClient(ws)` with `ws.isHubLink`).
   The hub prefixes remote ids as `<machineKey>~<localId>` and routes messages back
@@ -70,7 +74,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
   `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `hub.json` (Mac: hub address +
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
-  cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`.
+  cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `push-vapid.json` (push signing
+  key), `push-subs.json` (devices + each device's hidden list; mode 600).
 - Browser/Electron `localStorage` keys `cg-*`: view, current, layout (`cg-rows-map`,
   one layout per "hidden" combination), hidden tags/ids/machines, theme, font size, etc.
 - Conversations themselves are Claude Code's (`~/.claude/projects`). Read-only for us.
@@ -94,8 +99,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    `~/.claude-grid`, not in the project folder.
 8. Private or work code may pass through the hub; don't add features that send terminal
    content anywhere else (analytics, third-party services, logs off-machine).
+   Push notifications are the one exception, kept narrow: only session name, machine and status
+   line, end-to-end encrypted (RFC 8291), only to push services in `push.js` ALLOWED_HOSTS,
+   hidden sessions without name. Never put terminal output in a push.
 
 ## Hard-won lessons — don't reintroduce these bugs
+- **A new server-side file must be added to `build.files` in package.json** (like `push.js`),
+  or the Mac app crashes at start with "Cannot find module" — the browser/hub mode still works,
+  so it's easy to miss.
 - **No `prompt()`/`alert()` in the app**: Electron doesn't show them. Use inline editing
   (`startRename`, `startTagEdit`), `toast()`, and `ask()` (native confirm via preload).
 - **Never `display:none` a terminal that may come back**: it loses its size and Claude
