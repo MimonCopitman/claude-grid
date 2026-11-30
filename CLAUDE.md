@@ -125,6 +125,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `claude` fires hooks that would overwrite statuses). Statuses survive restarts
   (`restoreStatus`): working → "Interrupted — tell Claude to continue".
 - Touch: a horizontal swipe must `preventDefault` or Safari/Chrome navigates "back".
+- xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical
+  swipe (with momentum); it only takes over once the finger moved up/down, so taps and
+  sideways swipes keep working.
 - iPad Safari draws the on-screen keyboard **over** the page (no layout resize). `visualViewport`
   sets `--kb`; the key bar sits on it (⌨︎↓ always reachable) and `#grid` shrinks by it.
 - The "Open the link printed by Claude Grid…" message stops reconnecting: only for the Mac's

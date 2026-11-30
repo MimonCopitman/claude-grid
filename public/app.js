@@ -271,6 +271,7 @@
     el.querySelector('.ftag').addEventListener('dblclick', (e) => e.stopPropagation());
 
     makeFrameDraggable(el, s.id);
+    if (isTouch) addTouchScroll(f, el.querySelector('.fterm'));
 
     new ResizeObserver(() => refit(f)).observe(el.querySelector('.fterm'));
     return f;
@@ -1322,6 +1323,50 @@
     const cur = view === 'focus' ? currentId : focusedId;
     const i = list.findIndex((f) => f.id === cur);
     focusFrame(list[(i + 1) % list.length].id);
+  }
+
+  // ---------- touch: scroll a terminal's history with one finger ----------
+  // xterm.js has no touch scrolling, so a vertical swipe moves its scrollback here, with a
+  // short "flick" momentum like the rest of iPadOS. A tap still focuses the terminal (we only
+  // take over once the finger has clearly moved up/down), and sideways swipes still switch.
+  function addTouchScroll(f, area) {
+    let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0;
+    const lineH = () => (area.clientHeight / Math.max(1, f.term.rows)) || 16;
+    const scrollBy = (px) => {
+      carry += px / lineH();
+      const n = Math.trunc(carry);
+      if (n) { f.term.scrollLines(n); carry -= n; }
+    };
+    area.addEventListener('touchstart', (e) => {
+      cancelAnimationFrame(raf);
+      if (e.touches.length !== 1) { y0 = null; return; }
+      y0 = lastY = e.touches[0].clientY; x0 = e.touches[0].clientX; lastT = performance.now(); v = 0; carry = 0; mode = null;
+    }, { passive: true });
+    area.addEventListener('touchmove', (e) => {
+      if (y0 === null || e.touches.length !== 1) return;
+      const t = e.touches[0], dy = t.clientY - y0, dx = t.clientX - x0;
+      if (!mode) { // decide once: up/down = scroll the terminal, sideways = leave it to the swipe
+        if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+        mode = Math.abs(dy) > Math.abs(dx) ? 'scroll' : 'other';
+      }
+      if (mode !== 'scroll') return;
+      e.preventDefault(); e.stopPropagation();
+      const now = performance.now();
+      scrollBy(lastY - t.clientY);           // finger down → back in history
+      v = (lastY - t.clientY) / Math.max(1, now - lastT); lastY = t.clientY; lastT = now;
+    }, { passive: false });
+    area.addEventListener('touchend', () => {
+      if (mode !== 'scroll') { y0 = null; return; }
+      y0 = null;
+      let last = performance.now();
+      const glide = (now) => { // momentum: keep going and slow down
+        const dt = now - last; last = now;
+        if (Math.abs(v) < 0.02) return;
+        scrollBy(v * dt); v *= Math.pow(0.995, dt);
+        raf = requestAnimationFrame(glide);
+      };
+      raf = requestAnimationFrame(glide);
+    }, { passive: true });
   }
 
   // ---------- touch: key bar + swipe ----------
