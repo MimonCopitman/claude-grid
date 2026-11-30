@@ -151,6 +151,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`body.side-over`, ☰). On phones, opening a session doesn't focus the terminal (no surprise keyboard) unless you were typing.
   Phone key bar: one row, `.tk-scroll` scrolls sideways and `.tk-pin` (🎤 ↩ ⌨︎↓) is always visible.
   Dialogs become bottom sheets on phones; inputs are 16 px on touch (smaller makes iOS zoom in).
+- **Never let an old script/style survive an update**: `serveFile` sends `no-store` for .html/.js/.css and
+  rewrites the pages' `src`/`href` to `/file.js?v=<version>`. With only `no-cache`, an iPhone home-screen app
+  showed the new page with the old style.css (a broken mix). Add new scripts/styles to the pages as plain `"/x.js"`.
 - **An open page reloads itself after an update**: the server sends `version` in `list`; if it differs from the
   version the page started with, `location.reload()`. iPhone/iPad home-screen apps resume the old page instead of
   reloading, so without this they keep showing the previous version.

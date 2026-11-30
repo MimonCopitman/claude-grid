@@ -401,7 +401,13 @@ const VENDOR = {
 function serveFile(res, file) {
   fs.readFile(file, (err, buf) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    const ext = path.extname(file);
+    // Pages, scripts and styles are never stored (not by Safari, the iPhone home-screen app or Cloudflare):
+    // an iPhone kept an old style.css after an update and showed a broken mix of old and new.
+    // Pages also load their scripts/styles as "/app.js?v=<version>", a new address for every version.
+    if (ext === '.html') buf = Buffer.from(buf.toString('utf8').replace(/((?:src|href)="\/[^"?:]+\.(?:js|css))"/g, `$1?v=${APP_VERSION}"`));
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': ['.html', '.js', '.css'].includes(ext) ? 'no-store' : 'no-cache' });
     res.end(buf);
   });
 }
