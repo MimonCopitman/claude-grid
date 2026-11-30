@@ -194,6 +194,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - The hub's browser is a **persistent Chrome** (`cg-browser.service`, user `claude`, DISPLAY :99, profile
   `~/.config/cg-chrome`, DevTools on 127.0.0.1:9222). Playwright MCP attaches to it (`--cdp-endpoint`); before,
   Playwright started its own Chrome only while Claude used it, so 🖥 Browser was usually a black screen.
+- **Full-screen programs** (Claude Code 2.1 draws its own full screen with mouse support; also less/vim) use the
+  *alternate* buffer: there is no scrollback to move. Touch scrolling then dispatches a synthetic `WheelEvent` per
+  line on `.xterm-screen`, so xterm sends exactly what a trackpad would (wheel report, or ↑/↓ without mouse mode).
+- On touch screens, switching sessions never focuses the terminal (the iPad's on-screen keyboard popped up on every
+  switch); a tap on the terminal does. If you were typing, the new session gets the focus.
 - Touch scrolling uses `scrollToLine(viewportY + n)`, not `scrollLines(n)`: after a resize xterm 6's internal scroll
   position lags behind the buffer and relative scrolling did nothing or jumped the wrong way.
 - noVNC is ESM with an `exports` map: resolve it via `require.resolve('@novnc/novnc')`.

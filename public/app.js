@@ -1097,7 +1097,7 @@
     localStorage.setItem('cg-view', v);
     layout();
     const f = frames.get(view === 'focus' ? currentId : (focusedId || currentId));
-    if (f) { f.term.focus(); f.el.scrollIntoView({ block: 'nearest' }); }
+    if (f) { if (!isTouch) f.term.focus(); f.el.scrollIntoView({ block: 'nearest' }); }
   }
 
   function setFocused(id) {
@@ -1125,12 +1125,14 @@
     }
     const changed = currentId !== id;
     currentId = id;
+    // iPhone/iPad: switching sessions doesn't pop the on-screen keyboard up; tap the terminal to type.
+    // (If you were already typing, the new session gets the keyboard, so keys never go to a hidden one.)
     const typing = document.activeElement?.classList.contains('xterm-helper-textarea');
-    if (!isPhone() || typing) f.term.focus();
+    if (!isTouch || typing) f.term.focus();
     // repaint the terminal we just showed (cheap, avoids any stale drawing)
     // phone: opening a session = using it here, so it takes the phone's size right away (otherwise a
     // session sized for the Mac's wide window wraps into a mess until you type)
-    requestAnimationFrame(() => { refit(f); if (isPhone()) claimSize(f); f.term.refresh(0, f.term.rows - 1); });
+    requestAnimationFrame(() => { refit(f); if (isTouch) claimSize(f); f.term.refresh(0, f.term.rows - 1); });
     if (view === 'grid') f.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (changed) renderTabs();
     renderShell();
@@ -1401,9 +1403,22 @@
     const scrollBy = (px) => {
       carry += px / lineH();
       const n = Math.trunc(carry);
+      if (!n) return;
+      carry -= n;
+      const bf = f.term.buffer.active;
+      if (bf.type === 'alternate') {
+        // Full-screen programs (Claude Code 2.1 draws its own full screen, also less/vim) keep no history
+        // here: they scroll themselves on mouse-wheel input. Hand xterm a wheel event per line, so it sends
+        // exactly what a trackpad would (a wheel report, or ↑/↓ if the program doesn't use the mouse).
+        const el = area.querySelector('.xterm-screen') || area, r = el.getBoundingClientRect();
+        for (let i = 0; i < Math.min(Math.abs(n), 12); i++) {
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(n) * lineH(), deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+        }
+        return;
+      }
       // absolute line, from where the buffer really is: after a resize xterm 6's own scroll position can lag
       // behind, and scrollLines() (relative to that) then did nothing or jumped the wrong way
-      if (n) { const bf = f.term.buffer.active; f.term.scrollToLine(Math.max(0, Math.min(bf.baseY, bf.viewportY + n))); carry -= n; }
+      f.term.scrollToLine(Math.max(0, Math.min(bf.baseY, bf.viewportY + n)));
     };
     area.addEventListener('touchstart', (e) => {
       cancelAnimationFrame(raf);
