@@ -478,7 +478,15 @@ async function transcribe(audio, type) {
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const HUB_PUBLIC = new Set(['/login', '/login.html', '/style.css', '/themes.js', '/manifest.webmanifest', '/icon-180.png', '/icon-512.png']);
 
+// Hub: refuse odd paths before parsing. new URL() turns "/agent/../login" (or "/agent/%2e%2e/login") into
+// "/login"; Cloudflare's "Mac link" bypass covers /agent*, so such a path must never reach anything.
+// Real requests never contain dot segments or encoded slashes.
+const oddPath = (raw) => /(^|\/)(\.|%2e){1,2}(\/|$)|%2f|%5c|\\/i.test(String(raw).split('?')[0]);
+const agentPath = (raw) => /^\/agent/i.test(String(raw).split('?')[0]);
+const agentFails = new Map(); // ip -> { n, until }: wrong pairing codes
+
 const server = http.createServer(async (req, res) => {
+  if (HUB && (oddPath(req.url) || agentPath(req.url))) { res.writeHead(oddPath(req.url) ? 400 : 404); return res.end(); } // /agent is only the Mac's WebSocket
   const url = new URL(req.url, `http://${HOST}`);
   const tokenOk = url.searchParams.get('token') === TOKEN && isLocalDirect(req);
   const authed = tokenOk || hubLoggedIn(req);
@@ -628,14 +636,20 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(await readBody(req, 10000)); } catch {}
       const u = String(body.url || '').trim().replace(/\/+$/, '');
-      if (!/^https?:\/\/[^\s]+$/i.test(u) || !String(body.token || '').startsWith('cgm_')) return json(res, 400, { error: 'Check the hub address and the pairing code' });
-      saveJSON(HUB_CONFIG_FILE, { url: u, token: String(body.token).trim(), name: String(body.name || MACHINE_NAME).slice(0, 40) });
+      const old = hubConfig() || {};
+      // left empty = keep what this Mac already has (the pairing code is shown only once on the hub)
+      const token = String(body.token || '').trim() || old.token || '';
+      if (!/^https?:\/\/[^\s]+$/i.test(u) || !token.startsWith('cgm_')) return json(res, 400, { error: 'Check the hub address and the pairing code' });
+      // optional Cloudflare Access service token: then /agent needs it at Cloudflare, before reaching the hub
+      const cfId = String(body.cfId || '').trim() || old.cfId || '', cfSecret = String(body.cfSecret || '').trim() || old.cfSecret || '';
+      if ((cfId && !/^[\w.-]{10,200}$/.test(cfId)) || (cfSecret && !/^[\w.-]{10,200}$/.test(cfSecret)) || (!cfId !== !cfSecret)) return json(res, 400, { error: 'Enter both the Client ID and the Client Secret of the Cloudflare service token' });
+      saveJSON(HUB_CONFIG_FILE, { url: u, token, name: String(body.name || old.name || MACHINE_NAME).slice(0, 40), ...(cfId ? { cfId, cfSecret } : {}) });
       connectHub();
       return json(res, 200, { ok: true });
     }
     if (req.method === 'DELETE') { try { fs.unlinkSync(HUB_CONFIG_FILE); } catch {} connectHub(); return json(res, 200, { ok: true }); }
     const cfg = hubConfig();
-    return json(res, 200, { url: cfg && cfg.url, name: (cfg && cfg.name) || MACHINE_NAME, ...hubState });
+    return json(res, 200, { url: cfg && cfg.url, name: (cfg && cfg.name) || MACHINE_NAME, paired: !!(cfg && cfg.token), cfToken: !!(cfg && cfg.cfId), ...hubState }); // never the secrets
   }
 
   if (url.pathname.startsWith('/vendor/')) {
@@ -658,15 +672,26 @@ server.requestTimeout = 30 * 60e3;
 // ---------- WebSocket ----------
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
 server.on('upgrade', (req, sock, head) => {
-  const url = new URL(req.url, `http://${HOST}`);
   const deny = (code = 403) => { sock.write(`HTTP/1.1 ${code} Forbidden\r\n\r\n`); sock.destroy(); };
+  if (HUB && oddPath(req.url)) return deny(400);
+  const url = new URL(req.url, `http://${HOST}`);
 
-  // a Mac connecting to this hub
+  // a Mac connecting to this hub (exactly "/agent", nothing below it)
+  if (HUB && agentPath(req.url) && String(req.url).split('?')[0] !== '/agent') return deny(404);
   if (url.pathname === '/agent') {
     if (!HUB) return deny();
+    // wrong pairing codes: 20 per 15 minutes per address, then that address is refused for 15 minutes
+    const ip = clientIp(req), f = agentFails.get(ip) || { n: 0, until: 0 };
+    if (f.until > Date.now()) return deny(429);
     const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-    const rec = tok && machinesDb().machines.find((x) => x.tokenHash === sha(tok));
-    if (!rec) return deny(401);
+    const rec = tok && /^cgm_[\w-]{20,100}$/.test(tok) && machinesDb().machines.find((x) => sameSecret(x.tokenHash, sha(tok)));
+    if (!rec) {
+      f.n += 1; if (f.n >= 20) { f.n = 0; f.until = Date.now() + 15 * 60e3; }
+      agentFails.set(ip, f);
+      if (agentFails.size > 5000) agentFails.clear(); // keep memory bounded under a flood
+      return deny(401);
+    }
+    agentFails.delete(ip);
     let name = '';
     try { name = decodeURIComponent(req.headers['x-claude-grid-machine'] || ''); } catch {}
     return wss.handleUpgrade(req, sock, head, (ws) => attachAgent(ws, rec, name));
@@ -985,7 +1010,9 @@ function connectHub() {
   const wsUrl = cfg.url.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/agent';
   let ws;
   try {
-    ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME) }, handshakeTimeout: 15000, maxPayload: 256 * 1024 * 1024 }); // videos attached on the iPad come through here
+    const headers = { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME) };
+    if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
+    ws = new WebSocket(wsUrl, { headers, handshakeTimeout: 15000, maxPayload: 256 * 1024 * 1024 }); // videos attached on the iPad come through here
   } catch (e) { hubState = { state: 'error', url: cfg.url, error: e.message }; broadcastHubState(); return; }
   ws.isHubLink = true;
   hubLink = ws;
@@ -993,7 +1020,10 @@ function connectHub() {
   broadcastHubState();
   ws.on('open', () => { hubBackoff = 1000; hubState = { state: 'connected', url: cfg.url, since: Date.now() }; broadcastHubState(); attachClient(ws); });
   ws.on('unexpected-response', (_req, res) => {
-    hubState = { state: 'rejected', url: cfg.url, error: res.statusCode === 401 || res.statusCode === 403 ? 'The hub did not accept the pairing code' : `HTTP ${res.statusCode}` };
+    const viaAccess = res.statusCode === 302 || /cloudflareaccess/i.test(res.headers.location || '');
+    hubState = { state: 'rejected', url: cfg.url, error: viaAccess ? 'Cloudflare Access refused this Mac: check the service token (☁ Hub → Cloudflare service token)'
+      : res.statusCode === 429 ? 'Too many wrong pairing codes from this network: wait 15 minutes'
+      : res.statusCode === 401 || res.statusCode === 403 ? 'The hub did not accept the pairing code' : `HTTP ${res.statusCode}` };
     broadcastHubState();
   });
   ws.on('error', (e) => { if (hubState.state !== 'rejected') hubState = { state: 'error', url: cfg.url, error: e.message }; });

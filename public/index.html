@@ -158,8 +158,14 @@
       <h3>☁ Connect this Mac to your hub</h3>
       <p class="note">Your hub is the server that shows all your machines. On the hub, open <b>💻 Machines → Add a Mac</b> to get a pairing code.</p>
       <label>Hub address <input name="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
-      <label>Pairing code <input name="token" placeholder="cgm_…" autocomplete="off" spellcheck="false" required></label>
+      <label>Pairing code <input name="token" placeholder="cgm_…" autocomplete="off" spellcheck="false"></label>
       <label>Name for this Mac <input name="name" autocomplete="off" placeholder="e.g. MacBook Pro"></label>
+      <details class="more-opts" id="hub-cf"><summary>Cloudflare service token (optional, extra protection)</summary>
+        <p class="note">Only if your hub uses Cloudflare Access with a service token for the Mac link (see SERVER-SETUP.md).
+          Both values are shown once in Cloudflare Zero Trust → Access → Service credentials.</p>
+        <label>Client ID <input name="cfId" autocomplete="off" spellcheck="false" placeholder="….access"></label>
+        <label>Client Secret <input name="cfSecret" type="password" autocomplete="off" spellcheck="false"></label>
+      </details>
       <p class="note" id="hub-status"></p>
       <menu>
         <button type="button" id="hub-disconnect">Disconnect</button>

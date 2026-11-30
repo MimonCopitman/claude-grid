@@ -176,6 +176,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   line at column 0–1 above them; a `← … →` row above that means several questions (tabs). Wrapped lines are joined
   (`isWrapped`) first. Keys (checked on real Claude Code 2.1): a **digit** answers single-choice questions and permission
   prompts at once, and ticks/unticks in several-choice ones; **→** goes to the next question / "Submit answers".
+- **`/agent` behind Cloudflare's bypass rule**: the hub answers there *only* the Mac's WebSocket at exactly `/agent`
+  (plain HTTP and `/agent/…` → 404), refuses raw paths with dot segments / encoded slashes (`oddPath`: `new URL()`
+  would turn `/agent/../login` into `/login`), and locks an IP for 15 min after 20 wrong pairing codes (`agentFails`).
+  Macs can add a Cloudflare service token (`cfId`/`cfSecret` in hub.json, sent as CF-Access-Client-Id/Secret);
+  `/api/hub-config` never returns secrets, and empty fields keep the saved ones.
 - A `<dialog>`'s `close` event arrives *after* the next `showModal()`: when one sheet opens another, ignore
   `close` while `dialog.open` (see `sheetInput`).
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical

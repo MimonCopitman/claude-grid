@@ -66,8 +66,21 @@ The server then has no open web ports at all, only SSH.
      Session duration: e.g. 1 month (so the iPad doesn't ask every day).
    - App 2: domain `grid.example.com`, path `agent`, policy **Bypass** → *Everyone*.
      This is the Mac's background link to the hub; it can't do an email login, and it's still
-     protected by the Mac's pairing code.
+     protected by the Mac's pairing code. The hub accepts only the exact address `/agent` there (a
+     Mac's connection, nothing else), and blocks an address after 20 wrong pairing codes for 15 minutes.
 3. Your hub password stays as a second lock behind Cloudflare.
+4. **Even stronger (optional): a service token for the Macs.** Then `/agent` isn't open to the internet at
+   all: Cloudflare lets through only connections that carry your token. Do it in this order:
+   1. Update Claude Grid on each Mac (2.0.29 or newer).
+   2. Zero Trust → **Access → Service credentials → Service Tokens → Create**, name it e.g.
+      "Claude Grid Macs", duration *Non-expiring* (or 1 year). Copy the **Client ID** and **Client Secret**
+      (the secret is shown only once).
+   3. On each Mac: Claude Grid → **☁ Hub** → *Cloudflare service token* → paste both → **Connect**
+      (leave the pairing code empty, it's kept). It should still say connected.
+   4. Zero Trust → Access → Applications → App 2 (the `/agent` one) → its policy: change **Bypass / Everyone**
+      to **Service Auth**, include **Service Token** → "Claude Grid Macs". Save.
+   5. Check that each Mac's ☁ Hub still shows *connected*. If one says "Cloudflare Access refused this Mac",
+      its token is missing or wrong.
 
 The tunnel is remembered too: later updates keep it.
 

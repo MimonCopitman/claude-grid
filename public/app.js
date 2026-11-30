@@ -927,14 +927,20 @@
     const st = await api('hub-config', {});
     d.querySelector('[name=url]').value = st.url || '';
     d.querySelector('[name=name]').value = st.name || '';
-    d.querySelector('[name=token]').value = '';
+    const tok = d.querySelector('[name=token]');
+    tok.value = ''; tok.required = !st.paired;
+    tok.placeholder = st.paired ? 'already paired (leave empty to keep it)' : 'cgm_…';
+    d.querySelector('[name=cfId]').value = ''; d.querySelector('[name=cfSecret]').value = '';
+    d.querySelector('[name=cfId]').placeholder = st.cfToken ? 'saved (leave empty to keep it)' : '….access';
+    d.querySelector('[name=cfSecret]').placeholder = st.cfToken ? 'saved (leave empty to keep it)' : '';
     paintHubState(st);
     d.showModal();
   }
   async function saveHub(e) {
     e.preventDefault();
     const d = document.getElementById('hub-dialog');
-    const body = { url: d.querySelector('[name=url]').value.trim(), token: d.querySelector('[name=token]').value.trim(), name: d.querySelector('[name=name]').value.trim() };
+    const v = (n) => d.querySelector(`[name=${n}]`).value.trim();
+    const body = { url: v('url'), token: v('token'), name: v('name'), cfId: v('cfId'), cfSecret: v('cfSecret') };
     const r = await fetch(`/api/hub-config?token=${encodeURIComponent(TOKEN)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return toast(j.error || 'Could not save', true);
