@@ -1079,6 +1079,8 @@ function handleClientMessage(m, ws) {
     switch (m.t) {
       case 'input': if (s && s.pty) s.pty.write(m.data); break;
       case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
+      // phone/iPad diagnostics (sizes, modes, scroll positions; never terminal text) → this server's log only
+      case 'diag': if (HUB) { const { t, ...d } = m; console.log('[diag]', JSON.stringify(d).slice(0, 600)); } break;
       case 'resize':
         if (s && m.cols > 1 && m.rows > 1) {
           if (s.cols !== (m.cols | 0) || s.rows !== (m.rows | 0)) {

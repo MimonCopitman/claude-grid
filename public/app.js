@@ -171,6 +171,15 @@
   }
   const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
+  // iPhone/iPad diagnostics → the hub's own log (journalctl -u claude-grid | grep diag). Only numbers and
+  // modes, never terminal text. Helps fix what a simulated iPad doesn't show (keyboard, real touch).
+  const diagLast = {};
+  function diag(ev, data) {
+    if (!isTouch || !isHub || Date.now() - (diagLast[ev] || 0) < 400) return;
+    diagLast[ev] = Date.now();
+    try { send({ t: 'diag', ev, dev: `${screen.width}x${screen.height}${isPhone() ? ' phone' : ''}${document.body.classList.contains('standalone') ? ' app' : ''}`, ...data }); } catch {}
+  }
+
   // ---------------- frames ----------------
   let pendingFocusNew = false;
   let lastUserInput = 0; // time of the last real key / tap / paste (see term.onData)
@@ -1424,6 +1433,7 @@
       cancelAnimationFrame(raf);
       if (e.touches.length !== 1) { y0 = null; return; }
       y0 = lastY = e.touches[0].clientY; x0 = e.touches[0].clientX; lastT = performance.now(); v = 0; carry = 0; mode = null;
+      diag('touch', { target: String(e.target.className || e.target.tagName).slice(0, 40), touchAction: getComputedStyle(e.target).touchAction });
     }, { passive: true, capture: true }); // capture: we see the finger before xterm's own handlers (iOS)
     area.addEventListener('touchmove', (e) => {
       if (y0 === null || e.touches.length !== 1) return;
@@ -1439,6 +1449,7 @@
       v = (lastY - t.clientY) / Math.max(1, now - lastT); lastY = t.clientY; lastT = now;
     }, { passive: false, capture: true });
     area.addEventListener('touchend', () => {
+      if (mode !== null) { const bf = f.term.buffer.active; diag('swipe', { mode, buf: bf.type, mouse: f.term.modes.mouseTrackingMode, vy: bf.viewportY, base: bf.baseY, rows: f.term.rows, cols: f.term.cols, meta: `${f.meta.cols}x${f.meta.rows}`, foreign: !!f.foreign, v: +v.toFixed(2) }); }
       if (mode === null && y0 !== null) claimSize(f); // a tap (not a scroll): you're using it on this screen
       if (mode !== 'scroll') { y0 = null; return; }
       y0 = null;
@@ -2088,7 +2099,19 @@
       document.documentElement.style.setProperty('--kb', `${px}px`);
       document.body.classList.toggle('kb-open', open);
       if (open && vv.offsetTop) window.scrollTo(0, 0); // Safari scrolled the page up; the bar handles it now
-      clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 60);
+      clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
+        layout();
+        // keyboard open: show the line you're typing on (the bottom of the terminal)
+        const f = frames.get(currentSessionId());
+        if (open && f) { f.term.scrollToBottom(); }
+        setTimeout(() => {
+          const g = document.getElementById('grid').getBoundingClientRect(), k = document.getElementById('touchkeys').getBoundingClientRect();
+          const fr = f && f.el.querySelector('.fterm').getBoundingClientRect();
+          diag('kb', { open, ih: innerHeight, vvh: Math.round(vv.height), vvt: Math.round(vv.offsetTop), kb: px, sy: Math.round(scrollY),
+            grid: [Math.round(g.top), Math.round(g.bottom)], keys: [Math.round(k.top), Math.round(k.bottom)], term: fr ? [Math.round(fr.top), Math.round(fr.bottom)] : null,
+            rows: f ? f.term.rows : 0, meta: f ? `${f.meta.cols}x${f.meta.rows}` : '', buf: f ? f.term.buffer.active.type : '' });
+        }, 400);
+      }, 60);
     };
     vv.addEventListener('resize', onViewport);
     vv.addEventListener('scroll', onViewport);
