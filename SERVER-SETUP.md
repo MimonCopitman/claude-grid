@@ -22,10 +22,11 @@ Any provider with Ubuntu works. For example, **Hetzner Cloud** is inexpensive an
 
 ## 2. Upload Claude Grid and run the installer
 
-In Terminal **on your Mac** (replace `1.2.3.4` with your server's address and the zip name with your version):
+Download the zip from GitHub (**Code → Download ZIP**, it's called `claude-grid-main.zip`).
+Then in Terminal **on your Mac** (replace `1.2.3.4` with your server's address):
 
 ```bash
-scp ~/Downloads/claude-grid-2.0.3.zip root@1.2.3.4:
+scp ~/Downloads/claude-grid-main.zip root@1.2.3.4:
 ssh root@1.2.3.4
 ```
 
@@ -33,8 +34,8 @@ Then **on the server**:
 
 ```bash
 apt-get install -y unzip
-unzip claude-grid-2.0.3.zip
-cd claude-grid
+unzip -o claude-grid-main.zip
+cd claude-grid-main
 bash server-setup.sh
 ```
 
@@ -50,14 +51,14 @@ That's your hub's address. It uses HTTPS with a real certificate, and you don't 
 "access restricted by the authorities" page instead of the login). Then use a domain of your own:
 1. Where your domain's DNS is managed, add an **A** record: name `grid`, value = the server's IP.
    On Cloudflare, set it to **DNS only** (grey cloud), not proxied.
-2. On the server: `cd claude-grid && DOMAIN=grid.example.com bash server-setup.sh`
+2. On the server: `cd claude-grid-main && DOMAIN=grid.example.com bash server-setup.sh`
 
 The server remembers the domain, so later updates (`bash server-setup.sh`) keep using it.
 
 **Extra protection: Cloudflare Tunnel + Access (recommended if your domain is on Cloudflare).**
 Nobody even sees the login page until Cloudflare has checked it's you (a code sent to your email).
 The server then has no open web ports at all, only SSH.
-1. On the server: `cd claude-grid && CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh`
+1. On the server: `cd claude-grid-main && CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh`
    It prints a Cloudflare link: open it, pick your domain, click **Authorize**. The script then
    connects the tunnel, points the domain at it (replacing the A record) and closes ports 80/443.
 2. In Cloudflare **Zero Trust** (one.dash.cloudflare.com; Free plan) → **Access → Applications → Add → Self-hosted**:
@@ -128,5 +129,5 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 | Check that everything is running | `systemctl status claude-grid` |
 | Watch the live log | `journalctl -u claude-grid -f` |
 | Restart | `systemctl restart claude-grid` |
-| Change the password | `cd claude-grid && RESET_PASSWORD=1 bash server-setup.sh` |
-| **Update** to a new version | upload the new zip, `unzip -o`, then `bash server-setup.sh` (password, sessions and pairings are kept) |
+| Change the password | `cd claude-grid-main && RESET_PASSWORD=1 bash server-setup.sh` |
+| **Update** to a new version | upload the new `claude-grid-main.zip`, `unzip -o claude-grid-main.zip && cd claude-grid-main`, then `bash server-setup.sh` (password, sessions and pairings are kept) |

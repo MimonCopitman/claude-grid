@@ -32,13 +32,15 @@ When several screens show the same terminal (Mac + iPad), the screen you type on
 
 ## Install (once)
 
-You need Node.js (`brew install node`) and Claude Code. Then run:
+You need Node.js (`brew install node`) and Claude Code. Download the zip from GitHub (**Code → Download ZIP**, it's called `claude-grid-main.zip`), then run:
 
 ```bash
-unzip ~/Downloads/claude-grid.zip -d ~/dev/
-cd ~/dev/claude-grid
+unzip ~/Downloads/claude-grid-main.zip -d ~/dev/
+cd ~/dev/claude-grid-main
 ./install-app.sh
 ```
+
+If you cloned the repository with git instead, run `./install-app.sh` in your clone's folder.
 
 This builds **Claude Grid.app** on your Mac, copies it to /Applications and opens it. You can then keep it in the Dock like any other app. Run `./install-app.sh` again whenever you get an updated version. Your sessions are kept.
 

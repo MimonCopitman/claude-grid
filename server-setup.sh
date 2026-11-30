@@ -7,7 +7,7 @@
 # HTTPS (Caddy + Let's Encrypt) and a firewall.
 #
 # Run as root on a NEW server:
-#   unzip claude-grid-*.zip && cd claude-grid && sudo bash server-setup.sh
+#   unzip -o claude-grid-main.zip && cd claude-grid-main && sudo bash server-setup.sh
 #
 # Options (environment variables):
 #   DOMAIN=grid.example.com   use your own domain (default: <ip>.sslip.io)
@@ -30,7 +30,7 @@ ARCH="$(dpkg --print-architecture)"
 [ "$ARCH" = "amd64" ] || die "Please use an x86 (amd64) server. Google Chrome for Linux is x86 only."
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$SRC/server.js" ] || die "Run this from inside the claude-grid folder."
+[ -f "$SRC/server.js" ] || die "Run this from inside the unzipped Claude Grid folder (claude-grid-main)."
 APP=/opt/claude-grid
 U=claude
 H=/home/$U
