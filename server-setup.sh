@@ -148,8 +148,8 @@ su - $U -c '$HOME/.local/bin/claude --version' && ok "Claude Code installed"
 # ---------- browser for Claude ----------
 say "Installing Google Chrome and Playwright MCP (Claude's browser)"
 npx -y playwright@latest install --with-deps chrome
-su - $U -c '$HOME/.local/bin/claude mcp remove playwright --scope user >/dev/null 2>&1; $HOME/.local/bin/claude mcp add --scope user playwright -- npx -y @playwright/mcp@latest' \
-  && ok "Playwright MCP added for Claude"
+su - $U -c '$HOME/.local/bin/claude mcp remove playwright --scope user >/dev/null 2>&1; $HOME/.local/bin/claude mcp add --scope user playwright -- npx -y @playwright/mcp@latest --cdp-endpoint http://127.0.0.1:9222' \
+  && ok "Playwright MCP added for Claude (uses the Chrome on the server's screen)"
 
 # ---------- Claude Grid ----------
 say "Installing Claude Grid"
@@ -255,6 +255,25 @@ Restart=always
 [Install]
 WantedBy=multi-user.target
 EOF
+# One Chrome that is always open on the server's screen: 🖥 Browser shows it (instead of an empty black
+# screen), you can sign in to sites in it, and Claude drives this same Chrome through Playwright
+# (--cdp-endpoint). Its control port listens on 127.0.0.1 only; the profile keeps your sign-ins.
+cat > /etc/systemd/system/cg-browser.service <<EOF
+[Unit]
+Description=Claude Grid browser (Chrome on the server's screen)
+After=cg-wm.service
+Requires=cg-screen.service
+[Service]
+User=$U
+Environment=DISPLAY=:99
+Environment=HOME=$H
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/google-chrome --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 --user-data-dir=$H/.config/cg-chrome --no-first-run --no-default-browser-check --start-maximized --disable-dev-shm-usage https://www.google.com
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+EOF
 cat > /etc/systemd/system/claude-grid.service <<EOF
 [Unit]
 Description=Claude Grid hub
@@ -323,6 +342,8 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
 
 systemctl daemon-reload
 systemctl enable --now cg-screen cg-wm cg-vnc claude-grid
+systemctl enable cg-browser >/dev/null 2>&1; systemctl restart cg-browser
+sleep 4; curl -fs http://127.0.0.1:9222/json/version >/dev/null && ok "Browser running on the server's screen" || printf '\033[1;33m! The browser did not start yet: journalctl -u cg-browser\033[0m\n'
 systemctl restart caddy
 
 # ---------- Cloudflare Tunnel (optional) ----------

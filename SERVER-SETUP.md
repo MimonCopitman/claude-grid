@@ -145,6 +145,8 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 
 ## 7. Claude's browser
 
+- The server keeps **one Chrome window open** all the time. **🖥 Browser** shows it, and Claude uses this same
+  Chrome (through Playwright), so sites you sign in to there stay signed in for Claude.
 - Claude uses the browser automatically when you ask, for example: *"Open the site, go to the checkout page and check that the button works."*
 - **🖥 Browser** (at the top) shows live what Claude sees and does.
   - It's **watch-only** by default, so you can't click something by accident.
@@ -200,5 +202,6 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 | Check that everything is running | `systemctl status claude-grid` |
 | Watch the live log | `journalctl -u claude-grid -f` |
 | Restart | `systemctl restart claude-grid` |
+| Restart the server's browser | `systemctl restart cg-browser` |
 | Change the password | `cd claude-grid-main && RESET_PASSWORD=1 bash server-setup.sh` |
 | **Update** to a new version | upload the new `claude-grid-main.zip`, `unzip -o claude-grid-main.zip && cd claude-grid-main`, then `bash server-setup.sh` (password, sessions and pairings are kept) |

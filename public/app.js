@@ -1023,7 +1023,14 @@
     f.term.write(data);
     if (f.foreign) {
       clearTimeout(f.backT);
-      f.backT = setTimeout(() => { f.foreign = false; refit(f); }, 250);
+      f.backT = setTimeout(() => {
+        f.foreign = false;
+        const bf = f.term.buffer.active, atEnd = bf.viewportY >= bf.baseY;
+        refit(f);
+        // re-sync xterm's scroll position after the size switch (see addTouchScroll)
+        const b2 = f.term.buffer.active;
+        f.term.scrollToLine(atEnd ? b2.baseY : Math.min(b2.viewportY, b2.baseY));
+      }, 250);
     }
   }
 
@@ -1377,7 +1384,9 @@
     const scrollBy = (px) => {
       carry += px / lineH();
       const n = Math.trunc(carry);
-      if (n) { f.term.scrollLines(n); carry -= n; }
+      // absolute line, from where the buffer really is: after a resize xterm 6's own scroll position can lag
+      // behind, and scrollLines() (relative to that) then did nothing or jumped the wrong way
+      if (n) { const bf = f.term.buffer.active; f.term.scrollToLine(Math.max(0, Math.min(bf.baseY, bf.viewportY + n))); carry -= n; }
     };
     area.addEventListener('touchstart', (e) => {
       cancelAnimationFrame(raf);

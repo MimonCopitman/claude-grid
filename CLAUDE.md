@@ -176,6 +176,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   sets `--kb`; the key bar sits on it (⌨︎↓ always reachable) and `#grid` shrinks by it.
 - The "Open the link printed by Claude Grid…" message stops reconnecting: only for the Mac's
   local page without a token (`isLocalPage && !isHub`), never on the hub.
+- The hub's browser is a **persistent Chrome** (`cg-browser.service`, user `claude`, DISPLAY :99, profile
+  `~/.config/cg-chrome`, DevTools on 127.0.0.1:9222). Playwright MCP attaches to it (`--cdp-endpoint`); before,
+  Playwright started its own Chrome only while Claude used it, so 🖥 Browser was usually a black screen.
+- Touch scrolling uses `scrollToLine(viewportY + n)`, not `scrollLines(n)`: after a resize xterm 6's internal scroll
+  position lags behind the buffer and relative scrolling did nothing or jumped the wrong way.
 - noVNC is ESM with an `exports` map: resolve it via `require.resolve('@novnc/novnc')`.
 - Terminal links printed by Claude are OSC-8: handled by xterm's `linkHandler`, not the
   web-links addon. Both must go through `openLink`.
