@@ -18,12 +18,22 @@ const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const pty = require('node-pty');
 const webPush = require('./push');
+const files = require('./files');
+const { execFile } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
 const HOST = '127.0.0.1';
 const DATA_DIR = path.join(os.homedir(), '.claude-grid');
 const STATE_FILE = path.join(DATA_DIR, 'sessions.json');
-const SETTINGS_FILE = path.join(DATA_DIR, 'hooks-settings.json');
+// Hub hardening: the server runs as its own user and starts sessions as CLAUDE_GRID_SESSION_USER
+// (via a sudo rule limited to that user). Sessions then can't read the hub's secrets or code.
+// On a Mac these are unset: sessions run as you, like before.
+const SESSION_USER = process.env.CLAUDE_GRID_SESSION_USER || '';
+const SESSION_HOME = process.env.CLAUDE_GRID_SESSION_HOME || os.homedir();
+const SESSION_SHELL = process.env.CLAUDE_GRID_SESSION_SHELL || '/bin/bash';
+// the hooks file must be readable by the session user; it holds no secrets
+const SHARED_DIR = (SESSION_USER && process.env.CLAUDE_GRID_SHARED_DIR) || DATA_DIR;
+const SETTINGS_FILE = path.join(SHARED_DIR, 'hooks-settings.json');
 const TOKEN_FILE = path.join(DATA_DIR, 'token');
 const SCROLLBACK_CHARS = 500_000;
 const CLAUDE_CMD = process.env.CLAUDE_GRID_CMD || 'claude';
@@ -39,9 +49,7 @@ const LOGINS_FILE = path.join(DATA_DIR, 'hub-logins.json');      // on the hub: 
 const ORDER_FILE = path.join(DATA_DIR, 'hub-order.json');        // on the hub: order across machines
 const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub: key pair that signs pushes
 const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
-const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');               // images attached from the iPad (kept 7 days)
-const UPLOAD_MAX = 95 * 1024 * 1024;   // videos; Cloudflare's upload limit is 100 MB
-const IMAGE_MAX = 20 * 1024 * 1024;
+const { UPLOAD_MAX } = files;   // attachments are saved by files.js, as the session user
 const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
@@ -69,7 +77,8 @@ for (const ev of HOOK_EVENTS) {
     hooks: [{ type: 'command', command: hookCmd(ev), timeout: 5 }],
   }];
 }
-fs.writeFileSync(SETTINGS_FILE, JSON.stringify(hookSettings, null, 2));
+fs.mkdirSync(SHARED_DIR, { recursive: true, mode: SESSION_USER ? 0o755 : 0o700 });
+fs.writeFileSync(SETTINGS_FILE, JSON.stringify(hookSettings, null, 2), { mode: 0o644 });
 
 // ---------- zsh startup wrapper ----------
 // Frames use ZDOTDIR=~/.claude-grid/zsh. Each file there loads your real one,
@@ -97,7 +106,28 @@ let order = [];
 const clients = new Set();
 
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const expandHome = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
+const expandHome = (p) => (p && p.startsWith('~') ? path.join(SESSION_HOME, p.slice(1)) : p);
+// Each session gets its own hook token: it can only report *its own* status (POST /hook/<id>/…),
+// never read terminals, type into them or reach other machines like the full access token can.
+const hookToken = (id) => crypto.createHmac('sha256', TOKEN).update(`hook:${id}`).digest('hex').slice(0, 40);
+const sameSecret = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+// File work for sessions (folders, conversations, attachments): in-process on a Mac; on the hub
+// as the session user, so the hub itself needs no access to Claude's files.
+function asSessionUser(method, arg, data) {
+  if (!SESSION_USER) return Promise.resolve(files.run(method, arg, data));
+  return new Promise((resolve) => {
+    const child = execFile('sudo', ['-n', '-u', SESSION_USER, '-H', '--', process.execPath, path.join(__dirname, 'files.js'), method],
+      { maxBuffer: 16 * 1024 * 1024, timeout: 120000 }, (err, stdout) => {
+        try { resolve(JSON.parse(stdout)); } catch { resolve({ error: 'Could not reach the session user (sudo rule missing?)' }); }
+      });
+    child.stdin.end(JSON.stringify({ arg, data: data ? data.toString('base64') : undefined }));
+  });
+}
+const markOpen = (r) => { // which past conversations are open in a terminal right now
+  const running = new Set([...sessions.values()].map((x) => x.claudeSessionId));
+  if (r && Array.isArray(r.conversations)) for (const c of r.conversations) c.open = running.has(c.id);
+  return r;
+};
 const newId = () => crypto.randomBytes(4).toString('hex');
 
 function meta(s) {
@@ -188,7 +218,7 @@ function startPty(s, { resume = false } = {}) {
     ...process.env,
     CLAUDE_GRID_ID: s.id,
     CLAUDE_GRID_PORT: String(PORT),
-    CLAUDE_GRID_TOKEN: TOKEN,
+    CLAUDE_GRID_TOKEN: hookToken(s.id), // only good for reporting this session's status
     CLAUDE_GRID_SETTINGS: SETTINGS_FILE,
     CLAUDE_GRID_CMD: CLAUDE_CMD,
     TERM: 'xterm-256color',
@@ -198,13 +228,26 @@ function startPty(s, { resume = false } = {}) {
   delete env.CLAUDECODE; // in case the grid itself was launched from inside Claude Code
   delete env.CLAUDE_CODE_ENTRYPOINT;
 
-  if (IS_ZSH) {
-    env.CLAUDE_GRID_ORIG_ZDOTDIR = process.env.ZDOTDIR || os.homedir();
-    env.ZDOTDIR = ZDOT;
+  let p;
+  if (SESSION_USER) {
+    // Hub: start the login shell as the session user. Only these variables go along (not the
+    // server's environment), then the shell changes into the project folder.
+    const pass = { TERM: env.TERM, COLORTERM: env.COLORTERM, LANG: env.LANG, CLAUDE_GRID_ID: env.CLAUDE_GRID_ID,
+      CLAUDE_GRID_PORT: env.CLAUDE_GRID_PORT, CLAUDE_GRID_TOKEN: env.CLAUDE_GRID_TOKEN, CLAUDE_GRID_SETTINGS: env.CLAUDE_GRID_SETTINGS,
+      CLAUDE_GRID_CMD: env.CLAUDE_GRID_CMD, CLAUDE_GRID_CWD: s.cwd, ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}) };
+    p = pty.spawn('sudo', ['-n', '-u', SESSION_USER, '-H', '--', '/usr/bin/env', ...Object.entries(pass).map(([k, v]) => `${k}=${v}`),
+      SESSION_SHELL, '-c', `cd -- "$CLAUDE_GRID_CWD" 2>/dev/null || cd; exec ${SESSION_SHELL} -l`], {
+      name: 'xterm-256color', cols: s.cols || 120, rows: s.rows || 32, cwd: '/', env: { PATH: process.env.PATH || '/usr/bin:/bin', LANG: env.LANG },
+    });
+  } else {
+    if (IS_ZSH) {
+      env.CLAUDE_GRID_ORIG_ZDOTDIR = process.env.ZDOTDIR || os.homedir();
+      env.ZDOTDIR = ZDOT;
+    }
+    p = pty.spawn(USER_SHELL, ['-l'], {
+      name: 'xterm-256color', cols: s.cols || 120, rows: s.rows || 32, cwd: s.cwd, env,
+    });
   }
-  const p = pty.spawn(USER_SHELL, ['-l'], {
-    name: 'xterm-256color', cols: s.cols || 120, rows: s.rows || 32, cwd: s.cwd, env,
-  });
   s.pty = p;
   s.buffer = '';
   p.onData((d) => {
@@ -220,7 +263,7 @@ function startPty(s, { resume = false } = {}) {
   });
 
   if (s.mode === 'claude') {
-    let cmd = IS_ZSH ? 'claude' : `${CLAUDE_CMD} --settings "$CLAUDE_GRID_SETTINGS"`;
+    let cmd = IS_ZSH && !SESSION_USER ? 'claude' : `${CLAUDE_CMD} --settings "$CLAUDE_GRID_SETTINGS"`;
     if (resume && s.claudeSessionId) cmd += ` --resume ${shq(s.claudeSessionId)}`;
     setTimeout(() => { if (s.pty === p) p.write(cmd + '\r'); }, 250);
     setStatus(s, 'starting', 'Starting Claude…');
@@ -245,8 +288,9 @@ function restoredStatus(status, message, since) {
 }
 
 function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null, resume = false, layout = null, status = null, message = '', since = null, tag = '' }) {
-  const dir = expandHome(cwd || os.homedir());
-  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`Folder not found: ${dir}`);
+  const dir = expandHome(cwd || SESSION_HOME);
+  try { if (!fs.statSync(dir).isDirectory()) throw new Error(`Not a folder: ${dir}`); }
+  catch (e) { if (e.code === 'ENOENT') throw new Error(`Folder not found: ${dir}`); if (!SESSION_USER || e.code !== 'EACCES') throw e; } // hub: the session user checks it
   const s = {
     id: id || newId(),
     name: name || path.basename(dir) || dir,
@@ -366,74 +410,6 @@ function safeJoin(root, rel) {
   return p.startsWith(root) ? p : null;
 }
 
-function listDirs(input) {
-  let p = expandHome(input || '~/');
-  let base = p, prefix = '';
-  if (!p.endsWith('/')) { base = path.dirname(p); prefix = path.basename(p).toLowerCase(); }
-  try {
-    return fs.readdirSync(base, { withFileTypes: true })
-      .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && !d.name.startsWith('.') && d.name.toLowerCase().startsWith(prefix))
-      .slice(0, 60)
-      .map((d) => path.join(base, d.name));
-  } catch { return []; }
-}
-
-// Folders where Claude Code was used before (for the folder picker): each ~/.claude/projects/<slug>
-// holds conversation files whose lines carry the real "cwd". Read-only, newest first.
-function listProjects() {
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  const found = new Map();
-  let slugs = [];
-  try { slugs = fs.readdirSync(root); } catch { return []; }
-  for (const slug of slugs) {
-    try {
-      const dir = path.join(root, slug);
-      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
-        .map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.m - a.m);
-      if (!files.length) continue;
-      const fd = fs.openSync(files[0].f, 'r'); const buf = Buffer.alloc(65536);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
-      const m = buf.toString('utf8', 0, n).match(/"cwd":"((?:[^"\\]|\\.)*)"/);
-      const cwd = m && JSON.parse(`"${m[1]}"`);
-      if (cwd && fs.existsSync(cwd) && (!found.has(cwd) || found.get(cwd) < files[0].m)) found.set(cwd, files[0].m);
-    } catch {}
-  }
-  return [...found].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([cwd, mtime]) => ({ cwd, mtime }));
-}
-
-// Past Claude Code conversations for a folder (from ~/.claude/projects)
-function listConversations(cwd) {
-  const dir = expandHome(cwd || '');
-  const slug = dir.replace(/[^a-zA-Z0-9]/g, '-');
-  const base = path.join(os.homedir(), '.claude', 'projects', slug);
-  let files = [];
-  try { files = fs.readdirSync(base).filter((f) => f.endsWith('.jsonl')); } catch { return []; }
-  const running = new Set([...sessions.values()].map((x) => x.claudeSessionId));
-  return files
-    .map((f) => { const full = path.join(base, f); return { id: f.slice(0, -6), full, mtime: fs.statSync(full).mtimeMs }; })
-    .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, 20)
-    .map(({ id, full, mtime }) => {
-      let title = '';
-      try {
-        const fd = fs.openSync(full, 'r');
-        const buf = Buffer.alloc(200_000);
-        const n = fs.readSync(fd, buf, 0, buf.length, 0);
-        fs.closeSync(fd);
-        for (const line of buf.toString('utf8', 0, n).split('\n')) {
-          let j; try { j = JSON.parse(line); } catch { continue; }
-          if (j.type === 'summary' && j.summary) { title = j.summary; break; }
-          if (!title && j.type === 'user' && j.message && !j.isMeta) {
-            const c = j.message.content;
-            const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((x) => x.type === 'text') || {}).text : '';
-            if (t && !t.startsWith('<')) title = t;
-          }
-        }
-      } catch {}
-      return { id, mtime, title: (title || '(no messages)').replace(/\s+/g, ' ').slice(0, 90), open: running.has(id) };
-    });
-}
-
 function readBody(req, limit = 1e6) {
   return new Promise((resolve) => {
     let body = '';
@@ -451,43 +427,6 @@ function readBuffer(req, limit) { // binary body; null if larger than limit
   });
 }
 
-// ---------- attached images and videos (📎 on the iPad, paste/drop in a browser) ----------
-// Saved in ~/.claude-grid/uploads on the machine that runs the session (never in the project);
-// the UI then types the path into the terminal, like dropping a file in the Mac app.
-// Claude sees images directly; for a video it pulls frames out with ffmpeg.
-// The type comes from the file's first bytes, not its name: only real images/videos are accepted.
-function fileKind(buf) {
-  if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) return 'png';
-  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
-  if (buf.length > 6 && buf.toString('latin1', 0, 4) === 'GIF8') return 'gif';
-  if (buf.length > 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
-  // MP4/MOV start with an 'ftyp' box: [size 8..512][ftyp][brand, 4 printable chars] (iPhone/iPad videos)
-  if (buf.length > 16 && buf.toString('latin1', 4, 8) === 'ftyp' && buf.readUInt32BE(0) >= 8 && buf.readUInt32BE(0) <= 512
-      && /^[\x20-\x7e]{4}$/.test(buf.toString('latin1', 8, 12))) return buf.toString('latin1', 8, 12) === 'qt  ' ? 'mov' : 'mp4';
-  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
-  return null;
-}
-const isVideoExt = (ext) => ['mov', 'mp4', 'webm'].includes(ext);
-function saveUpload(name, buf) {
-  if (!buf || !buf.length) throw new Error('Empty file');
-  const ext = fileKind(buf);
-  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP) or videos (MP4, MOV, WebM) can be attached');
-  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'Video is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
-  const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-  const file = path.join(UPLOAD_DIR, `${stamp}-${crypto.randomBytes(3).toString('hex')}-${base}.${ext}`);
-  fs.writeFileSync(file, buf, { mode: 0o600 });
-  return file;
-}
-function cleanUploads() { // keep a week
-  try {
-    for (const f of fs.readdirSync(UPLOAD_DIR)) {
-      const p = path.join(UPLOAD_DIR, f);
-      if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400e3) fs.unlinkSync(p);
-    }
-  } catch {}
-}
 // ---------- 🎤 voice to text (hub only, opt-in: needs an OpenAI key set on the server) ----------
 // The app records your voice and sends it here; the hub forwards it to OpenAI's transcription API
 // (the key never leaves the server) and returns the text, which the app types into the prompt.
@@ -544,8 +483,8 @@ const server = http.createServer(async (req, res) => {
 
   // Claude Code hooks: only from this machine, with the token
   if (req.method === 'POST' && url.pathname.startsWith('/hook/')) {
-    if (!tokenOk) { res.writeHead(403); return res.end(); }
     const [, , id, ev] = url.pathname.split('/');
+    if (!isLocalDirect(req) || !id || !sameSecret(url.searchParams.get('token') || '', hookToken(id))) { res.writeHead(403); return res.end(); }
     let payload = {};
     try { payload = JSON.parse((await readBody(req)) || '{}'); } catch {}
     handleHook(id, ev, payload);
@@ -595,8 +534,7 @@ const server = http.createServer(async (req, res) => {
     const p = url.searchParams.get('path');
     const method = url.pathname.slice(5); // dirs | conversations | projects
     if (HUB && machine && machine !== 'local') return json(res, 200, (await agentRpc(machine, method, p)) || {});
-    return json(res, 200, method === 'dirs' ? { home: os.homedir(), dirs: listDirs(p) }
-      : method === 'projects' ? { home: os.homedir(), projects: listProjects() } : { conversations: listConversations(p) });
+    return json(res, 200, markOpen(await asSessionUser(method, p)));
   }
 
   // ----- hub: machines -----
@@ -632,7 +570,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, r.error ? 400 : 200, r);
     }
     if (!sessions.has(id)) return json(res, 404, { error: 'Session not found' });
-    try { return json(res, 200, { path: saveUpload(name, buf) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    const r = await asSessionUser('upload', name, buf);
+    return json(res, r.path ? 200 : 400, r);
   }
 
   // ----- 🎤 voice → text -----
@@ -1122,15 +1061,11 @@ function handleClientMessage(m, ws) {
           order = m.ids.slice(); saveState(); sendList();
         }
         break;
-      case 'rpc': { // a hub asking this machine for folder / conversation lists
-        let result = null;
-        if (m.method === 'dirs') result = { home: os.homedir(), dirs: listDirs(m.path) };
-        if (m.method === 'conversations') result = { conversations: listConversations(m.path) };
-        if (m.method === 'projects') result = { home: os.homedir(), projects: listProjects() };
-        if (m.method === 'upload') { // an image or video attached on the iPad for a session on this Mac
-          try { result = { path: saveUpload(m.name, Buffer.from(String(m.data || ''), 'base64')) }; } catch (e) { result = { error: e.message }; }
-        }
-        ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result }));
+      case 'rpc': { // a hub asking this machine for folders / conversations, or to save an attachment
+        if (!['dirs', 'conversations', 'projects', 'upload'].includes(m.method)) { ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: null })); break; }
+        const data = m.method === 'upload' ? Buffer.from(String(m.data || ''), 'base64') : null;
+        asSessionUser(m.method, m.method === 'upload' ? m.name : m.path, data)
+          .then((result) => ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: markOpen(result) })));
         break;
       }
     }
@@ -1165,7 +1100,7 @@ function start() {
       try { createSession({ ...x, resume: true }); } catch (e) { console.error(`Could not restore ${x.name}: ${e.message}`); }
     }
     restoring = false;
-    cleanUploads();
+    asSessionUser('clean');
     saveState();
     server.once('error', reject);
     server.listen(PORT, HOST, () => {

@@ -1,0 +1,152 @@
+'use strict';
+/*
+ * Claude Grid — file work done on behalf of sessions: list folders, find folders where Claude
+ * was used, list past conversations, save attached images/videos.
+ *
+ * On a Mac this runs inside the server (same user as the sessions).
+ * On the hub the server runs as its own user (`cgrid`) and sessions run as `claude`; there the
+ * server calls this file *as the session user* (sudo -u claude node files.js <method>, JSON on
+ * stdin/stdout), so the hub never needs access to Claude's files and Claude can't read the hub's.
+ */
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+const HOME = os.homedir();
+const UPLOAD_DIR = path.join(HOME, '.claude-grid', 'uploads');   // attachments (kept 7 days)
+const UPLOAD_MAX = 95 * 1024 * 1024;   // videos; Cloudflare's upload limit is 100 MB
+const IMAGE_MAX = 20 * 1024 * 1024;
+const expandHome = (p) => (p && p.startsWith('~') ? path.join(HOME, p.slice(1)) : p);
+
+function listDirs(input) {
+  const p = expandHome(input || '~/');
+  let base = p, prefix = '';
+  if (!p.endsWith('/')) { base = path.dirname(p); prefix = path.basename(p).toLowerCase(); }
+  try {
+    return fs.readdirSync(base, { withFileTypes: true })
+      .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && !d.name.startsWith('.') && d.name.toLowerCase().startsWith(prefix))
+      .slice(0, 60)
+      .map((d) => path.join(base, d.name));
+  } catch { return []; }
+}
+
+// Folders where Claude Code was used before (for the folder picker): each ~/.claude/projects/<slug>
+// holds conversation files whose lines carry the real "cwd". Read-only, newest first.
+function listProjects() {
+  const root = path.join(HOME, '.claude', 'projects');
+  const found = new Map();
+  let slugs = [];
+  try { slugs = fs.readdirSync(root); } catch { return []; }
+  for (const slug of slugs) {
+    try {
+      const dir = path.join(root, slug);
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
+        .map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.m - a.m);
+      if (!files.length) continue;
+      const fd = fs.openSync(files[0].f, 'r'); const buf = Buffer.alloc(65536);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
+      const m = buf.toString('utf8', 0, n).match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+      const cwd = m && JSON.parse(`"${m[1]}"`);
+      if (cwd && fs.existsSync(cwd) && (!found.has(cwd) || found.get(cwd) < files[0].m)) found.set(cwd, files[0].m);
+    } catch {}
+  }
+  return [...found].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([cwd, mtime]) => ({ cwd, mtime }));
+}
+
+// Past Claude Code conversations for a folder (from ~/.claude/projects). The caller marks open ones.
+function listConversations(cwd) {
+  const dir = expandHome(cwd || '');
+  const slug = dir.replace(/[^a-zA-Z0-9]/g, '-');
+  const base = path.join(HOME, '.claude', 'projects', slug);
+  let files = [];
+  try { files = fs.readdirSync(base).filter((f) => f.endsWith('.jsonl')); } catch { return []; }
+  return files
+    .map((f) => { const full = path.join(base, f); return { id: f.slice(0, -6), full, mtime: fs.statSync(full).mtimeMs }; })
+    .sort((a, b) => b.mtime - a.mtime)
+    .slice(0, 20)
+    .map(({ id, full, mtime }) => {
+      let title = '';
+      try {
+        const fd = fs.openSync(full, 'r');
+        const buf = Buffer.alloc(200_000);
+        const n = fs.readSync(fd, buf, 0, buf.length, 0);
+        fs.closeSync(fd);
+        for (const line of buf.toString('utf8', 0, n).split('\n')) {
+          let j; try { j = JSON.parse(line); } catch { continue; }
+          if (j.type === 'summary' && j.summary) { title = j.summary; break; }
+          if (!title && j.type === 'user' && j.message && !j.isMeta) {
+            const c = j.message.content;
+            const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((x) => x.type === 'text') || {}).text : '';
+            if (t && !t.startsWith('<')) title = t;
+          }
+        }
+      } catch {}
+      return { id, mtime, title: (title || '(no messages)').replace(/\s+/g, ' ').slice(0, 90) };
+    });
+}
+
+// ---------- attached images and videos (📎 on the iPad, paste/drop in a browser) ----------
+// Saved in ~/.claude-grid/uploads of the session user (never in the project); the UI then types
+// the path into the terminal, like dropping a file in the Mac app. Claude sees images directly;
+// for a video it pulls frames out with ffmpeg. The type comes from the file's first bytes, not its
+// name: only real images/videos are accepted.
+function fileKind(buf) {
+  if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) return 'png';
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.length > 6 && buf.toString('latin1', 0, 4) === 'GIF8') return 'gif';
+  if (buf.length > 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  // MP4/MOV start with an 'ftyp' box: [size 8..512][ftyp][brand, 4 printable chars] (iPhone/iPad videos)
+  if (buf.length > 16 && buf.toString('latin1', 4, 8) === 'ftyp' && buf.readUInt32BE(0) >= 8 && buf.readUInt32BE(0) <= 512
+      && /^[\x20-\x7e]{4}$/.test(buf.toString('latin1', 8, 12))) return buf.toString('latin1', 8, 12) === 'qt  ' ? 'mov' : 'mp4';
+  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
+  return null;
+}
+const isVideoExt = (ext) => ['mov', 'mp4', 'webm'].includes(ext);
+function saveUpload(name, buf) {
+  if (!buf || !buf.length) throw new Error('Empty file');
+  const ext = fileKind(buf);
+  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP) or videos (MP4, MOV, WebM) can be attached');
+  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'Video is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+  const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const file = path.join(UPLOAD_DIR, `${stamp}-${crypto.randomBytes(3).toString('hex')}-${base}.${ext}`);
+  fs.writeFileSync(file, buf, { mode: 0o600 });
+  return file;
+}
+function cleanUploads() { // keep a week
+  try {
+    for (const f of fs.readdirSync(UPLOAD_DIR)) {
+      const p = path.join(UPLOAD_DIR, f);
+      if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400e3) fs.unlinkSync(p);
+    }
+  } catch {}
+}
+
+// One entry point for both ways of calling this file. Returns plain JSON-able objects.
+function run(method, arg, data) {
+  switch (method) {
+    case 'dirs': return { home: HOME, dirs: listDirs(arg) };
+    case 'projects': return { home: HOME, projects: listProjects() };
+    case 'conversations': return { conversations: listConversations(arg) };
+    case 'upload': try { return { path: saveUpload(arg, data) }; } catch (e) { return { error: e.message }; }
+    case 'clean': cleanUploads(); return {};
+    default: return { error: 'unknown method' };
+  }
+}
+
+module.exports = { run, fileKind, UPLOAD_MAX, IMAGE_MAX };
+
+// Called as the session user by the hub: node files.js <method>, {"arg":…, "data":base64} on stdin
+if (require.main === module) {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (c) => { input += c; });
+  process.stdin.on('end', () => {
+    let req = {};
+    try { req = JSON.parse(input || '{}'); } catch {}
+    const data = req.data ? Buffer.from(req.data, 'base64') : null;
+    process.stdout.write(JSON.stringify(run(process.argv[2], req.arg, data)));
+  });
+}

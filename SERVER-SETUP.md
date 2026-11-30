@@ -101,7 +101,7 @@ The tunnel is remembered too: later updates keep it.
    then on your Mac run (it asks for the key and hides what you type; the key is checked, then stored
    only on the server, readable only by Claude Grid):
    ```bash
-   ssh -t root@YOUR.SERVER.IP 'runuser -u claude -- env HOME=/home/claude node /opt/claude-grid/server.js set-voice-key && systemctl restart claude-grid'
+   ssh -t root@YOUR.SERVER.IP 'runuser -u cgrid -- env HOME=/var/lib/claude-grid node /opt/claude-grid/server.js set-voice-key && systemctl restart claude-grid'
    ```
    Then **🎤** appears in the key bar: tap, speak, tap **■**. The text appears in the prompt (not sent),
    so you can check it and press ↩. Only the recording goes to OpenAI; it is not stored or logged on the
@@ -147,6 +147,19 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
   - **⌨︎ Type** lets you type text into the browser from the iPad.
 
 ## Security — what to know
+
+**Claude on the server is boxed in** (set up by the installer, nothing to do):
+- Claude runs as the user `claude` with **no admin rights**. Claude Grid runs as a separate user
+  (`cgrid`): Claude **can't read** the hub's password, logins, pairings or keys, and can't change
+  Claude Grid's code (it belongs to root).
+- Each terminal only gets a small "status" key: it can report "needs you / finished" for itself,
+  nothing else. So a misled Claude on the server **can't reach your Macs** through the hub.
+- **Claude Code's sandbox** is on and can't be turned off by Claude: commands it runs can only
+  change files in the project folder, and can only reach the internet through an allow-list
+  (GitHub, npm, PyPI; other sites: Claude asks you first).
+- Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
+- Not covered by the sandbox (by design of Claude Code): the browser Claude uses (Playwright) and
+  Claude's own file tools; those follow the permission rules above.
 
 - Signing in to the hub requires the password. After 5 wrong tries, sign-in locks for 15 minutes.
 - Each Mac connects with its own pairing code. Keep the codes private.

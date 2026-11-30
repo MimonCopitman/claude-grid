@@ -33,6 +33,8 @@ public/style.css     All styles; colors come from CSS variables (see themes)
 public/themes.js     Theme palettes; sets CSS variables on <html>; loaded before CSS paints
 public/login.html    Hub login page          public/browser.html  live server browser (noVNC)
 push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
+files.js             Folder lists, Claude projects/conversations, saving attachments. On the hub it runs
+                     as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
 public/sw.js         Service worker: shows push notifications, opens the session on tap. No caching.
 electron/main.js     Mac app shell: runs server.js in-process, window, menus, dock badge,
                      "This Mac" / "All Machines (Hub)" view
@@ -69,6 +71,17 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`hubRoute`). Never require inbound connections to a Mac (it may be behind a VPN or firewall).
 - "Whoever types owns the size": a client sends `resize` on input/focus if the
   server-side size differs (`claimSize`). Keep it that way (Mac + iPad on one session).
+
+### Hub hardening (server only; a Mac is unchanged)
+- The hub runs as **`cgrid`** (data in `/var/lib/claude-grid/.claude-grid`, mode 700). Terminals run
+  as **`claude`** via one sudo rule (`/etc/sudoers.d/claude-grid`: cgrid → claude only), started
+  with only an allow-listed environment (`SESSION_USER` branch in `startPty`).
+- Sessions get a **per-session hook token** (`hookToken(id)` = HMAC of the main token): it can only
+  POST `/hook/<own id>/…`. Never put the main token in a session's environment.
+- `/opt/claude-grid` is owned by root. `/etc/claude-code/managed-settings.json` (root) turns on
+  Claude Code's sandbox (bubblewrap; `/etc/apparmor.d/bwrap-claude-grid` lets only bwrap create
+  user namespaces), locks bypass mode off and denies Claude's tools the hub's files.
+- Anything the hub reads/writes in Claude's home goes through `asSessionUser()` → files.js.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
@@ -109,6 +122,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    hidden sessions without name. Never put terminal output in a push.
    Voice (🎤) is the other opt-in exception: only the user's recording, only to api.openai.com,
    only when a key is set on the hub; audio/text/key are never stored or logged by the hub.
+9. **Hub: keep sessions and the hub apart.** Sessions run as `claude`, the hub as `cgrid`; sessions
+   only ever hold their own hook token; the app code and Claude Code rules stay root-owned.
 
 ## Hard-won lessons — don't reintroduce these bugs
 - **A new server-side file must be added to `build.files` in package.json** (like `push.js`),

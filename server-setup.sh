@@ -32,8 +32,12 @@ ARCH="$(dpkg --print-architecture)"
 SRC="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$SRC/server.js" ] || die "Run this from inside the unzipped Claude Grid folder (claude-grid-main)."
 APP=/opt/claude-grid
-U=claude
+U=claude                      # Claude Code runs as this user (no admin rights)
 H=/home/$U
+GU=cgrid                      # Claude Grid itself runs as this user; Claude can't read its files
+GH=/var/lib/claude-grid
+GDATA=$GH/.claude-grid        # hub password hash, logins, pairings, push + voice keys
+SHARED=/var/lib/claude-grid-shared   # hooks file the sessions read (no secrets)
 GRID_NAME="${GRID_NAME:-Server}"
 
 # ---------- address ----------
@@ -55,7 +59,7 @@ ok "Address: https://$DOMAIN$([ "$CF_TUNNEL" = 1 ] && echo ' (through Cloudflare
 # ---------- password ----------
 # Re-running this script (to update) keeps your password unless RESET_PASSWORD=1
 NEED_PW=1
-if [ -f "$H/.claude-grid/hub-auth.json" ] && [ "${RESET_PASSWORD:-0}" != "1" ]; then
+if { [ -f "$GDATA/hub-auth.json" ] || [ -f "$H/.claude-grid/hub-auth.json" ]; } && [ "${RESET_PASSWORD:-0}" != "1" ]; then
   NEED_PW=0
   ok "Keeping your existing hub password (to change it: RESET_PASSWORD=1 bash server-setup.sh)"
 fi
@@ -84,7 +88,7 @@ fi
 echo 'DPkg::Lock::Timeout "1200";' > /etc/apt/apt.conf.d/90claude-grid-lock-wait
 apt-get update -y
 apt-get install -y curl ca-certificates gnupg git unzip build-essential python3 \
-  xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation ffmpeg \
+  xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation ffmpeg bubblewrap socat \
   ufw unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
 
 # Node.js 22
@@ -110,6 +114,32 @@ chown -R $U:$U "$H/projects"
 grep -q '.local/bin' "$H/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.bashrc"
 grep -q 'DISPLAY=:99' "$H/.bashrc" 2>/dev/null || echo 'export DISPLAY=:99   # the virtual screen you can watch in Claude Grid' >> "$H/.bashrc"
 
+# ---------- Claude Grid's own user (separate from Claude) ----------
+# The hub runs as $GU and starts each terminal as $U through one sudo rule. So Claude (as $U)
+# can't read the hub's secrets (password hash, pairings, push/voice keys, access token) or
+# change its code, and sessions only ever get a hook token that reports their own status.
+say "Creating the '$GU' user (Claude Grid runs as this user, separate from Claude)"
+id -u $GU >/dev/null 2>&1 || useradd --system --create-home --home-dir "$GH" --shell /usr/sbin/nologin $GU
+usermod -aG $U $GU                       # lets the hub see project folders (not the other way round)
+mkdir -p "$GDATA" && chown -R $GU:$GU "$GH" && chmod 700 "$GH" "$GDATA"
+mkdir -p "$SHARED" && chown $GU:$GU "$SHARED" && chmod 755 "$SHARED"
+printf '# Claude Grid: the hub (%s) starts terminals as %s, nothing else\n%s ALL=(%s) NOPASSWD: ALL\n' $GU $U $GU $U > /etc/sudoers.d/claude-grid.new
+chmod 440 /etc/sudoers.d/claude-grid.new
+visudo -cf /etc/sudoers.d/claude-grid.new >/dev/null || die "sudo rule check failed"
+mv /etc/sudoers.d/claude-grid.new /etc/sudoers.d/claude-grid
+systemctl stop claude-grid 2>/dev/null || true   # nothing may write hub files while they move
+# Move the hub's data out of Claude's home (installs from before 2.0.17), then make sure no
+# hub secret is left there. Attachments (uploads/) stay with Claude, who needs to read them.
+for f in hub-auth.json hub-logins.json hub-machines.json hub-order.json push-vapid.json push-subs.json voice.json sessions.json sessions.json.bak token; do
+  if [ -f "$H/.claude-grid/$f" ]; then
+    [ -f "$GDATA/$f" ] || mv "$H/.claude-grid/$f" "$GDATA/$f"
+    rm -f "$H/.claude-grid/$f"
+  fi
+done
+rm -rf "$H/.claude-grid/url" "$H/.claude-grid/pid" "$H/.claude-grid/hooks-settings.json" "$H/.claude-grid/zsh"
+chown -R $GU:$GU "$GDATA"; chmod 600 "$GDATA"/*.json "$GDATA"/token 2>/dev/null || true
+ok "Hub data in $GDATA (only $GU can read it)"
+
 # ---------- Claude Code ----------
 say "Installing Claude Code"
 su - $U -c 'curl -fsSL https://claude.ai/install.sh | bash' || die "Claude Code install failed"
@@ -127,14 +157,63 @@ systemctl stop claude-grid 2>/dev/null || true   # sessions are saved and resume
 rm -rf "$APP" && mkdir -p "$APP"
 cp -R "$SRC/." "$APP/"
 rm -rf "$APP/node_modules" "$APP/dist"
-chown -R $U:$U "$APP"
-su - $U -c "cd $APP && npm install --omit=dev --no-audit --no-fund" || die "npm install failed"
+( cd "$APP" && npm install --omit=dev --no-audit --no-fund ) || die "npm install failed"
+# the code belongs to root: neither Claude nor the hub can change it
+chown -R root:root "$APP" && chmod -R go-w "$APP"
 if [ "$NEED_PW" = 1 ]; then
-  ( cd "$APP" && runuser -u $U -- env HOME="$H" CLAUDE_GRID_HUB=1 CLAUDE_GRID_NEW_PASSWORD="$PW1" node "$APP/server.js" set-password >/dev/null ) \
+  ( cd "$APP" && runuser -u $GU -- env HOME="$GH" CLAUDE_GRID_HUB=1 CLAUDE_GRID_NEW_PASSWORD="$PW1" node "$APP/server.js" set-password >/dev/null ) \
     || die "Could not save the password"
 fi
 unset PW1 PW2
 ok "Claude Grid installed in $APP"
+
+# ---------- rules for Claude Code on this server (root-owned, Claude can't change them) ----------
+say "Locking down Claude Code on this server (sandbox + permissions)"
+# Ubuntu 24.04 blocks the user namespaces bubblewrap (Claude Code's sandbox) needs; exempt only bwrap.
+if [ -d /etc/apparmor.d ] && command -v apparmor_parser >/dev/null; then
+  cat > /etc/apparmor.d/bwrap-claude-grid <<'APPARMOR'
+# Claude Grid: let bubblewrap (Claude Code sandbox) create user namespaces.
+# Ubuntu 24.04 restricts unprivileged user namespaces; this exempts only /usr/bin/bwrap.
+abi <abi/4.0>,
+include <tunables/global>
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+APPARMOR
+  apparmor_parser -r /etc/apparmor.d/bwrap-claude-grid || die "Could not load the AppArmor rule for the sandbox"
+fi
+runuser -u $U -- bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net --unshare-pid -- /bin/true \
+  || die "Claude Code's sandbox (bubblewrap) does not work on this server"
+mkdir -p /etc/claude-code
+cat > /etc/claude-code/managed-settings.json.new <<'MANAGED'
+{
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "Read(//var/lib/claude-grid/**)",
+      "Edit(//var/lib/claude-grid/**)",
+      "Edit(//opt/claude-grid/**)",
+      "Edit(//etc/claude-code/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": [
+        "github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
+        "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"
+      ]
+    }
+  }
+}
+MANAGED
+python3 -m json.tool /etc/claude-code/managed-settings.json.new >/dev/null || die "managed-settings.json is not valid JSON"
+mv /etc/claude-code/managed-settings.json.new /etc/claude-code/managed-settings.json
+chown -R root:root /etc/claude-code && chmod 755 /etc/claude-code && chmod 644 /etc/claude-code/managed-settings.json
+ok "Claude Code: sandbox on, ask-before-acting locked, hub files off-limits"
 
 # ---------- services ----------
 say "Setting up services (start automatically, restart if they crash)"
@@ -182,13 +261,16 @@ Description=Claude Grid hub
 After=network-online.target cg-screen.service
 Wants=network-online.target
 [Service]
-User=$U
-WorkingDirectory=$H
-Environment=HOME=$H
+User=$GU
+WorkingDirectory=$GH
+Environment=HOME=$GH
 Environment=SHELL=/bin/bash
-Environment=PATH=$H/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=LANG=C.UTF-8
 Environment=DISPLAY=:99
+Environment=CLAUDE_GRID_SESSION_USER=$U
+Environment=CLAUDE_GRID_SESSION_HOME=$H
+Environment=CLAUDE_GRID_SHARED_DIR=$SHARED
 Environment=CLAUDE_GRID_HUB=1
 Environment=CLAUDE_GRID_BROWSER=1
 Environment="CLAUDE_GRID_MACHINE=$GRID_NAME"
