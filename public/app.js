@@ -162,8 +162,8 @@
       }
       else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
       else if (m.t === 'hubState') paintHubState(m);
-      else if (m.t === 'output') frames.get(m.id)?.term.write(m.data);
-      else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); f.term.write(m.data); } }
+      else if (m.t === 'output') { const f = frames.get(m.id); if (f) writeOut(f, m.data); }
+      else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); writeOut(f, m.data); } }
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
@@ -995,18 +995,42 @@
 
   function refit(f) {
     if (!f.el.isConnected || f.el.offsetParent === null || f.el.parentElement === stash) return;
+    if (f.foreign) return; // showing output at the other screen's size; goes back to our size when it pauses
     try { f.fit.fit(); } catch { return; }
     const size = `${f.term.cols}x${f.term.rows}`;
     if (size !== f.lastSize) {
+      // we already decided this terminal's size (it still has our last size), or this is the Mac/desktop
+      const owned = !f.meta.cols || `${f.meta.cols}x${f.meta.rows}` === f.lastSize;
       f.lastSize = size;
-      f.meta.cols = f.term.cols; f.meta.rows = f.term.rows;
-      send({ t: 'resize', id: f.id, cols: f.term.cols, rows: f.term.rows });
+      // A phone/iPad resizes only the session you're looking at. It used to resize *every* session to
+      // the small screen as soon as it opened, so Claude printed for the phone on the Mac too.
+      if (!isTouch || owned || (f.id === currentSessionId() && !document.body.classList.contains('at-home'))) {
+        f.meta.cols = f.term.cols; f.meta.rows = f.term.rows;
+        send({ t: 'resize', id: f.id, cols: f.term.cols, rows: f.term.rows });
+      }
+    }
+  }
+
+  // Output is printed for the session's real size (set by whichever screen uses it). Drawing it at another
+  // width breaks it apart (words cut, letters in a column on the right). So: write it at that size, then,
+  // once the output pauses, shrink/grow back to fit this window; xterm re-wraps the lines on the way.
+  function writeOut(f, data) {
+    const c = f.meta.cols | 0, r = f.meta.rows | 0;
+    if (c > 1 && r > 1 && (c !== f.term.cols || r !== f.term.rows) && f.el.parentElement !== stash) {
+      f.foreign = true;
+      try { f.term.resize(c, r); } catch {}
+    }
+    f.term.write(data);
+    if (f.foreign) {
+      clearTimeout(f.backT);
+      f.backT = setTimeout(() => { f.foreign = false; refit(f); }, 250);
     }
   }
 
   // Several screens can show the same terminal (Mac + iPad). The one you type in decides its size.
   function claimSize(f) {
     if (!f || f.el.parentElement === stash) return;
+    if (f.foreign) { clearTimeout(f.backT); f.foreign = false; try { f.fit.fit(); } catch {} f.lastSize = `${f.term.cols}x${f.term.rows}`; }
     if (f.meta.cols !== f.term.cols || f.meta.rows !== f.term.rows) {
       f.meta.cols = f.term.cols; f.meta.rows = f.term.rows;
       send({ t: 'resize', id: f.id, cols: f.term.cols, rows: f.term.rows });

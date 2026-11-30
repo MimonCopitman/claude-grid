@@ -71,6 +71,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`hubRoute`). Never require inbound connections to a Mac (it may be behind a VPN or firewall).
 - "Whoever types owns the size": a client sends `resize` on input/focus if the
   server-side size differs (`claimSize`). Keep it that way (Mac + iPad on one session).
+  On touch screens `refit` resizes only the session being looked at (or one it already sized); a phone used to
+  shrink *every* session when it opened. Output is written at the session's real size (`writeOut`: resize the
+  xterm to `meta.cols/rows`, write, and refit back after a 250 ms pause, letting xterm re-wrap), so a screen whose
+  size differs never draws it broken.
 
 ### Hub hardening (server only; a Mac is unchanged)
 - The hub runs as **`cgrid`** (data in `/var/lib/claude-grid/.claude-grid`, mode 700). Terminals run
@@ -157,6 +161,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - **An open page reloads itself after an update**: the server sends `version` in `list`; if it differs from the
   version the page started with, `location.reload()`. iPhone/iPad home-screen apps resume the old page instead of
   reloading, so without this they keep showing the previous version.
+- The key bar's height *adds* `env(safe-area-inset-bottom)` (iPhone home indicator); taking it out of
+  `--foot-h` cut the keys in half.
 - Phones claim the terminal size when a session is **opened** (`focusFrame` → `claimSize`), not only on typing:
   a session sized for the Mac's wide window otherwise wraps into a mess on the phone. Phone default font: 11 px.
 - Tests that restart the server: kill only the listener (`lsof -ti tcp:PORT -sTCP:LISTEN`); plain `lsof -ti`
