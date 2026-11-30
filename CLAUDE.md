@@ -76,8 +76,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
   cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `push-vapid.json` (push signing
   key), `push-subs.json` (devices + each device's hidden list; mode 600).
-- `~/.claude-grid/uploads/` (every machine): images attached from the iPad/browser (`POST /api/upload`,
-  login/token + same-origin; type checked by magic bytes; 10 MB; deleted after 7 days). For a Mac's
+- `~/.claude-grid/uploads/` (every machine): images/videos attached from the iPad/browser (`POST /api/upload`,
+  login/token + same-origin; type checked by magic bytes; images 20 MB, videos 95 MB = under
+  Cloudflare's 100 MB; deleted after 7 days; the Mac link accepts messages up to 256 MB). For a Mac's
   session the hub forwards it over the link as `rpc` method `upload`; the UI types the returned path.
 - Browser/Electron `localStorage` keys `cg-*`: view, current, layout (`cg-rows-map`,
   one layout per "hidden" combination), hidden tags/ids/machines, theme, font size, etc.

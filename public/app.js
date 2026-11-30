@@ -561,7 +561,7 @@
   function dropFiles(id, fileList) {
     const f = frames.get(id);
     if (!f) return;
-    if (!native) return attachImages(id, fileList); // a browser can't see file paths: upload images instead
+    if (!native) return attachFiles(id, fileList); // a browser can't see file paths: upload images instead
     const paths = [...fileList].map((file) => native?.pathForFile?.(file) || '').filter(Boolean);
     if (!paths.length) {
       toast('Could not read the dropped file path.', true);
@@ -588,33 +588,56 @@
       return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
     } finally { URL.revokeObjectURL(url); }
   }
-  async function attachImages(id, files) {
+  const isImageFile = (x) => /^image\//.test(x.type) || /\.(heic|heif)$/i.test(x.name || '');
+  const isVideoFile = (x) => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name || '');
+  const VIDEO_MAX = 95 * 1024 * 1024; // Cloudflare's upload limit is 100 MB
+  // XMLHttpRequest instead of fetch: it reports upload progress (a video can take a while)
+  function upload(id, blob, name, onProgress) {
+    return new Promise((resolve, reject) => {
+      const q = new URLSearchParams({ id, name });
+      if (TOKEN) q.set('token', TOKEN);
+      const x = new XMLHttpRequest();
+      x.open('POST', `/api/upload?${q}`);
+      x.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+      x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+      x.onload = () => {
+        let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+        if (x.status === 200 && j.path) resolve(j.path); else reject(new Error(j.error || `HTTP ${x.status}`));
+      };
+      x.onerror = () => reject(new Error('connection lost'));
+      x.send(blob);
+    });
+  }
+  async function attachFiles(id, files) {
     const f = frames.get(id);
-    const imgs = [...files].filter((x) => /^image\//.test(x.type) || /\.(heic|heif)$/i.test(x.name || ''));
-    if (!f || !imgs.length) return toast('Only images can be attached.', true);
-    const paths = [];
-    for (const file of imgs) {
-      toast(`Sending ${imgs.length > 1 ? `image ${paths.length + 1} of ${imgs.length}` : 'image'}…`);
+    const list = [...files].filter((x) => isImageFile(x) || isVideoFile(x));
+    if (!f || !list.length) return toast('Only images and videos can be attached.', true);
+    const paths = []; let videos = 0;
+    for (const [i, file] of list.entries()) {
+      const video = isVideoFile(file);
+      const what = `${video ? 'video' : 'image'}${list.length > 1 ? ` ${i + 1} of ${list.length}` : ''}`;
+      if (video && file.size > VIDEO_MAX) { toast(`${file.name || 'The video'} is too large (max 95 MB). Trim it or send a shorter clip.`, true); continue; }
+      toast(`Sending ${what}…`);
       try {
-        const blob = await prepareImage(file);
-        const q = new URLSearchParams({ id, name: file.name || 'image' });
-        if (TOKEN) q.set('token', TOKEN);
-        const r = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok || !j.path) throw new Error(j.error || `HTTP ${r.status}`);
-        paths.push(j.path);
-      } catch (e) { toast(`Could not attach ${file.name || 'the image'}: ${e.message}`, true); }
+        const blob = video ? file : await prepareImage(file); // videos go as they are
+        let last = -1;
+        paths.push(await upload(id, blob, file.name || (video ? 'video' : 'image'), (pct) => {
+          if (pct - last >= 10 || pct === 100) { last = pct; toast(`Sending ${what}… ${pct}%`); }
+        }));
+        if (video) videos++;
+      } catch (e) { toast(`Could not attach ${file.name || `the ${video ? 'video' : 'image'}`}: ${e.message}`, true); }
     }
     if (!paths.length) return;
     claimSize(f);
     f.term.paste(paths.map(shellEscape).join(' ') + ' ');
-    toast(paths.length > 1 ? `${paths.length} images attached` : 'Image attached. Add your message and press ↩');
+    toast(videos ? `${videos > 1 ? 'Videos' : 'Video'} attached. Tell Claude what to look for (it takes frames from the video with ffmpeg) and press ↩`
+      : paths.length > 1 ? `${paths.length} images attached` : 'Image attached. Add your message and press ↩');
     focusFrame(id);
   }
-  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
   document.body.appendChild(imagePicker);
   let pickFor = null;
-  imagePicker.addEventListener('change', () => { if (pickFor && imagePicker.files.length) attachImages(pickFor, imagePicker.files); imagePicker.value = ''; });
+  imagePicker.addEventListener('change', () => { if (pickFor && imagePicker.files.length) attachFiles(pickFor, imagePicker.files); imagePicker.value = ''; });
   // pasting an image (⌘V in a browser on the hub, or the iPad) → attach it; text pastes stay normal
   document.addEventListener('paste', (e) => {
     if (native) return; // in the Mac app, Claude Code reads images from the clipboard itself (Ctrl+V)
@@ -623,7 +646,7 @@
     const id = currentSessionId();
     if (!id) return;
     e.preventDefault(); e.stopPropagation();
-    attachImages(id, files);
+    attachFiles(id, files);
   }, true);
 
   // dropping a file anywhere else must not navigate away from the app
@@ -1319,7 +1342,7 @@
           const items = await navigator.clipboard.read();
           const imgs = [];
           for (const it of items) { const t = it.types.find((x) => x.startsWith('image/')); if (t) imgs.push(new File([await it.getType(t)], `pasted.${t.split('/')[1]}`, { type: t })); }
-          if (imgs.length) return attachImages(f.id, imgs);
+          if (imgs.length) return attachFiles(f.id, imgs);
           const tt = items.find((it) => it.types.includes('text/plain'));
           if (tt) { const t = await (await tt.getType('text/plain')).text(); if (t) f.term.paste(t); return; }
         }

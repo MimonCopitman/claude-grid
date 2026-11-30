@@ -87,10 +87,12 @@ The tunnel is remembered too: later updates keep it.
    "A hidden session needs you". Notifications travel end-to-end encrypted through Apple's push
    service and never contain terminal text. To turn them off: iPad **Settings → Notifications → Claude Grid**.
 
-5. **Attach images (screenshots, photos):** tap **📎** in the key bar and pick one or more images, or
+5. **Attach images and videos:** tap **📎** in the key bar and pick photos, screenshots or videos, or
    copy an image and tap **Paste**. The image goes to the computer that runs that session (the server,
    or your Mac through the hub), and its path appears in the prompt. Add your message and press ↩:
    Claude sees the image. iPad photos are converted to JPEG and big ones are shrunk to 2048 px.
+   **Videos** (up to 95 MB) are sent as they are; tell Claude what to look for, and it takes frames out
+   of the video with `ffmpeg` (installed on the server; on a Mac: `brew install ffmpeg`).
    Attached images are kept for 7 days in `~/.claude-grid/uploads` on that computer, never in your project.
    In a browser on a computer you can also paste (⌘V) or drop an image onto a terminal.
 

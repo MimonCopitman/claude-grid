@@ -84,7 +84,7 @@ fi
 echo 'DPkg::Lock::Timeout "1200";' > /etc/apt/apt.conf.d/90claude-grid-lock-wait
 apt-get update -y
 apt-get install -y curl ca-certificates gnupg git unzip build-essential python3 \
-  xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation \
+  xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation ffmpeg \
   ufw unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
 
 # Node.js 22

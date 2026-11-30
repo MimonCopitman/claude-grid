@@ -39,7 +39,8 @@ const ORDER_FILE = path.join(DATA_DIR, 'hub-order.json');        // on the hub: 
 const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub: key pair that signs pushes
 const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');               // images attached from the iPad (kept 7 days)
-const UPLOAD_MAX = 10 * 1024 * 1024;
+const UPLOAD_MAX = 95 * 1024 * 1024;   // videos; Cloudflare's upload limit is 100 MB
+const IMAGE_MAX = 20 * 1024 * 1024;
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
 const VNC_PORT = Number(process.env.CLAUDE_GRID_VNC_PORT || 5900);
@@ -425,22 +426,28 @@ function readBuffer(req, limit) { // binary body; null if larger than limit
   });
 }
 
-// ---------- attached images (📎 on the iPad, paste/drop in a browser) ----------
+// ---------- attached images and videos (📎 on the iPad, paste/drop in a browser) ----------
 // Saved in ~/.claude-grid/uploads on the machine that runs the session (never in the project);
 // the UI then types the path into the terminal, like dropping a file in the Mac app.
-// The type comes from the file's first bytes, not its name: only real images are accepted.
-function imageKind(buf) {
+// Claude sees images directly; for a video it pulls frames out with ffmpeg.
+// The type comes from the file's first bytes, not its name: only real images/videos are accepted.
+function fileKind(buf) {
   if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) return 'png';
   if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
   if (buf.length > 6 && buf.toString('latin1', 0, 4) === 'GIF8') return 'gif';
   if (buf.length > 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  // MP4/MOV start with an 'ftyp' box: [size 8..512][ftyp][brand, 4 printable chars] (iPhone/iPad videos)
+  if (buf.length > 16 && buf.toString('latin1', 4, 8) === 'ftyp' && buf.readUInt32BE(0) >= 8 && buf.readUInt32BE(0) <= 512
+      && /^[\x20-\x7e]{4}$/.test(buf.toString('latin1', 8, 12))) return buf.toString('latin1', 8, 12) === 'qt  ' ? 'mov' : 'mp4';
+  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
   return null;
 }
+const isVideoExt = (ext) => ['mov', 'mp4', 'webm'].includes(ext);
 function saveUpload(name, buf) {
   if (!buf || !buf.length) throw new Error('Empty file');
-  if (buf.length > UPLOAD_MAX) throw new Error('Image is too large (max 10 MB)');
-  const ext = imageKind(buf);
-  if (!ext) throw new Error('Only PNG, JPEG, GIF or WebP images can be attached');
+  const ext = fileKind(buf);
+  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP) or videos (MP4, MOV, WebM) can be attached');
+  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'Video is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
   fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
   const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
@@ -546,14 +553,14 @@ const server = http.createServer(async (req, res) => {
     const id = url.searchParams.get('id') || '';
     const name = (url.searchParams.get('name') || 'image').slice(0, 120);
     // too large: answer first (so the iPad can say why), then drop the connection
-    const tooBig = () => { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end(JSON.stringify({ error: 'Image is too large (max 10 MB)' })); res.on('finish', () => req.destroy()); };
+    const tooBig = () => { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end(JSON.stringify({ error: 'File is too large (max 95 MB)' })); res.on('finish', () => req.destroy()); };
     if (Number(req.headers['content-length']) > UPLOAD_MAX) return tooBig();
     const buf = await readBuffer(req, UPLOAD_MAX);
     if (!buf) return tooBig();
     const sp = HUB ? splitId(id) : null;
     if (sp) { // a session on a Mac: send the image there, through its link to this hub
       const a = agents.get(sp[0]);
-      const r = await agentRpc(sp[0], 'upload', null, { name, data: buf.toString('base64') }, 30000);
+      const r = await agentRpc(sp[0], 'upload', null, { name, data: buf.toString('base64') }, 30000 + buf.length / 20); // ~20 KB/ms… plenty for a video
       if (!r) return json(res, 502, { error: `Could not send the image to ${a ? a.name : 'that Mac'}. Is it online and updated to the latest Claude Grid?` });
       return json(res, r.error ? 400 : 200, r);
     }
@@ -619,6 +626,9 @@ const server = http.createServer(async (req, res) => {
   if (!file) { res.writeHead(404); return res.end(); }
   serveFile(res, file);
 });
+
+// a 95 MB video over a slow phone connection can take longer than Node's default 5 minutes
+server.requestTimeout = 30 * 60e3;
 
 // ---------- WebSocket ----------
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
@@ -950,7 +960,7 @@ function connectHub() {
   const wsUrl = cfg.url.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/agent';
   let ws;
   try {
-    ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME) }, handshakeTimeout: 15000 });
+    ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME) }, handshakeTimeout: 15000, maxPayload: 256 * 1024 * 1024 }); // videos attached on the iPad come through here
   } catch (e) { hubState = { state: 'error', url: cfg.url, error: e.message }; broadcastHubState(); return; }
   ws.isHubLink = true;
   hubLink = ws;
@@ -1037,7 +1047,7 @@ function handleClientMessage(m, ws) {
         let result = null;
         if (m.method === 'dirs') result = { home: os.homedir(), dirs: listDirs(m.path) };
         if (m.method === 'conversations') result = { conversations: listConversations(m.path) };
-        if (m.method === 'upload') { // an image attached on the iPad for a session on this Mac
+        if (m.method === 'upload') { // an image or video attached on the iPad for a session on this Mac
           try { result = { path: saveUpload(m.name, Buffer.from(String(m.data || ''), 'base64')) }; } catch (e) { result = { error: e.message }; }
         }
         ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result }));
