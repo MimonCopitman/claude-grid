@@ -25,7 +25,7 @@ Any provider with Ubuntu works. For example, **Hetzner Cloud** is inexpensive an
 In Terminal **on your Mac** (replace `1.2.3.4` with your server's address and the zip name with your version):
 
 ```bash
-scp ~/Downloads/claude-grid-2.0.1.zip root@1.2.3.4:
+scp ~/Downloads/claude-grid-2.0.2.zip root@1.2.3.4:
 ssh root@1.2.3.4
 ```
 
@@ -33,7 +33,7 @@ Then **on the server**:
 
 ```bash
 apt-get install -y unzip
-unzip claude-grid-2.0.1.zip
+unzip claude-grid-2.0.2.zip
 cd claude-grid
 bash server-setup.sh
 ```
@@ -45,7 +45,17 @@ https://1-2-3-4.sslip.io
 ```
 
 That's your hub's address. It uses HTTPS with a real certificate, and you don't need to buy a domain.
-If you have your own domain: `DOMAIN=grid.example.com bash server-setup.sh` (point the domain at the server's IP first).
+
+**Your own domain (recommended).** Some internet providers block `sslip.io` addresses (for example, you see an
+"access restricted by the authorities" page instead of the login). Then use a domain of your own:
+1. Where your domain's DNS is managed, add an **A** record: name `grid`, value = the server's IP.
+   On Cloudflare, set it to **DNS only** (grey cloud), not proxied.
+2. On the server: `cd claude-grid && DOMAIN=grid.example.com bash server-setup.sh`
+
+The server remembers the domain, so later updates (`bash server-setup.sh`) keep using it.
+
+> On a brand-new server the installer may first say it's waiting for the server's first-boot setup.
+> That's Ubuntu installing its own updates. It continues by itself after a few minutes.
 
 ## 3. On the iPad
 

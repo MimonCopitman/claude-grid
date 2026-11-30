@@ -35,7 +35,12 @@ GRID_NAME="${GRID_NAME:-Server}"
 # ---------- address ----------
 PUBIP="$(curl -fsS4 https://api.ipify.org || curl -fsS4 https://ifconfig.me || true)"
 [ -n "$PUBIP" ] || die "Could not find this server's public IP address."
-DOMAIN="${DOMAIN:-${PUBIP//./-}.sslip.io}"
+# A domain given once (DOMAIN=…) is remembered, so re-running this script to update
+# never silently switches back to sslip.io (some internet providers block sslip.io).
+SAVED_DOMAIN="$(cat /etc/claude-grid/domain 2>/dev/null || true)"
+DOMAIN="${DOMAIN:-${SAVED_DOMAIN:-${PUBIP//./-}.sslip.io}}"
+mkdir -p /etc/claude-grid && echo "$DOMAIN" > /etc/claude-grid/domain
+ok "Address: https://$DOMAIN"
 
 # ---------- password ----------
 # Re-running this script (to update) keeps your password unless RESET_PASSWORD=1
@@ -57,6 +62,16 @@ done
 # ---------- packages ----------
 say "Installing system packages (a few minutes)"
 export DEBIAN_FRONTEND=noninteractive
+# Ubuntu 24.04: stop needrestart from opening a "restart services?" dialog mid-install
+export NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
+# A brand-new server runs its own first-boot upgrade (cloud-init / unattended-upgrades)
+# for a few minutes and holds the apt lock. Wait for it instead of failing.
+if command -v cloud-init >/dev/null; then
+  echo "Waiting for the server's first-boot setup to finish (can take a few minutes)…"
+  timeout 1200 cloud-init status --wait >/dev/null 2>&1 || true
+fi
+# Every apt-get below (also the ones run by other installers) waits up to 20 min for the lock
+echo 'DPkg::Lock::Timeout "1200";' > /etc/apt/apt.conf.d/90claude-grid-lock-wait
 apt-get update -y
 apt-get install -y curl ca-certificates gnupg git unzip build-essential python3 \
   xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation \
@@ -202,10 +217,12 @@ ok "Firewall on, automatic security updates on"
 # ---------- check ----------
 sleep 4
 systemctl is-active --quiet claude-grid || die "Claude Grid did not start. See: journalctl -u claude-grid -n 50"
+HTTPS_OK=0
 for i in $(seq 1 30); do
-  curl -fsS -o /dev/null "https://$DOMAIN/login" && break
-  sleep 3
+  curl -fsS -o /dev/null "https://$DOMAIN/login" 2>/dev/null && { HTTPS_OK=1; break; }
+  sleep 3   # Caddy is still getting the certificate
 done
+[ "$HTTPS_OK" = 1 ] || printf '\n\033[1;33m! https://%s is not reachable yet. Check that the domain points to %s,\n  then see: journalctl -u caddy -n 30\033[0m\n' "$DOMAIN" "$PUBIP"
 
 cat <<EOF
 
