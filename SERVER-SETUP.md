@@ -149,7 +149,8 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
   Chrome (through Playwright), so sites you sign in to there stay signed in for Claude.
 - Claude uses the browser automatically when you ask, for example: *"Open the site, go to the checkout page and check that the button works."*
 - **🖥 Browser** (at the top) shows live what Claude sees and does.
-  - It's **watch-only** by default, so you can't click something by accident.
+  - It's **watch-only** by default, so you can't click something by accident. Tapping the screen then shows
+    **🖱 Take control**.
   - **🖱 Control** gives you control, for example to sign in to a site yourself. Claude keeps that sign-in for next time.
   - **⌨︎ Type** lets you type text into the browser from the iPad.
 

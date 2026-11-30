@@ -18,7 +18,11 @@
     #typebox { display: none; gap: 6px; padding: 6px 10px; background: var(--panel2); border-bottom: 1px solid var(--line); }
     #typebox.open { display: flex; }
     #typebox input { flex: 1; padding: 7px 9px; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 15px; }
-    #screen { flex: 1; min-height: 0; background: #000; }
+    #screen { flex: 1; min-height: 0; background: #000; position: relative; }
+    #hint { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 5; display: none; align-items: center; gap: 10px;
+      background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.35); max-width: calc(100% - 24px); }
+    #hint.show { display: flex; }
+    #hint button { white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -35,7 +39,7 @@
     <button type="button" id="btn-enter">↩ Enter</button>
     <button type="button" id="btn-bksp">⌫</button>
   </form>
-  <div id="screen"></div>
+  <div id="screen"><div id="hint"><span>Watch-only: taps don't reach the browser.</span><button class="primary" id="hint-control">🖱 Take control</button></div></div>
 
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
@@ -59,12 +63,24 @@
     connect();
 
     const btnControl = document.getElementById('btn-control');
-    btnControl.onclick = () => {
-      control = !control;
+    const hint = document.getElementById('hint');
+    let hintT;
+    const setControl = (on) => {
+      control = on;
       rfb.viewOnly = !control;
       btnControl.classList.toggle('on', control);
+      btnControl.textContent = control ? '🖱 Controlling · stop' : '🖱 Control';
       state.textContent = control ? 'Live · you are controlling' : 'Live · watching';
+      hint.classList.remove('show');
     };
+    btnControl.onclick = () => setControl(!control);
+    document.getElementById('hint-control').onclick = (e) => { e.stopPropagation(); setControl(true); };
+    // Watch-only (the default, so nothing is clicked by accident): say so when someone taps the screen
+    document.getElementById('screen').addEventListener('pointerdown', (e) => {
+      if (control || e.target.closest('#hint')) return;
+      hint.classList.add('show');
+      clearTimeout(hintT); hintT = setTimeout(() => hint.classList.remove('show'), 4000);
+    }, true);
     document.getElementById('btn-scale').onclick = (e) => {
       e.currentTarget.classList.toggle('on');
       rfb.scaleViewport = e.currentTarget.classList.contains('on');

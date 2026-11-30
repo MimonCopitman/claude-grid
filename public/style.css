@@ -567,3 +567,13 @@ body:not(.has-browser) .browser-only { display: none !important; }
 #browser-panel .bp-head .hint { color: var(--muted); font-size: 12px; margin-right: auto; }
 #browser-panel .bp-head a { color: var(--working-text); font-size: 12px; }
 #browser-panel iframe { flex: 1; border: 0; width: 100%; }
+
+/* iPad with the sessions sidebar docked: the top bar has ~880 px, so it drops what the sidebar already shows
+   (the "needs you" chips) and shows icons only. Tags never wrap into tall bubbles. */
+.tagchip, #tagbar > button { white-space: nowrap; flex: none; }
+#taglist { min-width: 0; }
+body.side #attention { display: none; }
+body.side #topbar .actions { margin-left: auto; }
+body.side #topbar .lbl, body.side #tagbar .hint { display: none; }
+body.side #theme-switch button[data-theme] { display: none; }
+body.side #btn-new { font-size: 18px; min-width: 44px; }
