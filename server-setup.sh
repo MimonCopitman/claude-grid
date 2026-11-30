@@ -12,6 +12,10 @@
 # Options (environment variables):
 #   DOMAIN=grid.example.com   use your own domain (default: <ip>.sslip.io)
 #   GRID_NAME="Server"        name shown in Claude Grid for this machine
+#   CF_TUNNEL=1               reach the hub only through Cloudflare Tunnel (domain must
+#                             be on Cloudflare; ports 80/443 stay closed). Put Cloudflare
+#                             Access in front — see SERVER-SETUP.md.
+#   DOMAIN and CF_TUNNEL are remembered for later updates.
 # =====================================================================
 set -euo pipefail
 
@@ -40,7 +44,13 @@ PUBIP="$(curl -fsS4 https://api.ipify.org || curl -fsS4 https://ifconfig.me || t
 SAVED_DOMAIN="$(cat /etc/claude-grid/domain 2>/dev/null || true)"
 DOMAIN="${DOMAIN:-${SAVED_DOMAIN:-${PUBIP//./-}.sslip.io}}"
 mkdir -p /etc/claude-grid && echo "$DOMAIN" > /etc/claude-grid/domain
-ok "Address: https://$DOMAIN"
+# CF_TUNNEL=1 (remembered too): reach the hub only through Cloudflare Tunnel, ports 80/443 closed
+CF_TUNNEL="${CF_TUNNEL:-$(cat /etc/claude-grid/tunnel 2>/dev/null || echo 0)}"
+if [ "$CF_TUNNEL" = 1 ]; then
+  case "$DOMAIN" in *.sslip.io) die "Cloudflare Tunnel needs your own domain on Cloudflare: CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh";; esac
+fi
+echo "$CF_TUNNEL" > /etc/claude-grid/tunnel
+ok "Address: https://$DOMAIN$([ "$CF_TUNNEL" = 1 ] && echo ' (through Cloudflare Tunnel)')"
 
 # ---------- password ----------
 # Re-running this script (to update) keeps your password unless RESET_PASSWORD=1
@@ -190,6 +200,32 @@ KillMode=mixed
 WantedBy=multi-user.target
 EOF
 
+if [ "$CF_TUNNEL" = 1 ]; then
+# Behind Cloudflare Tunnel: Cloudflare does HTTPS; Caddy listens on localhost only.
+# Caddy always sends X-Forwarded-For, so the hub never mistakes tunnel traffic for a
+# direct local connection (isLocalDirect). The real visitor IP (for the login lock)
+# comes from Cloudflare's Cf-Connecting-Ip, trusted only from cloudflared on 127.0.0.1.
+cat > /etc/caddy/Caddyfile <<EOF
+{
+	servers {
+		trusted_proxies static 127.0.0.1/32 ::1/128
+		client_ip_headers Cf-Connecting-Ip
+	}
+}
+:8080 {
+	bind 127.0.0.1
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:7681 {
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}
+EOF
+else
 cat > /etc/caddy/Caddyfile <<EOF
 $DOMAIN {
 	encode zstd gzip
@@ -200,16 +236,60 @@ $DOMAIN {
 	reverse_proxy 127.0.0.1:7681
 }
 EOF
+fi
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddy config is invalid: caddy validate --config /etc/caddy/Caddyfile"
 
 systemctl daemon-reload
 systemctl enable --now cg-screen cg-wm cg-vnc claude-grid
 systemctl restart caddy
 
-# ---------- firewall: only SSH + web ----------
-say "Turning on the firewall (SSH, HTTP, HTTPS only)"
+# ---------- Cloudflare Tunnel (optional) ----------
+if [ "$CF_TUNNEL" = 1 ]; then
+  say "Connecting the server to Cloudflare (Tunnel)"
+  if ! command -v cloudflared >/dev/null; then
+    mkdir -p --mode=0755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+    echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
+    apt-get update -y && apt-get install -y cloudflared
+  fi
+  CFD=/root/.cloudflared
+  if [ ! -f "$CFD/cert.pem" ]; then
+    printf '\n\033[1;33mOpen the link below in your browser, choose your domain and click Authorize:\033[0m\n'
+    cloudflared tunnel login || die "Cloudflare login failed"
+  fi
+  TNAME=claude-grid
+  cloudflared tunnel info "$TNAME" >/dev/null 2>&1 || cloudflared tunnel create "$TNAME" >/dev/null
+  TID="$(cloudflared tunnel list --name "$TNAME" -o json | python3 -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])')"
+  [ -n "$TID" ] || die "Could not create the Cloudflare tunnel"
+  mkdir -p /etc/cloudflared
+  if [ -f "$CFD/$TID.json" ]; then install -m 600 "$CFD/$TID.json" "/etc/cloudflared/$TID.json"; fi
+  [ -f "/etc/cloudflared/$TID.json" ] || die "Tunnel '$TNAME' exists but its key isn't on this server. Delete it in Cloudflare (Networks → Tunnels) and run again."
+  cat > /etc/cloudflared/config.yml <<EOF
+tunnel: $TID
+credentials-file: /etc/cloudflared/$TID.json
+ingress:
+  - hostname: $DOMAIN
+    service: http://127.0.0.1:8080
+  - service: http_status:404
+EOF
+  # Point the domain at the tunnel (replaces the old A record)
+  cloudflared tunnel route dns --overwrite-dns "$TID" "$DOMAIN"
+  [ -f /etc/systemd/system/cloudflared.service ] || cloudflared service install >/dev/null 2>&1
+  systemctl enable cloudflared >/dev/null 2>&1; systemctl restart cloudflared
+  ok "Tunnel '$TNAME' → https://$DOMAIN"
+fi
+
+# ---------- firewall ----------
 ufw allow OpenSSH >/dev/null
-ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
+if [ "$CF_TUNNEL" = 1 ]; then
+  say "Turning on the firewall (SSH only; web traffic arrives through the tunnel)"
+  ufw delete allow 80/tcp >/dev/null 2>&1 || true
+  ufw delete allow 443/tcp >/dev/null 2>&1 || true
+else
+  say "Turning on the firewall (SSH, HTTP, HTTPS only)"
+  ufw allow 80/tcp >/dev/null
+  ufw allow 443/tcp >/dev/null
+fi
 ufw --force enable >/dev/null
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
 ok "Firewall on, automatic security updates on"
@@ -222,7 +302,13 @@ for i in $(seq 1 30); do
   curl -fsS -o /dev/null "https://$DOMAIN/login" 2>/dev/null && { HTTPS_OK=1; break; }
   sleep 3   # Caddy is still getting the certificate
 done
-[ "$HTTPS_OK" = 1 ] || printf '\n\033[1;33m! https://%s is not reachable yet. Check that the domain points to %s,\n  then see: journalctl -u caddy -n 30\033[0m\n' "$DOMAIN" "$PUBIP"
+if [ "$HTTPS_OK" != 1 ]; then
+  if [ "$CF_TUNNEL" = 1 ]; then
+    printf '\n\033[1;33m! https://%s is not reachable yet. See: journalctl -u cloudflared -n 30\033[0m\n' "$DOMAIN"
+  else
+    printf '\n\033[1;33m! https://%s is not reachable yet. Check that the domain points to %s,\n  then see: journalctl -u caddy -n 30\033[0m\n' "$DOMAIN" "$PUBIP"
+  fi
+fi
 
 cat <<EOF
 

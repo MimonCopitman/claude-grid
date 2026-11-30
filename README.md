@@ -26,6 +26,8 @@ Full step-by-step guide: **SERVER-SETUP.md**. In short:
 3. In the hub: **💻 Machines → Add a Mac**. On each Mac: **☁ Hub** → paste the address and the code.
 4. On a Mac, **View → All Machines** shows everything in the app window.
 
+Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). See SERVER-SETUP.md.
+
 When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
 
 ## Install (once)

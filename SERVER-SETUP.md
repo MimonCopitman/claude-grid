@@ -25,7 +25,7 @@ Any provider with Ubuntu works. For example, **Hetzner Cloud** is inexpensive an
 In Terminal **on your Mac** (replace `1.2.3.4` with your server's address and the zip name with your version):
 
 ```bash
-scp ~/Downloads/claude-grid-2.0.2.zip root@1.2.3.4:
+scp ~/Downloads/claude-grid-2.0.3.zip root@1.2.3.4:
 ssh root@1.2.3.4
 ```
 
@@ -33,7 +33,7 @@ Then **on the server**:
 
 ```bash
 apt-get install -y unzip
-unzip claude-grid-2.0.2.zip
+unzip claude-grid-2.0.3.zip
 cd claude-grid
 bash server-setup.sh
 ```
@@ -53,6 +53,22 @@ That's your hub's address. It uses HTTPS with a real certificate, and you don't 
 2. On the server: `cd claude-grid && DOMAIN=grid.example.com bash server-setup.sh`
 
 The server remembers the domain, so later updates (`bash server-setup.sh`) keep using it.
+
+**Extra protection: Cloudflare Tunnel + Access (recommended if your domain is on Cloudflare).**
+Nobody even sees the login page until Cloudflare has checked it's you (a code sent to your email).
+The server then has no open web ports at all, only SSH.
+1. On the server: `cd claude-grid && CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh`
+   It prints a Cloudflare link: open it, pick your domain, click **Authorize**. The script then
+   connects the tunnel, points the domain at it (replacing the A record) and closes ports 80/443.
+2. In Cloudflare **Zero Trust** (one.dash.cloudflare.com; Free plan) → **Access → Applications → Add → Self-hosted**:
+   - App 1: domain `grid.example.com`, policy **Allow** → *Emails* → your email address.
+     Session duration: e.g. 1 month (so the iPad doesn't ask every day).
+   - App 2: domain `grid.example.com`, path `agent`, policy **Bypass** → *Everyone*.
+     This is the Mac's background link to the hub; it can't do an email login, and it's still
+     protected by the Mac's pairing code.
+3. Your hub password stays as a second lock behind Cloudflare.
+
+The tunnel is remembered too: later updates keep it.
 
 > On a brand-new server the installer may first say it's waiting for the server's first-boot setup.
 > That's Ubuntu installing its own updates. It continues by itself after a few minutes.
