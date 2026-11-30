@@ -87,6 +87,13 @@ The tunnel is remembered too: later updates keep it.
    "A hidden session needs you". Notifications travel end-to-end encrypted through Apple's push
    service and never contain terminal text. To turn them off: iPad **Settings → Notifications → Claude Grid**.
 
+5. **Attach images (screenshots, photos):** tap **📎** in the key bar and pick one or more images, or
+   copy an image and tap **Paste**. The image goes to the computer that runs that session (the server,
+   or your Mac through the hub), and its path appears in the prompt. Add your message and press ↩:
+   Claude sees the image. iPad photos are converted to JPEG and big ones are shrunk to 2048 px.
+   Attached images are kept for 7 days in `~/.claude-grid/uploads` on that computer, never in your project.
+   In a browser on a computer you can also paste (⌘V) or drop an image onto a terminal.
+
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
 > Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.

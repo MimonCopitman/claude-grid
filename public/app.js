@@ -557,14 +557,71 @@
   function dropFiles(id, fileList) {
     const f = frames.get(id);
     if (!f) return;
+    if (!native) return attachImages(id, fileList); // a browser can't see file paths: upload images instead
     const paths = [...fileList].map((file) => native?.pathForFile?.(file) || '').filter(Boolean);
     if (!paths.length) {
-      toast(native ? 'Could not read the dropped file path.' : 'Dropping files works in the Mac app.', true);
+      toast('Could not read the dropped file path.', true);
       return;
     }
     f.term.paste(paths.map(shellEscape).join(' ') + ' ');
     focusFrame(id);
   }
+  // ---------- attach images (📎 on the iPad, paste or drop in a browser) ----------
+  // The image is uploaded to the machine that runs the session (the hub forwards it to a Mac),
+  // saved in ~/.claude-grid/uploads there, and its path is typed into the terminal, just like
+  // dropping a file in the Mac app. Claude then reads the image with your next message.
+  const IMG_OK = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  async function prepareImage(file) {
+    if (IMG_OK.includes(file.type) && file.size <= 4.5e6) return file;
+    // iPad photos (HEIC) or very large images → JPEG, at most 2048 px on the long side
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const k = Math.min(1, 2048 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function attachImages(id, files) {
+    const f = frames.get(id);
+    const imgs = [...files].filter((x) => /^image\//.test(x.type) || /\.(heic|heif)$/i.test(x.name || ''));
+    if (!f || !imgs.length) return toast('Only images can be attached.', true);
+    const paths = [];
+    for (const file of imgs) {
+      toast(`Sending ${imgs.length > 1 ? `image ${paths.length + 1} of ${imgs.length}` : 'image'}…`);
+      try {
+        const blob = await prepareImage(file);
+        const q = new URLSearchParams({ id, name: file.name || 'image' });
+        if (TOKEN) q.set('token', TOKEN);
+        const r = await fetch(`/api/upload?${q}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.path) throw new Error(j.error || `HTTP ${r.status}`);
+        paths.push(j.path);
+      } catch (e) { toast(`Could not attach ${file.name || 'the image'}: ${e.message}`, true); }
+    }
+    if (!paths.length) return;
+    claimSize(f);
+    f.term.paste(paths.map(shellEscape).join(' ') + ' ');
+    toast(paths.length > 1 ? `${paths.length} images attached` : 'Image attached. Add your message and press ↩');
+    focusFrame(id);
+  }
+  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  document.body.appendChild(imagePicker);
+  let pickFor = null;
+  imagePicker.addEventListener('change', () => { if (pickFor && imagePicker.files.length) attachImages(pickFor, imagePicker.files); imagePicker.value = ''; });
+  // pasting an image (⌘V in a browser on the hub, or the iPad) → attach it; text pastes stay normal
+  document.addEventListener('paste', (e) => {
+    if (native) return; // in the Mac app, Claude Code reads images from the clipboard itself (Ctrl+V)
+    const files = [...(e.clipboardData?.files || [])].filter((x) => /^image\//.test(x.type));
+    if (!files.length || e.clipboardData.getData('text/plain')) return;
+    const id = currentSessionId();
+    if (!id) return;
+    e.preventDefault(); e.stopPropagation();
+    attachImages(id, files);
+  }, true);
+
   // dropping a file anywhere else must not navigate away from the app
   window.addEventListener('dragover', (e) => { if (isFileDrag(e)) e.preventDefault(); });
   window.addEventListener('drop', (e) => { if (isFileDrag(e)) e.preventDefault(); });
@@ -1250,8 +1307,20 @@
     if (k === 'needing') return nextNeeding();
     if (!f) return;
     if (k === 'kbd') { f.term.blur(); document.activeElement?.blur(); return; }
+    if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
     if (k === 'paste') {
-      try { const t = await navigator.clipboard.readText(); if (t) f.term.paste(t); } catch { toast('Allow pasting when Safari asks, or long-press the terminal → Paste', true); }
+      try {
+        // a copied image (screenshot, photo) → attach it; otherwise paste text as before
+        if (navigator.clipboard.read) {
+          const items = await navigator.clipboard.read();
+          const imgs = [];
+          for (const it of items) { const t = it.types.find((x) => x.startsWith('image/')); if (t) imgs.push(new File([await it.getType(t)], `pasted.${t.split('/')[1]}`, { type: t })); }
+          if (imgs.length) return attachImages(f.id, imgs);
+          const tt = items.find((it) => it.types.includes('text/plain'));
+          if (tt) { const t = await (await tt.getType('text/plain')).text(); if (t) f.term.paste(t); return; }
+        }
+        const t = await navigator.clipboard.readText(); if (t) f.term.paste(t);
+      } catch { toast('Allow pasting when Safari asks, or long-press the terminal → Paste', true); }
       return;
     }
     claimSize(f);

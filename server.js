@@ -38,6 +38,8 @@ const LOGINS_FILE = path.join(DATA_DIR, 'hub-logins.json');      // on the hub: 
 const ORDER_FILE = path.join(DATA_DIR, 'hub-order.json');        // on the hub: order across machines
 const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub: key pair that signs pushes
 const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');               // images attached from the iPad (kept 7 days)
+const UPLOAD_MAX = 10 * 1024 * 1024;
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
 const VNC_PORT = Number(process.env.CLAUDE_GRID_VNC_PORT || 5900);
@@ -413,6 +415,47 @@ function readBody(req, limit = 1e6) {
     req.on('end', () => resolve(body));
   });
 }
+function readBuffer(req, limit) { // binary body; null if larger than limit
+  return new Promise((resolve) => {
+    const parts = []; let n = 0;
+    const onData = (c) => { n += c.length; if (n > limit) { req.off('data', onData); req.pause(); resolve(null); } else parts.push(c); };
+    req.on('data', onData);
+    req.on('end', () => resolve(Buffer.concat(parts)));
+    req.on('error', () => resolve(null));
+  });
+}
+
+// ---------- attached images (📎 on the iPad, paste/drop in a browser) ----------
+// Saved in ~/.claude-grid/uploads on the machine that runs the session (never in the project);
+// the UI then types the path into the terminal, like dropping a file in the Mac app.
+// The type comes from the file's first bytes, not its name: only real images are accepted.
+function imageKind(buf) {
+  if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) return 'png';
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.length > 6 && buf.toString('latin1', 0, 4) === 'GIF8') return 'gif';
+  if (buf.length > 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return null;
+}
+function saveUpload(name, buf) {
+  if (!buf || !buf.length) throw new Error('Empty file');
+  if (buf.length > UPLOAD_MAX) throw new Error('Image is too large (max 10 MB)');
+  const ext = imageKind(buf);
+  if (!ext) throw new Error('Only PNG, JPEG, GIF or WebP images can be attached');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+  const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const file = path.join(UPLOAD_DIR, `${stamp}-${crypto.randomBytes(3).toString('hex')}-${base}.${ext}`);
+  fs.writeFileSync(file, buf, { mode: 0o600 });
+  return file;
+}
+function cleanUploads() { // keep a week
+  try {
+    for (const f of fs.readdirSync(UPLOAD_DIR)) {
+      const p = path.join(UPLOAD_DIR, f);
+      if (Date.now() - fs.statSync(p).mtimeMs > 7 * 86400e3) fs.unlinkSync(p);
+    }
+  } catch {}
+}
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const HUB_PUBLIC = new Set(['/login', '/login.html', '/style.css', '/themes.js', '/manifest.webmanifest', '/icon-180.png', '/icon-512.png']);
 
@@ -493,6 +536,29 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'DELETE') { removeMachine(url.searchParams.get('key')); return json(res, 200, { ok: true }); }
     return json(res, 200, { hub: MACHINE_NAME, machines: machinesStatus() });
+  }
+
+  // ----- attach an image to a session (here, or via the hub on another machine) -----
+  if (url.pathname === '/api/upload') {
+    if (!authed) return json(res, 403, {});
+    if (req.method !== 'POST') return json(res, 405, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    const id = url.searchParams.get('id') || '';
+    const name = (url.searchParams.get('name') || 'image').slice(0, 120);
+    // too large: answer first (so the iPad can say why), then drop the connection
+    const tooBig = () => { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end(JSON.stringify({ error: 'Image is too large (max 10 MB)' })); res.on('finish', () => req.destroy()); };
+    if (Number(req.headers['content-length']) > UPLOAD_MAX) return tooBig();
+    const buf = await readBuffer(req, UPLOAD_MAX);
+    if (!buf) return tooBig();
+    const sp = HUB ? splitId(id) : null;
+    if (sp) { // a session on a Mac: send the image there, through its link to this hub
+      const a = agents.get(sp[0]);
+      const r = await agentRpc(sp[0], 'upload', null, { name, data: buf.toString('base64') }, 30000);
+      if (!r) return json(res, 502, { error: `Could not send the image to ${a ? a.name : 'that Mac'}. Is it online and updated to the latest Claude Grid?` });
+      return json(res, r.error ? 400 : 200, r);
+    }
+    if (!sessions.has(id)) return json(res, 404, { error: 'Session not found' });
+    try { return json(res, 200, { path: saveUpload(name, buf) }); } catch (e) { return json(res, 400, { error: e.message }); }
   }
 
   // ----- hub: push notifications (this device's subscription) -----
@@ -710,14 +776,14 @@ function onAgentMessage(a, m) {
   }
 }
 
-function agentRpc(key, method, p) {
+function agentRpc(key, method, p, extra = {}, timeout = 6000) {
   const a = agents.get(key);
   if (!a || !a.online) return Promise.resolve(null);
   const rid = crypto.randomBytes(6).toString('hex');
   return new Promise((resolve) => {
     pendingRpc.set(rid, resolve);
-    a.ws.send(JSON.stringify({ t: 'rpc', rid, method, path: p }));
-    setTimeout(() => { if (pendingRpc.delete(rid)) resolve(null); }, 6000);
+    a.ws.send(JSON.stringify({ ...extra, t: 'rpc', rid, method, path: p }));
+    setTimeout(() => { if (pendingRpc.delete(rid)) resolve(null); }, timeout);
   });
 }
 
@@ -971,6 +1037,9 @@ function handleClientMessage(m, ws) {
         let result = null;
         if (m.method === 'dirs') result = { home: os.homedir(), dirs: listDirs(m.path) };
         if (m.method === 'conversations') result = { conversations: listConversations(m.path) };
+        if (m.method === 'upload') { // an image attached on the iPad for a session on this Mac
+          try { result = { path: saveUpload(m.name, Buffer.from(String(m.data || ''), 'base64')) }; } catch (e) { result = { error: e.message }; }
+        }
         ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result }));
         break;
       }
@@ -1006,6 +1075,7 @@ function start() {
       try { createSession({ ...x, resume: true }); } catch (e) { console.error(`Could not restore ${x.name}: ${e.message}`); }
     }
     restoring = false;
+    cleanUploads();
     saveState();
     server.once('error', reject);
     server.listen(PORT, HOST, () => {
