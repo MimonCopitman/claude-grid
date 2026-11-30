@@ -1548,8 +1548,51 @@
     const recent = [...new Set([...frames.values()].filter((f) => (f.meta.machineKey || 'local') === (form.machine.value || 'local')).map((f) => f.meta.cwd))];
     dirList.innerHTML = recent.map((d) => `<option value="${esc(d)}">`).join('');
     dlg.showModal();
-    form.cwd.focus();
+    showStart();
+    if (!isTouch) form.cwd.focus(); // on the iPad/phone don't pop up the keyboard: pick a folder instead
   }
+  // ---------- folder browser ----------
+  // Start: Recent (open sessions) + folders where Claude was used before, on the chosen machine.
+  // Tap a folder: it becomes the project folder and its subfolders are listed; ⬆ goes up.
+  const dirItems = document.getElementById('dir-items'), dirWhere = document.getElementById('dir-where');
+  const machineOf = () => form.machine.value || 'local';
+  const base = (p) => p.replace(/\/+$/, '').split('/').pop() || '/';
+  let browseSeq = 0;
+  const ltr = (t) => `\u200E${t}\u200E`; // paths are cut from the left (rtl trick); keep the slashes where they belong
+  function dirButtons(list, label) {
+    return list.map((d) => `<button type="button" data-dir="${esc(d)}">📁 ${esc(label ? label(d) : base(d))}<span class="p">${esc(ltr(shortPath(d)))}</span></button>`).join('');
+  }
+  async function showStart() {
+    const seq = ++browseSeq;
+    dirWhere.textContent = 'Recent and Claude projects';
+    const recent = [...new Set([...frames.values()].filter((f) => (f.meta.machineKey || 'local') === machineOf()).map((f) => f.meta.cwd))];
+    dirItems.innerHTML = '<div class="empty">Loading…</div>';
+    const { projects = [], home = '' } = await api('projects', { machine: machineOf() });
+    if (seq !== browseSeq) return;
+    const proj = projects.map((x) => x.cwd).filter((d) => !recent.includes(d));
+    dirItems.innerHTML =
+      (recent.length ? `<div class="sec">Open now</div>${dirButtons(recent)}` : '') +
+      (proj.length ? `<div class="sec">Projects with Claude conversations</div>${dirButtons(proj)}` : '') +
+      `<div class="sec">Browse</div><button type="button" data-dir="${esc(home || '~')}">🏠 Home folder<span class="p">${esc(ltr(shortPath(home || '~')))}</span></button>`;
+  }
+  async function browse(dir) {
+    const seq = ++browseSeq;
+    form.cwd.value = dir;
+    dirWhere.textContent = ltr(shortPath(dir));
+    loadConversations();
+    const { dirs = [] } = await api('dirs', { path: `${dir.replace(/\/+$/, '')}/`, machine: machineOf() });
+    if (seq !== browseSeq) return;
+    dirItems.innerHTML = dirs.length ? dirButtons(dirs) : '<div class="empty">No folders inside. Press Start to use this one.</div>';
+  }
+  dirItems.addEventListener('click', (e) => { const b = e.target.closest('button[data-dir]'); if (b) browse(b.dataset.dir); });
+  document.getElementById('dir-up').addEventListener('click', () => {
+    const cur = form.cwd.value.trim().replace(/\/+$/, '');
+    if (!cur) return showStart();
+    const up = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) || '/' : '';
+    if (!up || up === '~') return showStart();
+    browse(up);
+  });
+  form.machine.addEventListener('change', () => { form.cwd.value = ''; form.conv.innerHTML = '<option value="">Start a new conversation</option>'; showStart(); });
   async function loadConversations() {
     const cwd = form.cwd.value.trim().replace(/\/+$/, '');
     if (!cwd) return;

@@ -61,7 +61,7 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `error`, `hubState` (Mac's link to its hub).
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
   `ack` (mark done; `all:true`), `setOrder`, `visible` (window on screen → hub sends no push),
-  plus `rpc` (hub → Mac: dirs/conversations).
+  plus `rpc` (hub → Mac: dirs/conversations/projects/upload).
 - `status` may carry `restored:true` (brought back after a restart): never pushed.
 - A **Mac connects OUT to the hub** at `/agent` (Bearer pairing token) and is treated by
   its own server exactly like a UI client (`attachClient(ws)` with `ws.isHubLink`).

@@ -190,6 +190,17 @@ dialog label.row { display: flex; gap: 8px; align-items: center; color: var(--te
 dialog input:not([type=checkbox]), dialog select { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: 13px ui-monospace, Menlo, monospace;
   color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 6px; }
 dialog select { font-family: inherit; }
+/* folder browser in "New session": tap a folder to open it, ⬆ to go up */
+.dir-browser { border: 1px solid var(--line); border-radius: 7px; margin: -4px 0 12px; overflow: hidden; }
+.dir-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--line); font: 12px ui-monospace, Menlo, monospace; color: var(--muted); }
+.dir-head #dir-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.dir-items { max-height: 190px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.dir-items .sec { padding: 6px 10px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.dir-items button { display: flex; width: 100%; gap: 8px; align-items: baseline; text-align: left; border: 0; border-radius: 0; background: transparent; padding: 7px 10px; font-size: 13px; color: var(--text); }
+.dir-items button:hover, .dir-items button:focus-visible { background: var(--btn-hover); }
+.dir-items button .p { color: var(--muted); font-size: 11px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; direction: rtl; }
+.dir-items .empty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
+body.touch .dir-items button { padding: 10px 12px; font-size: 15px; }
 dialog .hint { font-size: 11px; }
 dialog code { font-size: 11px; }
 dialog .warn { color: var(--needs-text); margin: 0; }

@@ -77,10 +77,14 @@
       <label id="machine-row" hidden>Machine
         <select name="machine"></select>
       </label>
-      <label>Project folder
+      <label>Project folder <span class="hint">(pick below, or type a path)</span>
         <input name="cwd" list="dir-list" required autocomplete="off" spellcheck="false" placeholder="~/dev/my-project">
       </label>
       <datalist id="dir-list"></datalist>
+      <div class="dir-browser" id="dir-browser">
+        <div class="dir-head"><button type="button" id="dir-up" title="Up one folder">⬆</button><span id="dir-where"></span></div>
+        <div class="dir-items" id="dir-items"></div>
+      </div>
       <label>Conversation
         <select name="conv"><option value="">Start a new conversation</option></select>
       </label>

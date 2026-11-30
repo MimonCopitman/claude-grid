@@ -378,6 +378,29 @@ function listDirs(input) {
   } catch { return []; }
 }
 
+// Folders where Claude Code was used before (for the folder picker): each ~/.claude/projects/<slug>
+// holds conversation files whose lines carry the real "cwd". Read-only, newest first.
+function listProjects() {
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  const found = new Map();
+  let slugs = [];
+  try { slugs = fs.readdirSync(root); } catch { return []; }
+  for (const slug of slugs) {
+    try {
+      const dir = path.join(root, slug);
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
+        .map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.m - a.m);
+      if (!files.length) continue;
+      const fd = fs.openSync(files[0].f, 'r'); const buf = Buffer.alloc(65536);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
+      const m = buf.toString('utf8', 0, n).match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+      const cwd = m && JSON.parse(`"${m[1]}"`);
+      if (cwd && fs.existsSync(cwd) && (!found.has(cwd) || found.get(cwd) < files[0].m)) found.set(cwd, files[0].m);
+    } catch {}
+  }
+  return [...found].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([cwd, mtime]) => ({ cwd, mtime }));
+}
+
 // Past Claude Code conversations for a folder (from ~/.claude/projects)
 function listConversations(cwd) {
   const dir = expandHome(cwd || '');
@@ -566,13 +589,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ----- folders / conversations (on this machine or, via the hub, on another one) -----
-  if (url.pathname === '/api/conversations' || url.pathname === '/api/dirs') {
+  if (url.pathname === '/api/conversations' || url.pathname === '/api/dirs' || url.pathname === '/api/projects') {
     if (!authed) return json(res, 403, {});
     const machine = url.searchParams.get('machine');
     const p = url.searchParams.get('path');
-    const method = url.pathname === '/api/dirs' ? 'dirs' : 'conversations';
+    const method = url.pathname.slice(5); // dirs | conversations | projects
     if (HUB && machine && machine !== 'local') return json(res, 200, (await agentRpc(machine, method, p)) || {});
-    return json(res, 200, method === 'dirs' ? { home: os.homedir(), dirs: listDirs(p) } : { conversations: listConversations(p) });
+    return json(res, 200, method === 'dirs' ? { home: os.homedir(), dirs: listDirs(p) }
+      : method === 'projects' ? { home: os.homedir(), projects: listProjects() } : { conversations: listConversations(p) });
   }
 
   // ----- hub: machines -----
@@ -1102,6 +1126,7 @@ function handleClientMessage(m, ws) {
         let result = null;
         if (m.method === 'dirs') result = { home: os.homedir(), dirs: listDirs(m.path) };
         if (m.method === 'conversations') result = { conversations: listConversations(m.path) };
+        if (m.method === 'projects') result = { home: os.homedir(), projects: listProjects() };
         if (m.method === 'upload') { // an image or video attached on the iPad for a session on this Mac
           try { result = { path: saveUpload(m.name, Buffer.from(String(m.data || ''), 'base64')) }; } catch (e) { result = { error: e.message }; }
         }

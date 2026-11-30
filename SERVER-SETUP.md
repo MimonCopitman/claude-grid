@@ -113,7 +113,8 @@ The tunnel is remembered too: later updates keep it.
 
 ## 4. Sign Claude in on the server (once)
 
-In Claude Grid: **+ New session**, set Machine to **Server** and the folder to `~/projects`.
+In Claude Grid: **+ New session**, set Machine to **Server** and pick a folder (the window lists your
+open folders, folders where you used Claude before, and lets you browse; `~/projects` on the server).
 Claude shows a sign-in link. Open it, sign in to your Claude account, and paste the code back into the terminal.
 
 ## 5. Connect each Mac
