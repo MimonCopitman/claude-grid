@@ -19,6 +19,7 @@
 </head>
 <body>
   <header id="topbar">
+    <button id="btn-side" title="Sessions list" aria-label="Sessions list">☰</button>
     <div class="brand"><span class="logo">▦</span> Claude Grid</div>
     <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one terminal (swipe to switch)">
       <button data-view="grid">▦ Grid</button>
@@ -55,7 +56,31 @@
     <button class="nav" id="next" title="Next (Ctrl+Shift+→)">›</button>
   </nav>
 
+  <!-- phone: the terminal screen's title bar (‹ Sessions · name/status · ⋯) -->
+  <header id="navbar">
+    <button id="nav-back" aria-label="Back to sessions"><span class="chev">‹</span><span class="nb-l">Sessions</span><span class="badge" hidden></span></button>
+    <div class="nav-title"><b id="nav-name"></b><span id="nav-status"></span></div>
+    <button id="nav-done" hidden title="Mark as done">✓</button>
+    <button id="nav-more" aria-label="Session actions">⋯</button>
+  </header>
+
   <main id="grid"></main>
+
+  <!-- phone: the home screen (list of sessions). iPad: the sidebar next to the terminal. -->
+  <aside id="home" aria-label="Sessions">
+    <div class="home-head">
+      <div class="home-bar">
+        <button id="home-settings" class="round" aria-label="Settings" title="Settings">⚙︎</button>
+        <span class="sp"></span>
+        <button id="home-new" class="round primary" aria-label="New session" title="New session">＋</button>
+      </div>
+      <h1>Sessions</h1>
+      <p id="home-sum"></p>
+    </div>
+    <div id="home-list"></div>
+  </aside>
+  <div id="scrim" hidden></div>
+  <dialog id="sheet" class="sheet"></dialog>
 
   <div id="empty" hidden>
     <p>No sessions yet.</p>
@@ -88,16 +113,18 @@
       <label>Conversation
         <select name="conv"><option value="">Start a new conversation</option></select>
       </label>
-      <label>…or paste a session ID <span class="hint">(from <code>/status</code> or <code>claude --resume</code>)</span>
-        <input name="sid" autocomplete="off" spellcheck="false" placeholder="e.g. 3f2b9c1e-…">
-      </label>
       <label>Tag <span class="hint">(optional — e.g. work, personal)</span>
         <input name="tag" list="tag-list" autocomplete="off" spellcheck="false" placeholder="no tag">
+      </label>
+      <details class="more-opts"><summary>More options</summary>
+      <label>…or paste a session ID <span class="hint">(from <code>/status</code> or <code>claude --resume</code>)</span>
+        <input name="sid" autocomplete="off" spellcheck="false" placeholder="e.g. 3f2b9c1e-…">
       </label>
       <label>Name <span class="hint">(optional)</span>
         <input name="name" autocomplete="off" placeholder="defaults to the folder name">
       </label>
       <label class="row"><input type="checkbox" name="shell"> Plain terminal (don't start Claude)</label>
+      </details>
       <p class="warn" id="conv-warn" hidden>This conversation is already open in another frame.</p>
       <menu>
         <button value="cancel" formnovalidate>Cancel</button>
@@ -160,6 +187,7 @@
 
   <!-- keys the iPad keyboard doesn't have (shown on touch screens) -->
   <nav id="touchkeys" aria-label="Terminal keys">
+    <div class="tk-scroll">
     <button data-k="esc">Esc</button>
     <button data-k="tab">Tab</button>
     <button data-k="stab" title="Shift+Tab — switch Claude's mode">⇧Tab</button>
@@ -169,13 +197,16 @@
     <button data-k="left">←</button>
     <button data-k="right">→</button>
     <button data-k="newline" title="New line in the prompt">⇧↩</button>
-    <button data-k="enter">↩</button>
-    <button data-k="mic" title="Speak instead of typing: tap, talk, tap again">🎤</button>
     <button data-k="attach" title="Attach a photo, screenshot or video">📎</button>
     <button data-k="paste">Paste</button>
-    <span class="tk-sp"></span>
     <button data-k="needing" title="Next session that needs you">Next ●</button>
+    </div>
+    <span class="tk-sp"></span>
+    <div class="tk-pin">
+    <button data-k="mic" title="Speak instead of typing: tap, talk, tap again">🎤</button>
+    <button data-k="enter" class="tk-enter" title="Enter">↩</button>
     <button data-k="kbd" title="Hide the keyboard">⌨︎↓</button>
+    </div>
   </nav>
 
   <div id="browser-panel" hidden>

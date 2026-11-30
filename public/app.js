@@ -105,7 +105,7 @@
   // iPad/phone: start in Focus mode (one terminal) unless you chose otherwise
   let view = (localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid')) === 'focus' ? 'focus' : 'grid';
   const isPhone = () => isTouch && Math.min(screen.width, screen.height) < 600; // phones: always Focus
-  if (isPhone()) { view = 'focus'; document.body.classList.add('phone'); }
+  if (isPhone()) { view = 'focus'; document.body.classList.add('phone', 'at-home'); }
   let soundOn = localStorage.getItem('cg-sound') !== 'off';
 
   const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
@@ -151,7 +151,7 @@
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
         if (isHub) setupPush();
-        if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => focusFrame(id), 50); } }
+        if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => openSession(id), 50); } }
       }
       else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
       else if (m.t === 'hubState') paintHubState(m);
@@ -195,7 +195,7 @@
       pendingFocusNew = false;
       if (!isVisible(created)) { hiddenIds.delete(created); hiddenTags.delete(tagKey(frames.get(created).meta.tag)); saveHidden(); }
       currentId = created;
-      setTimeout(() => focusFrame(created), 50);
+      setTimeout(() => openSession(created), 50);
     }
     layout();
   }
@@ -1027,6 +1027,7 @@
     document.getElementById('all-hidden').hidden = !(n > 0 && shown.length === 0);
     useRowsFor([...order.filter((id) => !isVisible(id))].sort().join(','));
     document.body.classList.toggle('view-focus', view === 'focus');
+    applyShell();
     tabsBar.hidden = view !== 'focus';
     document.querySelectorAll('#view-switch button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
     reconcileRows();
@@ -1034,6 +1035,8 @@
     for (const f of frames.values()) f.el.classList.toggle('current', f.id === currentId);
     shown.forEach((id, i) => { frames.get(id).el.querySelector('.num').textContent = i < 9 ? String(i + 1) : ''; });
     renderTabs();
+    renderShell();
+    if (isPhone() && !atHome && !currentId) goHome(); // the last session closed or was hidden
     requestAnimationFrame(() => frames.forEach(refit));
   }
 
@@ -1071,11 +1074,13 @@
     }
     const changed = currentId !== id;
     currentId = id;
-    f.term.focus();
+    const typing = document.activeElement?.classList.contains('xterm-helper-textarea');
+    if (!isPhone() || typing) f.term.focus();
     // repaint the terminal we just showed (cheap, avoids any stale drawing)
     requestAnimationFrame(() => { refit(f); f.term.refresh(0, f.term.rows - 1); });
     if (view === 'grid') f.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (changed) renderTabs();
+    renderShell();
   }
 
   function step(d) {
@@ -1204,6 +1209,7 @@
     const needs = allWaiting.filter((f) => f.meta.status === 'needs').length;
     document.title = needs ? `(${needs}) Claude Grid — needs you` : allWaiting.length ? `(${allWaiting.length}) Claude Grid` : 'Claude Grid';
     native?.setBadge(needs ? String(needs) : allWaiting.length ? '•' : '');
+    renderShell();
   }
   setInterval(renderAttention, 30000);
 
@@ -1247,7 +1253,7 @@
     if (pushReady || !pushSupported()) return;
     pushReady = (async () => {
       const reg = await navigator.serviceWorker.register('/sw.js');
-      navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.t === 'focus' && frames.has(e.data.id)) { showSession(e.data.id); focusFrame(e.data.id); } });
+      navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.t === 'focus' && frames.has(e.data.id)) { showSession(e.data.id); openSession(e.data.id); } });
       pushSub = await reg.pushManager.getSubscription();
       if (pushSub) syncPush(false); // keeps the hub's copy (and this device's hidden list) current
       paintNotify();
@@ -1463,8 +1469,11 @@
     if (!touch0 || view !== 'focus') return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touch0.x, dy = t.clientY - touch0.y, dt = Date.now() - touch0.t;
+    const fromEdge = touch0.x < 28;
     touch0 = null;
-    if (dt < 600 && Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 2) step(dx < 0 ? 1 : -1);
+    if (dt < 600 && Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 2) {
+      if (fromEdge && dx > 0 && isPhone()) goHome(); else step(dx < 0 ? 1 : -1);
+    }
   }, { passive: true });
 
   // menu actions from the Mac app
@@ -1634,6 +1643,233 @@
   });
   document.getElementById('btn-new').onclick = openNew;
   document.getElementById('btn-new-empty').onclick = openNew;
+
+
+  // ---------------- phone & iPad app shell ----------------
+  // Phone: two screens like a native app. Home = the list of sessions (#home); tap one → its
+  // terminal full screen with a title bar (‹ Sessions · name/status · ⋯). The home screen is an
+  // overlay, so the terminals underneath keep their size (never display:none a terminal).
+  // iPad (Focus): the same list as a sidebar next to the terminal (docked when the screen is wide,
+  // otherwise it slides over with ☰). Actions open as sheets instead of tiny buttons.
+  let atHome = isPhone();
+  let sidePref = localStorage.getItem('cg-side') !== 'off';
+  const homeList = document.getElementById('home-list');
+  const sheetEl = document.getElementById('sheet');
+  const scrim = document.getElementById('scrim');
+  const sideWide = () => window.innerWidth >= 1000;
+  function applyShell() {
+    if (!isTouch || isPhone()) return;
+    const canSide = view === 'focus';
+    document.body.classList.toggle('side', canSide && sideWide() && sidePref);
+    if (!canSide || sideWide()) setOverlay(false);
+  }
+  function setOverlay(on) {
+    document.body.classList.toggle('side-over', on);
+    scrim.hidden = !on;
+    if (on) renderHome();
+  }
+  document.getElementById('btn-side').onclick = () => {
+    if (sideWide()) { sidePref = !sidePref; localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); layout(); }
+    else setOverlay(!document.body.classList.contains('side-over'));
+  };
+  scrim.onclick = () => setOverlay(false);
+
+  function goHome() {
+    if (!isPhone()) return;
+    atHome = true;
+    document.body.classList.add('at-home');
+    document.activeElement?.blur(); // the keyboard goes away with the terminal
+    renderHome();
+  }
+  function openSession(id) {
+    if (!frames.has(id)) return;
+    if (!isVisible(id)) showSession(id);
+    setOverlay(false);
+    if (isPhone()) { atHome = false; document.body.classList.remove('at-home'); }
+    focusFrame(id);
+    renderShell();
+    requestAnimationFrame(() => { const f = frames.get(id); if (f) refit(f); });
+  }
+
+  function renderShell() { if (isTouch) { renderHome(); renderNav(); } }
+  const isWaiting = (f) => f.meta.status === 'needs' || f.meta.status === 'done';
+  function renderNav() {
+    if (!isPhone()) return;
+    const f = frames.get(currentId);
+    const st = f ? f.meta.status : '';
+    document.getElementById('navbar').className = st ? `s-${st}` : '';
+    document.getElementById('nav-name').textContent = f ? f.meta.name : '';
+    const vis = shownIds();
+    const pos = f && vis.length > 1 ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
+    document.getElementById('nav-status').textContent = f ? (f.meta.message || STATUS_LABEL[st] || st) + pos : '';
+    document.getElementById('nav-done').hidden = st !== 'done';
+    const others = vis.map((id) => frames.get(id)).filter((x) => x.id !== currentId && isWaiting(x));
+    const badge = document.querySelector('#nav-back .badge');
+    badge.hidden = !others.length;
+    badge.textContent = others.length;
+    badge.classList.toggle('urgent', others.some((x) => x.meta.status === 'needs'));
+  }
+
+  function card(f) {
+    const c = document.createElement('div');
+    c.className = `card s-${f.meta.status}${f.id === currentId && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
+    c.dataset.id = f.id;
+    const tg = f.meta.tag || '';
+    c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b><span class="cage"></span></div>
+      <div class="cmsg"></div><div class="cmeta"></div></div>` +
+      (f.meta.status === 'done' ? '<button class="cack" aria-label="Mark as done" title="Mark as done">✓</button>' : '') +
+      '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';
+    c.querySelector('.cname').textContent = f.meta.name;
+    c.querySelector('.cage').textContent = isWaiting(f) || f.meta.status === 'working' ? age(f.meta.since) : '';
+    c.querySelector('.cmsg').textContent = f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status;
+    const meta = c.querySelector('.cmeta');
+    if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
+    meta.appendChild(document.createTextNode([f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
+    c.onclick = (e) => {
+      if (e.target.closest('.cack')) return markDone(f.id);
+      if (e.target.closest('.cmore')) return sessionActions(f.id);
+      openSession(f.id);
+    };
+    return c;
+  }
+  function renderHome() {
+    if (!isTouch) return;
+    if (!isPhone() && !document.body.classList.contains('side') && !document.body.classList.contains('side-over')) return;
+    const vis = shownIds().map((id) => frames.get(id));
+    const needs = vis.filter((f) => f.meta.status === 'needs'), done = vis.filter((f) => f.meta.status === 'done');
+    const sum = document.getElementById('home-sum');
+    sum.innerHTML = '';
+    const part = (n, cls, txt) => { if (!n) return; const s = document.createElement('span'); s.className = cls; s.textContent = txt; sum.appendChild(s); };
+    part(needs.length, 'needs', `${needs.length} need${needs.length === 1 ? 's' : ''} you`);
+    part(done.length, 'done', `${done.length} your turn`);
+    if (!needs.length && !done.length) part(1, 'calm', vis.length ? 'All quiet — nothing needs you' : '');
+    homeList.innerHTML = '';
+    const group = (title, list) => {
+      if (!list.length) return;
+      if (title) { const h = document.createElement('div'); h.className = 'hsec'; h.textContent = title; homeList.appendChild(h); }
+      const g = document.createElement('div'); g.className = 'hgroup';
+      list.forEach((f) => g.appendChild(card(f)));
+      homeList.appendChild(g);
+    };
+    if (isPhone()) { // phone: what needs you first
+      group('Needs you', needs);
+      group('Your turn', done);
+      group(needs.length || done.length ? 'Other sessions' : '', vis.filter((f) => !isWaiting(f)));
+    } else group('', vis); // iPad sidebar: stable order, like the tabs
+    const hiddenN = order.length - vis.length;
+    if (hiddenN) {
+      const h = document.createElement('button'); h.className = 'hidden-row';
+      h.textContent = `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'}`;
+      h.onclick = openHiddenSheet; homeList.appendChild(h);
+    }
+    if (!order.length) {
+      homeList.insertAdjacentHTML('beforeend', '<div class="home-empty"><div class="big">▦</div><p>No sessions yet</p><p class="sub">Start Claude in a project folder on any of your computers.</p><button class="primary">＋ New session</button></div>');
+      homeList.querySelector('.home-empty button').onclick = openNew;
+    }
+  }
+
+  // ---- sheets: a list of actions sliding up from the bottom (phone), a small panel on the iPad ----
+  function sheet(title, items, sub) {
+    sheetEl.innerHTML = '';
+    if (title) { const h = document.createElement('div'); h.className = 'sheet-title'; h.innerHTML = '<b></b><span></span>'; h.querySelector('b').textContent = title; h.querySelector('span').textContent = sub || ''; sheetEl.appendChild(h); }
+    const g = document.createElement('div'); g.className = 'sheet-group';
+    for (const it of items) {
+      if (!it) continue;
+      if (it.node) { g.appendChild(it.node); continue; }
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = `sheet-item${it.danger ? ' danger' : ''}`;
+      b.innerHTML = '<span class="si-ic"></span><span class="si-l"></span><span class="si-r"></span>';
+      b.querySelector('.si-ic').textContent = it.icon || '';
+      b.querySelector('.si-l').textContent = it.label;
+      b.querySelector('.si-r').textContent = it.right || '';
+      b.onclick = () => { if (!it.keep) sheetEl.close(); it.run(); }; // runs inside the tap (needed for prompts on iOS)
+      g.appendChild(b);
+    }
+    sheetEl.appendChild(g);
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'sheet-cancel'; x.textContent = 'Cancel';
+    x.onclick = () => sheetEl.close(); sheetEl.appendChild(x);
+    sheetEl.showModal();
+  }
+  sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl) sheetEl.close(); }); // tap outside
+  // a one-field form in a sheet (rename, tag); no prompt(): it doesn't work in the Mac app
+  function sheetInput(title, value, opts = {}) {
+    return new Promise((done) => {
+      sheetEl.innerHTML = `<form class="sheet-form"><div class="sheet-title"><b></b></div>
+        <input name="v" autocomplete="off" spellcheck="false"><p class="note"></p>
+        <menu><button type="button" value="cancel">Cancel</button><button type="submit" class="primary">Save</button></menu></form>`;
+      const fm = sheetEl.querySelector('form'), inp = fm.v;
+      fm.querySelector('b').textContent = title;
+      fm.querySelector('.note').textContent = opts.note || '';
+      inp.value = value || ''; inp.placeholder = opts.placeholder || '';
+      if (opts.list) inp.setAttribute('list', opts.list);
+      let result = null;
+      fm.onsubmit = (e) => { e.preventDefault(); result = inp.value; sheetEl.close(); };
+      fm.querySelector('[value=cancel]').onclick = () => sheetEl.close();
+      // the previous sheet's "close" event arrives after this one opened: ignore it while still open
+      const onClose = () => { if (sheetEl.open) return; sheetEl.removeEventListener('close', onClose); done(result); };
+      sheetEl.addEventListener('close', onClose);
+      sheetEl.showModal();
+      inp.focus(); inp.select();
+    });
+  }
+  async function renameSheet(f) {
+    const v = await sheetInput('Rename session', f.meta.name);
+    if (v && v.trim() && v.trim() !== f.meta.name) send({ t: 'rename', id: f.id, name: v.trim() });
+  }
+  async function tagSheet(f) {
+    const v = await sheetInput('Tag', f.meta.tag || '', { list: 'tag-list', placeholder: 'e.g. work, personal', note: 'Leave empty to remove the tag.' });
+    if (v === null) return;
+    const t = v.replace(/\s+/g, ' ').trim();
+    if (t !== (f.meta.tag || '')) { send({ t: 'setTag', id: f.id, tag: t }); f.meta.tag = t; if (t) localStorage.setItem('cg-last-tag', t); paintTag(f); renderShell(); }
+  }
+  function sessionActions(id) {
+    const f = frames.get(id);
+    if (!f) return;
+    sheet(f.meta.name, [
+      f.meta.status === 'done' && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
+      { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
+      { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
+      { icon: '🙈', label: 'Hide (for screen sharing)', run: () => hideSession(id) },
+      { icon: '↻', label: 'Restart', run: () => { if (ask(`Restart "${f.meta.name}"? The Claude conversation will be resumed.`)) send({ t: 'restart', id }); } },
+      { icon: '✕', label: 'Close session', danger: true, run: () => { if (ask(`Close "${f.meta.name}"? This ends the terminal.`)) send({ t: 'close', id }); } },
+    ], [f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
+  }
+  function openHiddenSheet() {
+    const hidden = order.filter((id) => !isVisible(id));
+    if (!hidden.length) return;
+    sheet('Hidden sessions', [
+      ...hidden.map((id) => { const f = frames.get(id); return { icon: '👁', label: f.meta.name, right: f.meta.tag || '', run: () => openSession(id) }; }),
+      { icon: '👁', label: 'Show all', run: showAll },
+    ]);
+  }
+  function settingsSheet() {
+    const seg = document.createElement('div');
+    seg.className = 'seg theme-modes sheet-seg';
+    seg.innerHTML = '<button type="button" data-theme="auto">◐ Auto</button><button type="button" data-theme="light">☀ Light</button><button type="button" data-theme="dark">☾ Dark</button>';
+    seg.querySelectorAll('button').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
+    const notifOn = notifyBtn.classList.contains('on');
+    sheet('Settings', [
+      { node: seg },
+      { icon: '🎨', label: 'Themes and text size', run: openThemes },
+      { icon: '🔔', label: 'Notifications', right: notifOn ? 'On' : 'Off', run: () => notifyBtn.click() },
+      isHub && { icon: '💻', label: 'Machines', run: openMachines },
+      document.body.classList.contains('has-browser') && { icon: '🖥', label: 'Server browser', run: openBrowser },
+      order.some((id) => !isVisible(id)) && { icon: '🙈', label: 'Hidden sessions', run: openHiddenSheet },
+      isHub && { icon: '⎋', label: 'Sign out', danger: true, run: () => { if (ask('Sign out of Claude Grid on this device?')) { const fm = document.createElement('form'); fm.method = 'post'; fm.action = '/logout'; document.body.appendChild(fm); fm.submit(); } } },
+    ]);
+    applyTheme();
+  }
+  document.getElementById('nav-back').onclick = goHome;
+  document.getElementById('nav-more').onclick = () => sessionActions(currentId);
+  document.getElementById('nav-done').onclick = () => markDone(currentId);
+  document.getElementById('home-settings').onclick = settingsSheet;
+  document.getElementById('home-new').onclick = () => openNew();
+  // tapping outside a dialog closes it on touch screens (there's no Esc key)
+  if (isTouch) document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) d.close();
+  }));
 
   // ---------------- helpers ----------------
   function ask(q) { return native?.confirm ? native.confirm(q) : confirm(q); }

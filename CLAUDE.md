@@ -26,7 +26,7 @@ English, and explain changes in plain language.
 ```
 server.js            Node server: PTYs (node-pty), WebSocket protocol, Claude Code hooks,
                      state files, hub (machines + login), Mac→hub link, VNC bridge
-public/index.html    UI shell (dialogs, bars)
+public/index.html    UI shell (dialogs, bars, phone #navbar, #home list/sidebar, #sheet)
 public/app.js        All UI logic (one IIFE): frames (xterm.js), grid split-panes, focus mode,
                      tags, hiding, themes, touch, hub dialogs
 public/style.css     All styles; colors come from CSS variables (see themes)
@@ -143,9 +143,16 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `claude` fires hooks that would overwrite statuses). Statuses survive restarts
   (`restoreStatus`): working → "Interrupted — tell Claude to continue".
 - Touch: a horizontal swipe must `preventDefault` or Safari/Chrome navigates "back".
-- Phones (`body.phone`: touch + screen < 600 px) always use Focus; phone/narrow layout is pure CSS
-  (`@media (max-width: 640px)` portrait: icon-only top bar via `.lbl`, two-row key bar;
-  `(max-height: 500px)` landscape: one row). Re-check all 14 keys stay on screen after changes.
+- **Touch app shell** (app.js "phone & iPad app shell"): phones (`body.phone`: touch + screen < 600 px) are two
+  screens: `#home` (session list; `body.at-home`) and the terminal with `#navbar` (‹ Sessions · name/status · ⋯).
+  `#home` is an **overlay** that slides over the terminals, so they keep their size. The top bar, tabs, tag bar and
+  frame headers are hidden on phones; their actions live in sheets (`sheet()`, `sheetInput()`, `sessionActions()`,
+  `settingsSheet()`). On the iPad in Focus, `#home` is a sidebar: docked (`body.side`, ≥ 1000 px wide) or sliding over
+  (`body.side-over`, ☰). On phones, opening a session doesn't focus the terminal (no surprise keyboard) unless you were typing.
+  Phone key bar: one row, `.tk-scroll` scrolls sideways and `.tk-pin` (🎤 ↩ ⌨︎↓) is always visible.
+  Dialogs become bottom sheets on phones; inputs are 16 px on touch (smaller makes iOS zoom in).
+- A `<dialog>`'s `close` event arrives *after* the next `showModal()`: when one sheet opens another, ignore
+  `close` while `dialog.open` (see `sheetInput`).
 - xterm.js 6 has **no touch scrolling**: `addTouchScroll` scrolls the scrollback on a vertical
   swipe (with momentum); it only takes over once the finger moved up/down, so taps and
   sideways swipes keep working.

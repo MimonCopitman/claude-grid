@@ -78,7 +78,12 @@ The tunnel is remembered too: later updates keep it.
 
 1. Open the address in **Safari** and sign in with the password.
 2. **Share → "Add to Home Screen"**. Claude Grid then opens full-screen, like an app.
-3. On the iPad, Claude Grid opens in **Focus** mode: one terminal at a time, swipe left or right to switch, and a key bar at the bottom (Esc, Tab, ⇧Tab, Ctrl-C, arrows, Paste). With a hardware keyboard everything works as usual.
+3. On the iPad, Claude Grid opens in **Focus** mode: one terminal at a time with a **sessions list** on the left
+   (☰ shows/hides it), swipe left or right to switch, and a key bar at the bottom (Esc, Tab, ⇧Tab, Ctrl-C, arrows, Paste).
+   With a hardware keyboard everything works as usual.
+   **On an iPhone** it works the same way (Safari → Share → Add to Home Screen): the app opens on the list of your
+   sessions; tap one to open it, **‹ Sessions** (or a swipe in from the left edge) to go back, **⋯** for its actions,
+   ⚙︎ for settings.
 
 4. **Notifications while Claude Grid is closed:** in the home-screen app, tap **🔔** once and allow
    notifications. You get a test notification right away. From then on the iPad shows

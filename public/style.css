@@ -361,44 +361,198 @@ body.touch .brand { display: none; }
 @media (max-width: 900px) { #tagbar .hint, #attention .age { display: none; } }
 body.touch #grid, body.touch #tabs { overscroll-behavior: none; }
 
-/* ---------- phones (and narrow iPad split-screen) ----------
-   Same app, less chrome: icon-only top bar, a compact title bar per terminal, and a key bar where
-   every key stays reachable. Portrait: keys in two rows. Landscape: one row, the terminal gets the
-   height. Only touch devices; the Mac and full-size iPad layout are untouched. */
-body.phone #view-switch { display: none; }  /* phones always show one terminal (Focus) */
+/* ---------- narrow iPad windows (split screen / slide over) ----------
+   Less chrome: icon-only top bar. Phones have their own layout below. */
 @media (max-width: 640px) {
-  body.touch { --head-h: 44px; --foot-h: 92px; }
-  body.touch.standalone { --top-pad: calc(env(safe-area-inset-top) + 16px); }
-  body.touch #topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
-  body.touch #topbar .lbl { display: none; }
-  body.touch #topbar button { padding: 0 9px; min-width: 38px; height: 34px; }
-  body.touch #theme-switch button[data-theme] { display: none; }   /* Auto/Light/Dark: in 🎨 */
-  body.touch #btn-reset { display: none; }
-  body.touch #attention { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
-  body.touch #attention .calm { overflow: hidden; text-overflow: ellipsis; }
-  body.touch .fhead { height: 32px; gap: 6px; padding: 0 4px 0 8px; }
-  body.touch .fhead .num, body.touch .fhead .fmach, body.touch .fhead .fcwd { display: none; }
-  body.touch .fhead .fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
-  body.touch .fhead .fbtns [data-act=rename], body.touch .fhead .fbtns [data-act=view] { display: none; }
-  body.touch .fhead .fbtns button { min-width: 30px; padding: 0 4px; }
-  body.touch #touchkeys { flex-wrap: wrap; align-content: center; gap: 5px; padding-left: 6px; padding-right: 6px; overflow: visible; }
-  body.touch #touchkeys button { min-width: 0; flex: 1 0 auto; height: 38px; padding: 0 6px; font-size: 14px; }
-  body.touch #touchkeys .tk-sp { display: none; }
-  body.touch .tab { padding: 6px 10px; }
-  dialog { width: auto; max-width: calc(100vw - 20px); max-height: calc(100dvh - 40px); overflow: auto; padding: 14px; }
+  body.touch:not(.phone) #topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  body.touch:not(.phone) #topbar .lbl { display: none; }
+  body.touch:not(.phone) #topbar button { padding: 0 9px; min-width: 38px; height: 34px; }
+  body.touch:not(.phone) #theme-switch button[data-theme], body.touch:not(.phone) #btn-reset { display: none; }
+  body.touch:not(.phone) #attention { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; }
+  body.touch:not(.phone) .fhead .num, body.touch:not(.phone) .fhead .fmach, body.touch:not(.phone) .fhead .fcwd { display: none; }
+  body.touch:not(.phone) #touchkeys { flex-wrap: wrap; gap: 5px; overflow: visible; }
+  body.touch:not(.phone) { --foot-h: 92px; }
+  body.touch:not(.phone) #touchkeys button { min-width: 0; flex: 1 0 auto; padding: 0 6px; }
+  body.touch:not(.phone) #touchkeys .tk-sp { display: none; }
 }
+
+/* ---------- touch app shell: shared pieces (phone home screen + iPad sidebar) ---------- */
+#navbar, #home, #btn-side { display: none; }
+#scrim[hidden] { display: none; }
+.tk-scroll, .tk-pin { display: contents; }
+body.touch button { -webkit-tap-highlight-color: transparent; }
+body.touch dialog input:not([type=checkbox]), body.touch dialog select { font-size: 16px; padding: 10px 11px; } /* <16px: iOS zooms in */
+body.touch dialog menu button { min-height: 42px; padding: 0 18px; }
+body.touch .toast { bottom: calc(var(--foot-h) + var(--kb, 0px) + env(safe-area-inset-bottom) + 14px); max-width: calc(100vw - 32px); }
+body.touch #conn { top: calc(var(--top-pad, 0px) + 10px); }
+dialog details.more-opts { margin: 0 0 12px; }
+dialog details.more-opts summary { cursor: pointer; color: var(--muted); padding: 4px 0 10px; }
+
+#home { flex-direction: column; background: var(--bg); }
+.home-head { flex: none; padding: var(--top-pad, 0px) 16px 6px; }
+.home-bar { display: flex; align-items: center; height: 48px; }
+.home-bar .sp { flex: 1; }
+button.round { width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 18px; display: inline-flex; align-items: center; justify-content: center; }
+#home h1 { margin: 2px 0 2px; font-size: 32px; letter-spacing: -.02em; }
+#home-sum { margin: 0 0 6px; display: flex; gap: 12px; font-size: 14px; min-height: 20px; }
+#home-sum .needs { color: var(--needs-text); font-weight: 600; } #home-sum .done { color: var(--done-text); font-weight: 600; } #home-sum .calm { color: var(--muted); }
+#home-list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+.hsec { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 14px 4px 6px; font-weight: 600; }
+.hgroup { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-top: 6px; }
+.card { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 6px 12px 14px; cursor: pointer; min-height: 64px; }
+.card + .card { border-top: 1px solid var(--line); }
+.card:active { background: var(--hover); }
+.card.current { background: var(--tab-cur); box-shadow: inset 3px 0 0 #c96442; }
+.card .dot { flex: none; width: 11px; height: 11px; border-radius: 50%; margin-top: 5px; background: var(--idle); }
+.card.s-working .dot { background: var(--working); animation: blink 1s infinite; }
+.card.s-needs .dot { background: var(--needs); box-shadow: 0 0 0 4px var(--needs-soft2); }
+.card.s-done .dot { background: var(--done); }
+.card.s-seen .dot { background: transparent; box-shadow: 0 0 0 2px var(--done) inset; }
+.card.s-exited .dot { background: var(--exited-dot); }
+.card.offline { opacity: .55; }
+.card.s-offline .dot { background: transparent; box-shadow: 0 0 0 2px var(--muted) inset; }
+.cbody { flex: 1; min-width: 0; }
+.crow { display: flex; align-items: baseline; gap: 8px; }
+.cname { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.cage { font-size: 12px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.cmsg { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.card.s-needs .cmsg { color: var(--needs-text); font-weight: 600; }
+.card.s-done .cmsg { color: var(--done-text); }
+.card.s-working .cmsg { color: var(--working-text); }
+.cmeta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+.ctag { display: inline-block; font-size: 11px; font-weight: 600; color: #fff; background: var(--tagc); border-radius: 999px; padding: 0 7px; margin-right: 6px; line-height: 17px; }
+.card .cack, .card .cmore { flex: none; align-self: center; width: 40px; height: 40px; padding: 0; border: 0; background: transparent; font-size: 18px; color: var(--muted); border-radius: 10px; }
+.card .cack { color: var(--done-text); border: 1px solid color-mix(in srgb, var(--done) 50%, transparent); width: 36px; height: 36px; font-size: 16px; }
+.hidden-row { display: block; width: 100%; margin-top: 14px; padding: 12px; border-radius: 12px; color: var(--muted); background: transparent; border: 1px dashed var(--line); font-size: 14px; }
+.home-empty { text-align: center; padding: 60px 20px; color: var(--muted); }
+.home-empty .big { font-size: 46px; color: #c96442; }
+.home-empty p { margin: 6px 0; font-size: 17px; color: var(--text); }
+.home-empty p.sub { font-size: 14px; color: var(--muted); margin-bottom: 20px; }
+.home-empty button { font-size: 16px; padding: 12px 22px; border-radius: 12px; }
+
+/* sheets (actions / settings) */
+dialog.sheet { width: 400px; padding: 10px; background: var(--panel); }
+.sheet-title { padding: 6px 8px 10px; text-align: center; }
+.sheet-title b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-title span { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-group { background: var(--btn); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
+.sheet-item { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 0; background: transparent; padding: 0 16px; min-height: 50px; font-size: 16px; text-align: left; }
+.sheet-item + .sheet-item, .sheet-seg + .sheet-item { border-top: 1px solid var(--line); }
+.sheet-item:active { background: var(--btn-hover); }
+.sheet-item .si-ic { width: 24px; text-align: center; flex: none; }
+.sheet-item .si-l { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-item .si-r { color: var(--muted); font-size: 14px; }
+.sheet-item.danger { color: var(--exited); }
+.sheet-seg { display: flex; margin: 10px; } .sheet-seg button { flex: 1; padding: 9px 0; font-size: 15px; }
+.sheet-cancel { display: block; width: 100%; margin-top: 8px; min-height: 50px; border-radius: 13px; font-size: 16px; font-weight: 600; background: var(--btn); }
+.sheet-form { padding: 4px 6px; }
+.sheet-form input { display: block; width: 100%; padding: 11px 12px; font-size: 16px; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; }
+.sheet-form .note { margin: 8px 2px 0; }
+.sheet-form .note:empty { display: none; }
+.sheet-form menu { display: flex; gap: 8px; padding: 0; margin: 14px 0 4px; }
+.sheet-form menu button { flex: 1; min-height: 46px; font-size: 16px; border-radius: 12px; }
+
+/* ---------- iPad: sessions sidebar (Focus mode) ---------- */
+body.touch:not(.phone) #btn-side { display: inline-flex; align-items: center; justify-content: center; font-size: 18px; min-width: 44px; }
+body.touch:not(.phone):not(.view-focus) #btn-side { display: none; }
+body { --side-w: 300px; }
+body.side, body.side-over { --tabs-h: 0px; }
+body.side #tabs, body.side-over #tabs { display: none; }
+body.side { padding-left: var(--side-w); }
+body.side #touchkeys, body.side #browser-panel { left: var(--side-w); }
+body.side #home, body.side-over #home { display: flex; position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 36;
+  border-right: 1px solid var(--line); background: var(--panel2); }
+body.side #home .home-bar, body.side-over #home .home-bar { display: none; }
+body.side #home .home-head, body.side-over #home .home-head { padding-top: calc(var(--top-pad, 0px) + 10px); }
+body.side #home h1, body.side-over #home h1 { font-size: 24px; }
+body.side #home-list, body.side-over #home-list { padding-left: 10px; padding-right: 10px; }
+body.side .hgroup, body.side-over .hgroup { background: transparent; border: 0; }
+body.side .card, body.side-over .card { border-radius: 12px; border-top: 0 !important; margin-bottom: 4px; }
+body.side-over #home { box-shadow: 8px 0 30px rgba(0,0,0,.3); animation: side-in .22s ease-out; z-index: 46; }
+#scrim { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.35); }
+@keyframes side-in { from { transform: translateX(-100%); } to { transform: none; } }
+
+/* ---------- phones: a real app layout ----------
+   Home screen = list of sessions; a session opens full screen with a title bar
+   (‹ Sessions · name and status · ⋯) and one row of keys above the keyboard. */
+body.phone { --head-h: 54px; --foot-h: 54px; --gap: 0px; }
+body.phone, body.phone.view-focus, body.phone.has-tagbar { --tabs-h: 0px; --tagbar-h: 0px; }
+body.phone.standalone { --top-pad: calc(env(safe-area-inset-top) + 16px); }
+body.phone #topbar, body.phone #tabs, body.phone #tagbar, body.phone #empty, body.phone #all-hidden { display: none !important; }
+body.phone #navbar { display: flex; align-items: center; gap: 4px; height: calc(var(--head-h) + var(--top-pad)); padding: var(--top-pad) 6px 0 2px;
+  background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: inset 0 -3px 0 var(--status-c, transparent); }
+#navbar.s-needs { --status-c: var(--needs); background: var(--needs-head); }
+#navbar.s-done { --status-c: var(--done); }
+#navbar.s-working { --status-c: var(--working); }
+#navbar button { border: 0; background: transparent; height: 44px; min-width: 44px; padding: 0 8px; font-size: 16px; color: var(--text); }
+#nav-back { display: flex; align-items: center; gap: 2px; color: #c96442 !important; font-weight: 500; flex: none; }
+#nav-back .chev { font-size: 32px; line-height: 1; margin-top: -4px; }
+#nav-back .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--done); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; margin-left: 4px; }
+#nav-back .badge.urgent { background: var(--needs); }
+#nav-back .badge[hidden] { display: none; }
+.nav-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; }
+.nav-title b { font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-title span { font-size: 12px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#navbar.s-needs .nav-title span { color: var(--needs-text); font-weight: 600; }
+#navbar.s-done .nav-title span { color: var(--done-text); }
+#navbar.s-working .nav-title span { color: var(--working-text); }
+#nav-done { color: var(--done-text) !important; font-weight: 700; }
+#nav-done[hidden] { display: none; }
+#nav-more { font-size: 22px !important; font-weight: 700; }
+body.phone .frame { border: 0; border-radius: 0; animation: none !important; box-shadow: none !important; }
+body.phone .fhead { display: none; }
+body.phone .fterm { padding: 4px 0 0 4px; }
+
+body.phone #home { display: flex; position: fixed; inset: 0; z-index: 35; transform: translateX(-100%); visibility: hidden;
+  transition: transform .28s cubic-bezier(.2,.8,.2,1), visibility 0s .28s; }
+body.phone.at-home #home { transform: none; visibility: visible; transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+body.phone.at-home #touchkeys { display: none; }
+
+body.phone #touchkeys { gap: 6px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); overflow: hidden; align-items: center; }
+body.phone .tk-scroll { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 14px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); }
+body.phone .tk-scroll::-webkit-scrollbar { display: none; }
+body.phone .tk-pin { display: flex; gap: 6px; flex: none; }
+body.phone .tk-sp { display: none; }
+body.phone #touchkeys button { flex: none; height: 40px; min-width: 42px; padding: 0 10px; font-size: 15px; border-radius: 9px;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--line), #000 25%); }
+body.phone #touchkeys .tk-enter { background: #c96442; border-color: #c96442; color: #fff; min-width: 50px; }
+
+/* dialogs become bottom sheets */
+body.phone dialog { width: 100%; max-width: 100%; margin: auto 0 var(--kb, 0px); border-radius: 18px 18px 0 0; border-bottom: 0;
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); max-height: calc(100dvh - var(--top-pad, 0px) - var(--kb, 0px) - 12px); overflow-y: auto;
+  animation: sheet-up .26s cubic-bezier(.2,.8,.2,1); }
+body.phone dialog::before { content: ''; display: block; width: 38px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 12px; }
+body.phone dialog.sheet { background: transparent; border: 0; padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+body.phone dialog.sheet::before { display: none; }
+body.phone dialog.sheet .sheet-title { background: var(--btn); border: 1px solid var(--line); border-bottom: 0; border-radius: 13px 13px 0 0; }
+body.phone dialog.sheet .sheet-title + .sheet-group { border-top-left-radius: 0; border-top-right-radius: 0; }
+body.phone dialog.sheet .sheet-form { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+body.phone dialog.sheet .sheet-form .sheet-title { background: transparent; border: 0; }
+body.phone dialog h3 { text-align: center; font-size: 17px; }
+body.phone dialog menu { gap: 10px; }
+body.phone dialog menu button { flex: 1; min-height: 48px; font-size: 16px; border-radius: 12px; }
+body.phone dialog menu form.inline { flex: 1; margin: 0; } body.phone dialog menu form.inline button { width: 100%; }
+body.phone .dir-items { max-height: 34vh; }
+body.phone .pair-row { flex-direction: column; }
+body.phone .kv { flex-wrap: wrap; } body.phone .kv span { width: 100%; }
+body.phone #theme-dialog { width: 100%; max-width: 100%; max-height: 86dvh; }
+body.phone .theme-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+body.phone .theme-row input[type=range] { width: 100%; }
+body.phone #browser-panel { inset: 0; z-index: 47; padding-top: var(--top-pad); }
+body.phone #browser-panel .bp-head .hint { display: none; }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+
 @media (max-height: 500px) and (pointer: coarse) {   /* phone held sideways */
-  body.touch { --head-h: 38px; --foot-h: 44px; }
-  body.view-focus.touch { --tabs-h: 32px; }
-  body.touch.standalone { --top-pad: env(safe-area-inset-top); }  /* iPhone hides the status bar sideways */
-  body.touch #topbar .lbl { display: none; }
-  body.touch #topbar button { height: 30px; padding: 0 9px; }
-  body.touch .fhead { height: 26px; }
-  body.touch .fhead .fbtns button { height: 22px; }
-  body.touch .fhead .fmach, body.touch .fhead .fcwd { display: none; }
-  body.touch #touchkeys { flex-wrap: nowrap; overflow-x: auto; padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
-  body.touch #touchkeys button { height: 34px; min-width: 40px; padding: 0 8px; }
-  body.touch .tab { padding: 3px 10px; }
+  body.phone { --head-h: 42px; --foot-h: 46px; }
+  body.phone.standalone { --top-pad: env(safe-area-inset-top); }  /* iPhone hides the status bar sideways */
+  body.phone #navbar { padding-left: max(2px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+  body.phone #touchkeys { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+  body.phone #touchkeys button { height: 36px; }
+  body.phone .nav-title { flex-direction: row; justify-content: center; gap: 8px; align-items: baseline; }
+  body.phone .home-head { padding-left: max(16px, env(safe-area-inset-left)); }
+  body.phone #home h1 { font-size: 24px; }
+  body.touch:not(.phone) { --head-h: 38px; }
   dialog { max-height: calc(100dvh - 20px); overflow: auto; }
 }
 body.touch.view-focus #grid { touch-action: pan-y; }
