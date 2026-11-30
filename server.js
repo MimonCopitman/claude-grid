@@ -936,7 +936,10 @@ function start() {
       const link = `http://${HOST}:${PORT}/?token=${TOKEN}`;
       fs.writeFileSync(path.join(DATA_DIR, 'url'), link);
       fs.writeFileSync(path.join(DATA_DIR, 'pid'), String(process.pid));
-      console.log(`\n  Claude Grid is running${HUB ? ` as a hub ("${MACHINE_NAME}")` : ''}:\n  ${link}\n`);
+      // A hub runs under systemd, so stdout ends up in the system log: don't write the token there.
+      // (It's still in ~/.claude-grid/url, readable only by this user.)
+      console.log(HUB ? `\n  Claude Grid is running as a hub ("${MACHINE_NAME}") on http://${HOST}:${PORT}\n`
+                      : `\n  Claude Grid is running:\n  ${link}\n`);
       if (HUB && !loadJSON(AUTH_FILE, null)) console.log('  ⚠ No hub password yet. Run: node server.js set-password\n');
       connectHub();
       resolve(link);
