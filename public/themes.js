@@ -125,6 +125,11 @@
     set('--needs', u.needs);
     set('--done', u.done);
     set('--bg', u.bg || null); // otherwise derived in CSS
+    // iPad/iPhone home-screen app: the system bar above the page (clock, battery) takes this
+    // color, so it matches the top bar in every theme, light or dark.
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta); }
+    meta.content = u.panel || t.background;
     return current();
   }
 
