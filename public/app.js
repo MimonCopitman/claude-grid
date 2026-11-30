@@ -2037,7 +2037,7 @@
       { icon: '🎨', label: 'Themes and text size', run: openThemes },
       { icon: '🔔', label: 'Notifications', right: notifOn ? 'On' : 'Off', run: () => notifyBtn.click() },
       isHub && { icon: '💻', label: 'Machines', run: openMachines },
-      document.body.classList.contains('has-browser') && { icon: '🖥', label: 'Server browser', run: openBrowser },
+      document.body.classList.contains('has-browser') && { icon: '🖥', label: 'Server desktop', run: openBrowser },
       order.some((id) => !isVisible(id)) && { icon: '🙈', label: 'Hidden sessions', run: openHiddenSheet },
       isHub && { icon: '⎋', label: 'Sign out', danger: true, run: () => { if (ask('Sign out of Claude Grid on this device?')) { const fm = document.createElement('form'); fm.method = 'post'; fm.action = '/logout'; document.body.appendChild(fm); fm.submit(); } } },
     ]);

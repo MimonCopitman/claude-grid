@@ -115,8 +115,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 3. Passwords: scrypt + timing-safe compare; 5 failures → 15-min lock (per real client
    IP = the **last** X-Forwarded-For entry). Cookies HttpOnly, SameSite=Lax, Secure on HTTPS.
    Pairing tokens and cookies are stored **hashed**. Never log or display them after creation.
-4. VNC (x11vnc) listens on localhost only; the browser view goes through `/browser/ws`
-   behind the login. The viewer opens **view-only** by default.
+4. VNC (x11vnc) listens on localhost only; the desktop view goes through `/browser/ws`
+   behind the login. The viewer opens **with control on** (the user asked for it: no extra tap);
+   **👁 Watch only** turns clicks and keys off. The desktop (XFCE) runs as `claude`, never as the hub.
 5. Hidden terminals (screen-sharing privacy): their names/messages must not appear on
    screen — not in the top bar, tabs, or notifications ("A hidden session needs you").
 6. Links: only `http(s)` are opened, in the default browser (`openLink`). Never open
@@ -194,6 +195,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - The hub's browser is a **persistent Chrome** (`cg-browser.service`, user `claude`, DISPLAY :99, profile
   `~/.config/cg-chrome`, DevTools on 127.0.0.1:9222). Playwright MCP attaches to it (`--cdp-endpoint`); before,
   Playwright started its own Chrome only while Claude used it, so 🖥 Browser was usually a black screen.
+- **The server's screen is an XFCE desktop** (`cg-wm.service`: startxfce4 as `claude`, compositing off) with the
+  persistent Chrome on it. The viewer (`browser.html`) opens with control on, types through a hidden input
+  (`#kb`: text via `input` events, special keys/shortcuts via `keydown`, ⌘→Ctrl), and resizes the screen to the
+  device with `POST /api/screen` → `xrandr --fb WxH` (≤ 1440×900, the Xvfb maximum; x11vnc `-xrandr newfbsize`).
+  Test windows on the server: never `pkill -f` a pattern that also appears in your own ssh command line.
 - **Full-screen programs** (Claude Code 2.1 draws its own full screen with mouse support; also less/vim) use the
   *alternate* buffer: there is no scrollback to move. Touch scrolling then dispatches a synthetic `WheelEvent` per
   line on `.xterm-screen`, so xterm sends exactly what a trackpad would (wheel report, or ↑/↓ without mouse mode).

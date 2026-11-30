@@ -35,7 +35,7 @@
     <div class="actions">
       <button id="btn-hub" class="local-only" title="Connect this Mac to your hub">☁ Hub</button>
       <button id="btn-machines" class="hub-only" title="Machines connected to this hub">💻 <span class="lbl">Machines</span></button>
-      <button id="btn-browser" class="browser-only" title="Watch (or control) the browser Claude uses on the server">🖥 <span class="lbl">Browser</span></button>
+      <button id="btn-browser" class="browser-only" title="The server's desktop: Claude's Chrome, a terminal and files. You can click and type there">🖥 <span class="lbl">Desktop</span></button>
       <button id="btn-reset" title="Reset to an even grid">↺ Layout</button>
       <button id="btn-notify" title="Desktop notifications and sound">🔔</button>
       <button id="btn-new" class="primary" title="New session">+ <span class="lbl">New session</span></button>
@@ -219,9 +219,9 @@
   </nav>
 
   <div id="browser-panel" hidden>
-    <div class="bp-head"><b>🖥 Server browser</b><span class="hint">What Claude sees and clicks on the server</span>
+    <div class="bp-head"><b>🖥 Server desktop</b><span class="hint">Claude's Chrome and the server's screen</span>
       <a href="/browser.html" target="_blank" rel="noopener">Open in its own tab ↗</a><button id="browser-close">✕ Close</button></div>
-    <iframe id="browser-frame" title="Server browser"></iframe>
+    <iframe id="browser-frame" title="Server desktop" allow="clipboard-read; clipboard-write"></iframe>
   </div>
 
   <footer id="keys">

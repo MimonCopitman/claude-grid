@@ -90,6 +90,9 @@ apt-get update -y
 apt-get install -y curl ca-certificates gnupg git unzip build-essential python3 \
   xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation ffmpeg bubblewrap socat \
   ufw unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
+# The server's screen (🖥 in Claude Grid) is a small desktop: taskbar, app menu, terminal, file manager.
+apt-get install -y --no-install-recommends xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings \
+  xfconf thunar xfce4-terminal dbus-x11 x11-xserver-utils adwaita-icon-theme-full mousepad
 
 # Node.js 22
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
@@ -235,15 +238,20 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/cg-wm.service <<EOF
 [Unit]
-Description=Claude Grid window manager
+Description=Claude Grid desktop (XFCE on the server's screen)
 After=cg-screen.service
 Requires=cg-screen.service
 [Service]
 User=$U
 Environment=DISPLAY=:99
+Environment=HOME=$H
 ExecStartPre=/bin/sleep 1
-ExecStart=/usr/bin/openbox
+# no compositing (lighter over screen sharing), no screen saver/locking on a screen nobody sits at
+ExecStartPre=-/bin/sh -c 'mkdir -p $H/.config/xfce4/xfconf/xfce-perchannel-xml'
+ExecStart=/usr/bin/dbus-launch --exit-with-session /usr/bin/startxfce4
+ExecStartPost=-/bin/sh -c 'sleep 6; xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false; xset s off -dpms'
 Restart=always
+RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -255,12 +263,12 @@ Requires=cg-screen.service
 [Service]
 User=$U
 ExecStartPre=/bin/sleep 2
-ExecStart=/usr/bin/x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet
+ExecStart=/usr/bin/x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -xrandr newfbsize
 Restart=always
 [Install]
 WantedBy=multi-user.target
 EOF
-# One Chrome that is always open on the server's screen: 🖥 Browser shows it (instead of an empty black
+# One Chrome that is always open on the server's screen: 🖥 Desktop shows it (instead of an empty black
 # screen), you can sign in to sites in it, and Claude drives this same Chrome through Playwright
 # (--cdp-endpoint). Its control port listens on 127.0.0.1 only; the profile keeps your sign-ins.
 cat > /etc/systemd/system/cg-browser.service <<EOF
@@ -356,6 +364,7 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
 systemctl daemon-reload
 systemctl enable --now cg-screen cg-wm cg-vnc claude-grid
 systemctl restart claude-grid   # the new version (sessions are saved and resume)
+systemctl restart cg-wm cg-vnc 2>/dev/null || true   # desktop + screen sharing with their current settings (Chrome keeps running)
 systemctl enable cg-browser >/dev/null 2>&1; systemctl restart cg-browser
 sleep 4; curl -fs http://127.0.0.1:9222/json/version >/dev/null && ok "Browser running on the server's screen" || printf '\033[1;33m! The browser did not start yet: journalctl -u cg-browser\033[0m\n'
 systemctl reload caddy 2>/dev/null || systemctl restart caddy   # reload: no dropped connections
@@ -456,7 +465,7 @@ cat <<EOF
       then on each Mac open Claude Grid → ☁ Hub and paste the code.
    4. Put your projects in /home/$U/projects (git clone them there).
 
-  The browser Claude uses is visible with 🖥 Browser in Claude Grid.
+  The server's desktop (Claude's Chrome, terminal, files) is in Claude Grid under 🖥 Desktop.
   Useful commands:  systemctl status claude-grid   |   journalctl -u claude-grid -f
 =====================================================================
 EOF

@@ -156,16 +156,20 @@ git clone https://github.com/USER/REPO.git
 
 For private repositories you can use the GitHub CLI: `sudo apt install gh`, then `gh auth login`.
 
-## 7. Claude's browser
+## 7. The server's desktop and Claude's browser
 
-- The server keeps **one Chrome window open** all the time. **🖥 Browser** shows it, and Claude uses this same
-  Chrome (through Playwright), so sites you sign in to there stay signed in for Claude.
+- **🖥 Desktop** (at the top; on the iPhone in ⚙︎) shows the server's screen: a small desktop with an
+  **Applications** menu (terminal, files, text editor) and **Chrome**, which is always open.
+  Claude uses this same Chrome (through Playwright), so sites you sign in to there stay signed in for Claude.
 - Claude uses the browser automatically when you ask, for example: *"Open the site, go to the checkout page and check that the button works."*
-- **🖥 Browser** (at the top) shows live what Claude sees and does.
-  - It's **watch-only** by default, so you can't click something by accident. Tapping the screen then shows
-    **🖱 Take control**.
-  - **🖱 Control** gives you control, for example to sign in to a site yourself. Claude keeps that sign-in for next time.
-  - **⌨︎ Type** lets you type text into the browser from the iPad.
+- You can use it right away:
+  - **Tap** = click · **long-press** or **two-finger tap** = right-click · **two fingers** = scroll · **pinch** = zoom the page.
+  - **⌨︎ Keyboard** opens your iPad/iPhone keyboard (any language); a hardware keyboard works too (⌘ = Ctrl).
+  - **Esc, Tab, ↩, ⌫** and **Ctrl / Alt** (tap Ctrl, then a letter: e.g. Ctrl then C).
+  - **📋 Paste** pastes what you copied on your iPad/iPhone.
+  - **Screen:** *fit this device* draws the server's screen at your device's size (sharp, readable);
+    *bigger desktop* gives more room; *full 1440×900* is the classic size (best on a Mac).
+  - **👁 Watch only** stops your taps and keys from reaching it (handy while Claude works).
 
 ## Security — what to know
 

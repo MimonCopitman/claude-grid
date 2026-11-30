@@ -3,100 +3,150 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Server browser — Claude Grid</title>
+  <title>Server desktop — Claude Grid</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/themes.js"></script>
   <script>CG_THEMES.applyVars();</script>
   <style>
     html, body { height: 100%; overflow: hidden; }
     body { display: flex; flex-direction: column; background: var(--bg); }
-    #bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-    #bar .title { font-weight: 600; margin-right: 6px; }
-    #state { color: var(--muted); font-size: 12px; margin-right: auto; }
-    #state.ok { color: var(--done-text); }
+    #bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line);
+      overflow-x: auto; scrollbar-width: none; flex: none; }
+    #bar::-webkit-scrollbar { display: none; }
+    #bar .title { font-weight: 600; margin-right: 4px; white-space: nowrap; }
+    #bar button, #bar select { flex: none; white-space: nowrap; min-height: 36px; }
+    #bar select { padding: 0 8px; }
     #bar button.on { background: var(--seg-on); border-color: var(--ring); }
-    #typebox { display: none; gap: 6px; padding: 6px 10px; background: var(--panel2); border-bottom: 1px solid var(--line); }
-    #typebox.open { display: flex; }
-    #typebox input { flex: 1; padding: 7px 9px; color: var(--text); background: var(--input-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 15px; }
+    #bar button.mod.on { background: #c96442; border-color: #c96442; color: #fff; }
+    #bar .sp { flex: 1; min-width: 6px; }
+    #state { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    #state.ok { color: var(--done-text); }
+    #state.watch { color: var(--needs-text); }
     #screen { flex: 1; min-height: 0; background: #000; position: relative; }
-    #hint { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 5; display: none; align-items: center; gap: 10px;
-      background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.35); max-width: calc(100% - 24px); }
-    #hint.show { display: flex; }
-    #hint button { white-space: nowrap; }
+    /* typing goes through this (it opens the iPad/iPhone keyboard; a hardware keyboard works too) */
+    #kb { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
+    #tips { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; max-width: calc(100% - 24px);
+      background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px 8px 14px;
+      box-shadow: 0 6px 24px rgba(0,0,0,.35); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+    #tips[hidden] { display: none; }
+    #tips button { min-height: 32px; }
   </style>
 </head>
 <body>
   <div id="bar">
-    <span class="title">🖥 Server browser</span>
+    <span class="title">🖥</span>
     <span id="state">Connecting…</span>
-    <button id="btn-control" title="Let your clicks and keys reach the browser">🖱 Control</button>
-    <button id="btn-type" title="Type text into the browser (for iPad)">⌨︎ Type</button>
-    <button id="btn-scale" class="on" title="Fit the browser to this window">⤢ Fit</button>
+    <span class="sp"></span>
+    <button id="btn-kbd" title="Type with your keyboard">⌨︎ Keyboard</button>
+    <button data-key="esc">Esc</button>
+    <button data-key="tab">Tab</button>
+    <button data-key="enter">↩</button>
+    <button data-key="bksp">⌫</button>
+    <button class="mod" data-mod="ctrl" title="Hold Ctrl for the next key (e.g. Ctrl, then C)">Ctrl</button>
+    <button class="mod" data-mod="alt" title="Hold Alt for the next key">Alt</button>
+    <button id="btn-paste" title="Paste what you copied on this device into the server">📋 Paste</button>
+    <select id="size" title="Size of the server's screen">
+      <option value="fit">Screen: fit this device</option>
+      <option value="1.5">Screen: bigger desktop</option>
+      <option value="full">Screen: full 1440×900</option>
+    </select>
+    <button id="btn-watch" title="Watch only: your taps and keys don't reach the server">👁 Watch only</button>
   </div>
-  <form id="typebox">
-    <input id="typetext" placeholder="Text to type into the browser…" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <button type="submit" class="primary">Type</button>
-    <button type="button" id="btn-enter">↩ Enter</button>
-    <button type="button" id="btn-bksp">⌫</button>
-  </form>
-  <div id="screen"><div id="hint"><span>Watch-only: taps don't reach the browser.</span><button class="primary" id="hint-control">🖱 Take control</button></div></div>
+  <div id="screen">
+    <input id="kb" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type into the server">
+    <div id="tips" hidden><span>Tap = click · long-press or two-finger tap = right-click · two fingers = scroll · pinch = zoom the page</span><button id="tips-ok">OK</button></div>
+  </div>
 
   <script type="module">
     import RFB from '/vendor/novnc/core/rfb.js';
-    const state = document.getElementById('state');
-    if (window.top !== window.self) document.querySelector('#bar .title').remove(); // already titled by Claude Grid
+    const $ = (id) => document.getElementById(id);
+    const state = $('state'), screenEl = $('screen'), kb = $('kb');
+    const touch = matchMedia('(pointer: coarse)').matches;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    let rfb, control = false, delay = 1000;
+    let rfb, watch = false, delay = 1000;
+    const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} };
 
+    // Control is on as soon as it opens (👁 Watch only turns it off). The desktop runs as the same user
+    // as Claude's terminals; it never sees the hub's files.
+    function paintState(live) {
+      state.textContent = !live ? 'Disconnected, reconnecting…' : watch ? 'Watching only' : 'Live · you can click and type';
+      state.className = !live ? '' : watch ? 'watch' : 'ok';
+      $('btn-watch').classList.toggle('on', watch);
+    }
     function connect() {
-      rfb = new RFB(document.getElementById('screen'), `${proto}://${location.host}/browser/ws`, { shared: true });
-      rfb.viewOnly = !control;           // watch-only by default, so you can't click by accident
-      rfb.scaleViewport = document.getElementById('btn-scale').classList.contains('on');
+      rfb = new RFB(screenEl, `${proto}://${location.host}/browser/ws`, { shared: true });
+      rfb.viewOnly = watch;
+      rfb.scaleViewport = true;
       rfb.resizeSession = false;
+      rfb.showDotCursor = touch;
       rfb.background = '#000';
-      rfb.addEventListener('connect', () => { state.textContent = control ? 'Live · you are controlling' : 'Live · watching'; state.className = 'ok'; delay = 1000; });
-      rfb.addEventListener('disconnect', () => {
-        state.textContent = 'Disconnected — reconnecting…'; state.className = '';
-        setTimeout(connect, delay); delay = Math.min(delay * 2, 10000);
-      });
+      rfb.addEventListener('connect', () => { paintState(true); delay = 1000; });
+      rfb.addEventListener('disconnect', () => { paintState(false); setTimeout(connect, delay); delay = Math.min(delay * 2, 10000); });
     }
     connect();
+    $('btn-watch').onclick = () => { watch = !watch; rfb.viewOnly = watch; paintState(true); };
 
-    const btnControl = document.getElementById('btn-control');
-    const hint = document.getElementById('hint');
-    let hintT;
-    const setControl = (on) => {
-      control = on;
-      rfb.viewOnly = !control;
-      btnControl.classList.toggle('on', control);
-      btnControl.textContent = control ? '🖱 Controlling · stop' : '🖱 Control';
-      state.textContent = control ? 'Live · you are controlling' : 'Live · watching';
-      hint.classList.remove('show');
-    };
-    btnControl.onclick = () => setControl(!control);
-    document.getElementById('hint-control').onclick = (e) => { e.stopPropagation(); setControl(true); };
-    // Watch-only (the default, so nothing is clicked by accident): say so when someone taps the screen
-    document.getElementById('screen').addEventListener('pointerdown', (e) => {
-      if (control || e.target.closest('#hint')) return;
-      hint.classList.add('show');
-      clearTimeout(hintT); hintT = setTimeout(() => hint.classList.remove('show'), 4000);
-    }, true);
-    document.getElementById('btn-scale').onclick = (e) => {
-      e.currentTarget.classList.toggle('on');
-      rfb.scaleViewport = e.currentTarget.classList.contains('on');
-    };
-    // iPad: the on-screen keyboard can't type into the remote screen directly, so type here
-    const typebox = document.getElementById('typebox');
-    document.getElementById('btn-type').onclick = () => { typebox.classList.toggle('open'); if (typebox.classList.contains('open')) document.getElementById('typetext').focus(); };
-    const keysym = (ch) => { const c = ch.codePointAt(0); return c < 0x100 ? c : 0x01000000 + c; };
-    typebox.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('typetext');
-      for (const ch of input.value) rfb.sendKey(keysym(ch));
-      input.value = '';
+    // ---- keys: X11 keysyms ----
+    const K = { esc: 0xff1b, tab: 0xff09, enter: 0xff0d, bksp: 0xff08, Escape: 0xff1b, Tab: 0xff09, Enter: 0xff0d, Backspace: 0xff08,
+      Delete: 0xffff, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, Home: 0xff50, End: 0xff57, PageUp: 0xff55, PageDown: 0xff56 };
+    const CTRL = 0xffe3, ALT = 0xffe9;
+    const sym = (ch) => { const c = ch.codePointAt(0); return c < 0x100 ? c : 0x01000000 + c; };
+    const mods = { ctrl: false, alt: false };
+    function press(keysym) {
+      if (watch) return;
+      const held = [mods.ctrl && CTRL, mods.alt && ALT].filter(Boolean);
+      held.forEach((m) => rfb.sendKey(m, null, true));
+      rfb.sendKey(keysym);
+      held.reverse().forEach((m) => rfb.sendKey(m, null, false));
+      if (held.length) { mods.ctrl = mods.alt = false; paintMods(); } // a modifier button counts for one key
+    }
+    function paintMods() { document.querySelectorAll('[data-mod]').forEach((b) => b.classList.toggle('on', mods[b.dataset.mod])); }
+    document.querySelectorAll('[data-mod]').forEach((b) => (b.onclick = () => { mods[b.dataset.mod] = !mods[b.dataset.mod]; paintMods(); kb.focus(); }));
+    document.querySelectorAll('[data-key]').forEach((b) => (b.onclick = () => press(K[b.dataset.key])));
+    // keep the on-screen keyboard open while tapping the bar's keys
+    $('bar').addEventListener('pointerdown', (e) => { if (e.target.closest('button') && document.activeElement === kb) e.preventDefault(); });
+
+    // ⌨︎: the device's own keyboard. Letters arrive as text (works with autocorrect, accents, Hebrew);
+    // special keys and shortcuts arrive as key presses. ⌘ on an iPad keyboard acts as Ctrl (Linux).
+    $('btn-kbd').onclick = () => { if (document.activeElement === kb) kb.blur(); else { kb.value = ''; kb.focus(); } };
+    kb.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey || e.altKey) && e.key.length === 1) {
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) mods.ctrl = true;
+        if (e.altKey) mods.alt = true;
+        return press(sym(e.key.toLowerCase()));
+      }
+      if (K[e.key]) { e.preventDefault(); press(K[e.key]); }
     });
-    document.getElementById('btn-enter').onclick = () => rfb.sendKey(0xff0d, 'Enter');
-    document.getElementById('btn-bksp').onclick = () => rfb.sendKey(0xff08, 'Backspace');
+    kb.addEventListener('input', () => { const v = kb.value; kb.value = ''; for (const ch of v) press(ch === '\n' ? K.enter : sym(ch)); });
+
+    // 📋: this device's clipboard → the server's clipboard, then Ctrl+V
+    $('btn-paste').onclick = async () => {
+      let t = '';
+      try { t = await navigator.clipboard.readText(); } catch {}
+      if (!t) { state.textContent = 'Nothing to paste (or pasting was not allowed)'; return setTimeout(() => paintState(true), 2500); }
+      rfb.clipboardPasteFrom(t);
+      setTimeout(() => { mods.ctrl = true; press(sym('v')); }, 150);
+    };
+
+    // Screen size: drawn for this device instead of shrinking a big desktop (sharper, bigger text)
+    async function applySize(choice) {
+      const r = screenEl.getBoundingClientRect();
+      const f = choice === 'full' ? 0 : choice === '1.5' ? 1.5 : 1;
+      const w = f ? Math.min(1440, Math.max(320, Math.round(r.width * f))) : 1440;
+      const h = f ? Math.min(900, Math.max(320, Math.round(r.height * f))) : 900;
+      try { await fetch('/api/screen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ w, h }) }); } catch {}
+    }
+    const sizeSel = $('size');
+    sizeSel.value = store('cg-screen-size') || (touch ? 'fit' : 'full');
+    sizeSel.onchange = () => { store('cg-screen-size', sizeSel.value); applySize(sizeSel.value); };
+    setTimeout(() => applySize(sizeSel.value), 300); // when opened: this device's choice
+    let rT; window.addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => sizeSel.value !== 'full' && applySize(sizeSel.value), 400); });
+
+    // gestures, shown once on touch screens
+    if (touch && !store('cg-desktop-tips')) $('tips').hidden = false;
+    $('tips-ok').onclick = () => { $('tips').hidden = true; store('cg-desktop-tips', '1'); };
   </script>
 </body>
 </html>

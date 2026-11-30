@@ -16,12 +16,13 @@ Every frame is a real terminal (your zsh, with your `.zshrc`). Everything works 
 ## All your machines + iPad + a cloud server (Hub)
 
 Claude Grid can run on a cloud server as a **hub**. The hub:
-- runs its own Claude Code sessions, with a **browser** you can watch live (🖥 Browser)
+- runs its own Claude Code sessions, with a **desktop and browser** you can watch and use live (🖥 Desktop)
 - shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
 - works from the **iPad** and **iPhone** in Safari, and can be added to the Home Screen, where it feels like an app:
   - **iPhone:** the home screen lists your sessions, with what needs you on top. Tap one to open it full screen. **‹ Sessions** takes you back (or swipe in from the left edge), and swiping left or right switches sessions. **⋯** has rename, tag, hide, restart and close. ⚙︎ holds themes, notifications, machines and the browser.
   - **iPad:** in Focus mode a **sessions sidebar** sits next to the terminal (☰ shows or hides it; in portrait it slides over).
   - Both have a touch key bar (Esc, Tab, arrows, ↩ …), finger scrolling, and sheets instead of small pop-ups.
+  - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
 - on the iPad: **notifications** when a session needs you (even with the app closed, tap 🔔 once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
 

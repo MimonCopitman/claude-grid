@@ -590,6 +590,20 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ----- 🎤 voice → text -----
+  // ----- hub: size of the server's screen (🖥), so it fits the iPad/iPhone instead of being shrunk -----
+  if (url.pathname === '/api/screen') {
+    if (!authed || !HUB || !BROWSER) return json(res, 403, {});
+    if (req.method !== 'POST') return json(res, 405, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    let body = {}; try { body = JSON.parse(await readBody(req, 1000)); } catch {}
+    const w = Math.round(Number(body.w)), h = Math.round(Number(body.h));
+    if (!(w >= 320 && w <= 1440 && h >= 320 && h <= 900)) return json(res, 400, { error: 'Size must be between 320×320 and 1440×900' });
+    const fb = `${w - (w % 2)}x${h - (h % 2)}`;
+    // xrandr also complains that the (virtual) monitor keeps its old mode; the screen itself changes, which is all we need
+    execFile('xrandr', ['--fb', fb], { env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' }, timeout: 5000 }, () => json(res, 200, { ok: true, size: fb }));
+    return;
+  }
+
   if (url.pathname === '/api/voice') {
     if (!authed || !HUB) return json(res, 403, {});
     if (req.method !== 'POST') return json(res, 405, {});
