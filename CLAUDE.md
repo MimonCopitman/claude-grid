@@ -200,9 +200,15 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`#kb`: text via `input` events, special keys/shortcuts via `keydown`, ⌘→Ctrl), and resizes the screen to the
   device with `POST /api/screen` → `xrandr --fb WxH` (≤ 1440×900, the Xvfb maximum; x11vnc `-xrandr newfbsize`).
   Test windows on the server: never `pkill -f` a pattern that also appears in your own ssh command line.
-- **Full-screen programs** (Claude Code 2.1 draws its own full screen with mouse support; also less/vim) use the
-  *alternate* buffer: there is no scrollback to move. Touch scrolling then dispatches a synthetic `WheelEvent` per
-  line on `.xterm-screen`, so xterm sends exactly what a trackpad would (wheel report, or ↑/↓ without mouse mode).
+- **Programs that handle the mouse** (Claude Code 2.1: seen on a real iPad as *normal* buffer, mouse mode `any`,
+  **0 lines of scrollback**) and full-screen ones (alternate buffer: less/vim) scroll themselves: touch scrolling
+  then dispatches a synthetic `WheelEvent` per line on `.xterm-screen`, so xterm sends exactly what a trackpad would.
+  Only plain output (no mouse mode, normal buffer) scrolls xterm's own scrollback.
+- **📄 Text & links** (key bar, or long-press the terminal): the terminal text in a selectable `<pre>` (the device's
+  own selection/Copy, plus Copy all) and its links as buttons, including OSC-8 addresses recorded per frame
+  (`f.links`, via `registerOscHandler(8)`). In mouse mode taps go to the program, so text can't be selected in xterm.
+- **iPhone/iPad diagnostics**: touch devices send `{t:'diag'}` (sizes, buffer/mouse mode, scroll positions; never
+  terminal text) and the hub logs them: `journalctl -u claude-grid | grep diag`. Use real-device data before guessing.
 - On touch screens, switching sessions never focuses the terminal (the iPad's on-screen keyboard popped up on every
   switch); a tap on the terminal does. If you were typing, the new session gets the focus.
 - Touch scrolling uses `scrollToLine(viewportY + n)`, not `scrollLines(n)`: after a resize xterm 6's internal scroll

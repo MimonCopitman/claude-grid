@@ -253,9 +253,12 @@
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri)));
+    // OSC 8 links: keep the last addresses for the 📄 Text & links sheet (false = xterm still handles it too)
+    const links = [];
+    try { term.parser.registerOscHandler(8, (d) => { const uri = d.slice(d.indexOf(';') + 1); if (/^https?:\/\//i.test(uri) && links[links.length - 1] !== uri) { links.push(uri); if (links.length > 40) links.shift(); } return false; }); } catch {}
     term.open(el.querySelector('.fterm'));
 
-    const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '' };
+    const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '', links };
     frames.set(s.id, f);
 
     // Only a real key/tap/paste claims the size. xterm also answers the program by itself (focus in/out
@@ -1407,7 +1410,7 @@
   // short "flick" momentum like the rest of iPadOS. A tap still focuses the terminal (we only
   // take over once the finger has clearly moved up/down), and sideways swipes still switch.
   function addTouchScroll(f, area) {
-    let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0;
+    let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0, holdT = 0;
     const lineH = () => (area.clientHeight / Math.max(1, f.term.rows)) || 16;
     const scrollBy = (px) => {
       carry += px / lineH();
@@ -1415,10 +1418,11 @@
       if (!n) return;
       carry -= n;
       const bf = f.term.buffer.active;
-      if (bf.type === 'alternate') {
-        // Full-screen programs (Claude Code 2.1 draws its own full screen, also less/vim) keep no history
-        // here: they scroll themselves on mouse-wheel input. Hand xterm a wheel event per line, so it sends
-        // exactly what a trackpad would (a wheel report, or ↑/↓ if the program doesn't use the mouse).
+      if (bf.type === 'alternate' || f.term.modes.mouseTrackingMode !== 'none') {
+        // Programs that handle the mouse themselves (Claude Code 2.1: mouse mode on, and it keeps NO history
+        // in the terminal, seen on a real iPad: 0 lines of scrollback) and full-screen ones (less, vim) scroll
+        // on mouse-wheel input. Hand xterm a wheel event per line, so it sends exactly what a trackpad would
+        // (a wheel report, or ↑/↓ if the program doesn't use the mouse).
         const el = area.querySelector('.xterm-screen') || area, r = el.getBoundingClientRect();
         for (let i = 0; i < Math.min(Math.abs(n), 12); i++) {
           el.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(n) * lineH(), deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
@@ -1433,6 +1437,7 @@
       cancelAnimationFrame(raf);
       if (e.touches.length !== 1) { y0 = null; return; }
       y0 = lastY = e.touches[0].clientY; x0 = e.touches[0].clientX; lastT = performance.now(); v = 0; carry = 0; mode = null;
+      clearTimeout(holdT); holdT = setTimeout(() => { if (mode === null && y0 !== null) { mode = 'hold'; textSheet(f); } }, 600); // long-press → text & links
       diag('touch', { target: String(e.target.className || e.target.tagName).slice(0, 40), touchAction: getComputedStyle(e.target).touchAction });
     }, { passive: true, capture: true }); // capture: we see the finger before xterm's own handlers (iOS)
     area.addEventListener('touchmove', (e) => {
@@ -1440,6 +1445,7 @@
       const t = e.touches[0], dy = t.clientY - y0, dx = t.clientX - x0;
       if (!mode) { // decide once: up/down = scroll the terminal, sideways = leave it to the swipe
         if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+        clearTimeout(holdT);
         mode = Math.abs(dy) > Math.abs(dx) ? 'scroll' : 'other';
       }
       if (mode !== 'scroll') return;
@@ -1448,7 +1454,9 @@
       scrollBy(lastY - t.clientY);           // finger down → back in history
       v = (lastY - t.clientY) / Math.max(1, now - lastT); lastY = t.clientY; lastT = now;
     }, { passive: false, capture: true });
-    area.addEventListener('touchend', () => {
+    area.addEventListener('touchend', (e) => {
+      clearTimeout(holdT);
+      if (mode === 'hold') { e.preventDefault(); y0 = null; return; } // the long-press opened the sheet: no click
       if (mode !== null) { const bf = f.term.buffer.active; diag('swipe', { mode, buf: bf.type, mouse: f.term.modes.mouseTrackingMode, vy: bf.viewportY, base: bf.baseY, rows: f.term.rows, cols: f.term.cols, meta: `${f.meta.cols}x${f.meta.rows}`, foreign: !!f.foreign, v: +v.toFixed(2) }); }
       if (mode === null && y0 !== null) claimSize(f); // a tap (not a scroll): you're using it on this screen
       if (mode !== 'scroll') { y0 = null; return; }
@@ -1461,7 +1469,7 @@
         raf = requestAnimationFrame(glide);
       };
       raf = requestAnimationFrame(glide);
-    }, { passive: true, capture: true });
+    }, { passive: false, capture: true });
   }
 
 
@@ -1603,6 +1611,7 @@
     if (k === 'needing') return nextNeeding();
     if (!f) return;
     if (k === 'kbd') { f.term.blur(); document.activeElement?.blur(); return; }
+    if (k === 'text') return textSheet(f);
     if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
     if (k === 'mic') { if (rec) stopVoice(); else startVoice(f.id); return; } // the mic prompt needs the tap too
     if (k === 'paste') {
@@ -1983,9 +1992,11 @@
     sheetEl.appendChild(g);
     const x = document.createElement('button'); x.type = 'button'; x.className = 'sheet-cancel'; x.textContent = 'Cancel';
     x.onclick = () => sheetEl.close(); sheetEl.appendChild(x);
+    sheetEl.dataset.opened = Date.now();
     sheetEl.showModal();
   }
-  sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl) sheetEl.close(); }); // tap outside
+  // tap outside closes it (not the tap that comes with lifting the finger after a long-press that opened it)
+  sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl && Date.now() - (+sheetEl.dataset.opened || 0) > 700) sheetEl.close(); });
   // a one-field form in a sheet (rename, tag); no prompt(): it doesn't work in the Mac app
   function sheetInput(title, value, opts = {}) {
     return new Promise((done) => {
@@ -2029,6 +2040,36 @@
       { icon: '✕', label: 'Close session', danger: true, run: () => { if (ask(`Close "${f.meta.name}"? This ends the terminal.`)) send({ t: 'close', id }); } },
     ], [f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
   }
+  // 📄 Text & links: the terminal's text where the iPhone/iPad's own selection and Copy work, and its links
+  // as buttons. (Taps in Claude Code go to Claude Code as mouse clicks, so text can't be selected there.)
+  function textSheet(f) {
+    if (!f) return;
+    const b = f.term.buffer.active, lines = [];
+    for (let i = Math.max(0, b.length - 400); i < b.length; i++) {
+      const ln = b.getLine(i); if (!ln) continue;
+      const t = ln.translateToString(true);
+      if (ln.isWrapped && lines.length) lines[lines.length - 1] += t; else lines.push(t);
+    }
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    const text = lines.join('\n').replace(/[ \t]+$/gm, '');
+    const found = [...f.links].reverse();
+    for (const m of text.matchAll(/https?:\/\/[^\s"'<>`)\]]+/g)) found.push(m[0].replace(/[.,;:!?]+$/, ''));
+    const urls = [...new Set(found)].slice(0, 12);
+    const pre = document.createElement('pre'); pre.className = 'sheet-pre'; pre.textContent = text || '(empty)';
+    const copy = document.createElement('div'); copy.className = 'sheet-row';
+    copy.innerHTML = '<span class="note">Touch and hold the text to select and copy part of it.</span><button type="button" class="primary">Copy all</button>';
+    copy.querySelector('button').onclick = async () => {
+      try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy: select the text and use Copy', true); }
+    };
+    sheet('Text & links', [
+      ...urls.map((u) => ({ icon: '🔗', label: u.replace(/^https?:\/\//, ''), run: () => openLink(u) })),
+      { node: copy }, { node: pre },
+    ], `${f.meta.name}: ${urls.length ? urls.length + ' link' + (urls.length === 1 ? '' : 's') + ' · ' : ''}${lines.length} lines`);
+    sheetEl.classList.add('wide');
+    sheetEl.addEventListener('close', () => sheetEl.classList.remove('wide'), { once: true });
+    requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+  }
+
   function openHiddenSheet() {
     const hidden = order.filter((id) => !isVisible(id));
     if (!hidden.length) return;
