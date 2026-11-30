@@ -124,6 +124,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `claude` fires hooks that would overwrite statuses). Statuses survive restarts
   (`restoreStatus`): working → "Interrupted — tell Claude to continue".
 - Touch: a horizontal swipe must `preventDefault` or Safari/Chrome navigates "back".
+- iPad Safari draws the on-screen keyboard **over** the page (no layout resize). `visualViewport`
+  sets `--kb`; the key bar sits on it (⌨︎↓ always reachable) and `#grid` shrinks by it.
+- The "Open the link printed by Claude Grid…" message stops reconnecting: only for the Mac's
+  local page without a token (`isLocalPage && !isHub`), never on the hub.
 - noVNC is ESM with an `exports` map: resolve it via `require.resolve('@novnc/novnc')`.
 - Terminal links printed by Claude are OSC-8: handled by xterm's `linkHandler`, not the
   web-links addon. Both must go through `openLink`.

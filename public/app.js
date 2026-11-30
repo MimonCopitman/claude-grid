@@ -113,7 +113,9 @@
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`);
     let opened = false;
-    ws.onopen = () => { opened = true; document.getElementById('conn').hidden = true; sendVisible(); };
+    const conn = document.getElementById('conn');
+    const CONN_TEXT = conn.dataset.text || (conn.dataset.text = conn.textContent); // the normal "Reconnecting…" text
+    ws.onopen = () => { opened = true; conn.hidden = true; conn.textContent = CONN_TEXT; sendVisible(); };
     ws.onclose = async () => {
       document.getElementById('conn').hidden = false;
       if (!opened) { // could not connect: hub login expired, or a local page opened without its link
@@ -134,7 +136,9 @@
             setTimeout(connect, 5000); return; // keep trying quietly; it reconnects once signed in
           }
           if (r.status === 401) { location.href = '/login'; return; }
-          if (!TOKEN) { document.getElementById('conn').textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
+          // only the Mac's own page (127.0.0.1) needs the token link; on the hub just keep retrying
+          // (a dropped connection on the iPad used to show this and then stop reconnecting)
+          if (!TOKEN && isLocalPage && !isHub) { document.getElementById('conn').textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
         } catch {}
       }
       setTimeout(connect, 1500);
@@ -1487,6 +1491,25 @@
   }
   let resizeTimer;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 80); });
+  // iPad: Safari draws the on-screen keyboard over the page instead of making room for it.
+  // visualViewport tells how much of the screen is still visible; lift the key bar by the rest.
+  if (isTouch && window.visualViewport) {
+    const vv = window.visualViewport;
+    let lastKb = -1;
+    const onViewport = () => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      const open = kb > 80; // smaller differences are toolbars, not the keyboard
+      const px = open ? kb : 0;
+      if (px === lastKb) return;
+      lastKb = px;
+      document.documentElement.style.setProperty('--kb', `${px}px`);
+      document.body.classList.toggle('kb-open', open);
+      if (open && vv.offsetTop) window.scrollTo(0, 0); // Safari scrolled the page up; the bar handles it now
+      clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 60);
+    };
+    vv.addEventListener('resize', onViewport);
+    vv.addEventListener('scroll', onViewport);
+  }
 
   layout();
   connect();
