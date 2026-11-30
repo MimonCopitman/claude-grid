@@ -280,7 +280,13 @@ EOF
 fi
 
 # ---------- firewall ----------
-ufw allow OpenSSH >/dev/null
+# SSH: open it only if there's no SSH rule yet. If you limited SSH to your own IP
+# (see SERVER-SETUP.md), an update must not quietly open it to everyone again.
+if ufw show added 2>/dev/null | grep -qE "OpenSSH|port 22( |$)|^ufw allow 22(/tcp)?$"; then
+  ok "Keeping your SSH firewall rule"
+else
+  ufw allow OpenSSH >/dev/null
+fi
 if [ "$CF_TUNNEL" = 1 ]; then
   say "Turning on the firewall (SSH only; web traffic arrives through the tunnel)"
   ufw delete allow 80/tcp >/dev/null 2>&1 || true

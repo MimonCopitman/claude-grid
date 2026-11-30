@@ -146,6 +146,19 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
   ```
   Test a new login from your Mac **before** closing the current one. If you ever lose the key, your
   provider's web console still lets you in with the root password.
+- **SSH only from your own IP (optional).** Allow your IP, then remove "from anywhere":
+  ```bash
+  ufw allow from YOUR.IP.ADDRESS to any port 22 proto tcp comment "SSH only from home IP"
+  ufw delete allow OpenSSH
+  ```
+  Updates (`bash server-setup.sh`) keep this rule. **If your internet provider changes your IP**
+  (many home connections do), SSH stops working. Then open your provider's web console
+  (Contabo: *VPS → Manage → VNC*), log in as root with the root password, and run:
+  ```bash
+  ufw allow from NEW.IP.ADDRESS to any port 22 proto tcp comment "SSH only from home IP"
+  ufw delete allow from OLD.IP.ADDRESS to any port 22 proto tcp
+  ```
+  (Find your current IP at e.g. `curl -4 ifconfig.me` on your Mac.)
 - **Work code:** if you route work sessions through the server, their terminal text passes through your server. Make sure that's acceptable where you work.
 
 ## Maintenance
