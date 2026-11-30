@@ -370,16 +370,19 @@ body.touch #grid, body.touch #tabs { overscroll-behavior: none; }
   body.touch:not(.phone) #theme-switch button[data-theme], body.touch:not(.phone) #btn-reset { display: none; }
   body.touch:not(.phone) #attention { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; }
   body.touch:not(.phone) .fhead .num, body.touch:not(.phone) .fhead .fmach, body.touch:not(.phone) .fhead .fcwd { display: none; }
-  body.touch:not(.phone) #touchkeys { flex-wrap: wrap; gap: 5px; overflow: visible; }
-  body.touch:not(.phone) { --foot-h: 92px; }
-  body.touch:not(.phone) #touchkeys button { min-width: 0; flex: 1 0 auto; padding: 0 6px; }
-  body.touch:not(.phone) #touchkeys .tk-sp { display: none; }
 }
 
 /* ---------- touch app shell: shared pieces (phone home screen + iPad sidebar) ---------- */
 #navbar, #home, #btn-side { display: none; }
 #scrim[hidden] { display: none; }
 .tk-scroll, .tk-pin { display: contents; }
+/* iPad: when the keys don't fit (sidebar open, portrait, split screen) the left group scrolls sideways and
+   🎤 ↩ ⌨︎↓ stay visible, like on the phone. When they fit, it looks as before. */
+body.touch:not(.phone) #touchkeys { overflow: hidden; }
+body.touch:not(.phone) .tk-scroll { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+body.touch:not(.phone) .tk-scroll::-webkit-scrollbar { display: none; }
+body.touch:not(.phone) .tk-pin { display: flex; gap: 6px; flex: none; }
+body.touch:not(.phone) #touchkeys .tk-sp { display: none; }
 body.touch button { -webkit-tap-highlight-color: transparent; }
 body.touch dialog input:not([type=checkbox]), body.touch dialog select { font-size: 16px; padding: 10px 11px; } /* <16px: iOS zooms in */
 body.touch dialog menu button { min-height: 42px; padding: 0 18px; }

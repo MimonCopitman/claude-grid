@@ -1607,7 +1607,7 @@
   }
 
   // ---------- touch: key bar + swipe ----------
-  const KEYS = { esc: '\x1b', tab: '\t', stab: '\x1b[Z', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r', newline: '\x1b\r' };
+  const KEYS = { esc: '\x1b', tab: '\t', stab: '\x1b[Z', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r', newline: '\x1b\r', slash: '/' };
   document.getElementById('touchkeys').addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
   document.getElementById('touchkeys').addEventListener('click', async (e) => {
     const k = e.target.closest('button')?.dataset.k;
