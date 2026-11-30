@@ -173,6 +173,8 @@
 
   // ---------------- frames ----------------
   let pendingFocusNew = false;
+  let lastUserInput = 0; // time of the last real key / tap / paste (see term.onData)
+  for (const ev of ['keydown', 'input', 'paste', 'compositionend', 'pointerdown']) document.addEventListener(ev, () => { lastUserInput = Date.now(); }, true);
   function syncList(list) {
     gotList = true;
     const ids = list.map((s) => s.id);
@@ -247,9 +249,13 @@
     const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '' };
     frames.set(s.id, f);
 
-    term.onData((data) => { claimSize(f); send({ t: 'input', id: s.id, data }); });
+    // Only a real key/tap/paste claims the size. xterm also answers the program by itself (focus in/out
+    // when you switch windows, cursor reports…); those used to make the Mac take the size back from
+    // the phone all the time, and Claude redrew everything in a tiny window.
+    term.onData((data) => { if (Date.now() - lastUserInput < 1500) claimSize(f); send({ t: 'input', id: s.id, data }); });
     term.onTitleChange((title) => { f.title = title; renderMsg(f); });
-    term.textarea.addEventListener('focus', () => { setFocused(s.id); claimSize(f); });
+    // focus from a click/tap claims the size; focus coming back by itself (switching windows) does not
+    term.textarea.addEventListener('focus', () => { setFocused(s.id); if (Date.now() - lastUserInput < 1500) claimSize(f); });
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
       if (isShortcut(e)) return false; // handled by the window listener
@@ -1321,7 +1327,11 @@
     } catch (e) { toast(`Could not turn on notifications: ${e.message}`, true); }
     paintNotify();
   }
-  function sendVisible() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'visible', v: !document.hidden })); }
+  function sendVisible() {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'visible', v: !document.hidden }));
+    // phone/iPad: coming back to the app with a session open = using it here, so it gets this screen's size
+    if (isTouch && !document.hidden && !document.body.classList.contains('at-home')) { const f = frames.get(currentSessionId()); if (f) requestAnimationFrame(() => claimSize(f)); }
+  }
   document.addEventListener('visibilitychange', sendVisible);
 
   const notifyBtn = document.getElementById('btn-notify');
@@ -1407,6 +1417,7 @@
       v = (lastY - t.clientY) / Math.max(1, now - lastT); lastY = t.clientY; lastT = now;
     }, { passive: false });
     area.addEventListener('touchend', () => {
+      if (mode === null && y0 !== null) claimSize(f); // a tap (not a scroll): you're using it on this screen
       if (mode !== 'scroll') { y0 = null; return; }
       y0 = null;
       let last = performance.now();

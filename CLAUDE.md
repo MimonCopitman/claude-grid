@@ -71,6 +71,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`hubRoute`). Never require inbound connections to a Mac (it may be behind a VPN or firewall).
 - "Whoever types owns the size": a client sends `resize` on input/focus if the
   server-side size differs (`claimSize`). Keep it that way (Mac + iPad on one session).
+  "Types" means **real input** (`lastUserInput`: keydown/input/paste/pointerdown in the last 1.5 s): xterm's own
+  replies (focus in/out when switching windows, cursor reports) and focus that comes back by itself must never
+  claim, or the Mac takes every session back from the phone. Phones/iPads also claim on open, on a tap on the
+  terminal, and when the app comes back to the front.
   On touch screens `refit` resizes only the session being looked at (or one it already sized); a phone used to
   shrink *every* session when it opened. Output is written at the session's real size (`writeOut`: resize the
   xterm to `meta.cols/rows`, write, and refit back after a 250 ms pause, letting xterm re-wrap), so a screen whose
