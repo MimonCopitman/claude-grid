@@ -122,8 +122,16 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 
 - Signing in to the hub requires the password. After 5 wrong tries, sign-in locks for 15 minutes.
 - Each Mac connects with its own pairing code. Keep the codes private.
-- Only SSH, HTTP and HTTPS are open on the server (firewall). The browser's screen sharing is reachable **only inside the server** and goes through the hub after sign-in.
+- Only SSH, HTTP and HTTPS are open on the server (firewall); with Cloudflare Tunnel, only SSH. The browser's screen sharing is reachable **only inside the server** and goes through the hub after sign-in.
 - Ubuntu security updates install automatically.
+- **SSH with keys only (recommended).** Bots constantly try passwords on every server. Once your SSH key
+  works (`ssh-copy-id root@1.2.3.4`), turn password login off:
+  ```bash
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-keys-only.conf
+  sshd -t && systemctl reload ssh
+  ```
+  Test a new login from your Mac **before** closing the current one. If you ever lose the key, your
+  provider's web console still lets you in with the root password.
 - **Work code:** if you route work sessions through the server, their terminal text passes through your server. Make sure that's acceptable where you work.
 
 ## Maintenance
