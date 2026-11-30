@@ -127,7 +127,10 @@ printf '# Claude Grid: the hub (%s) starts terminals as %s, nothing else\n%s ALL
 chmod 440 /etc/sudoers.d/claude-grid.new
 visudo -cf /etc/sudoers.d/claude-grid.new >/dev/null || die "sudo rule check failed"
 mv /etc/sudoers.d/claude-grid.new /etc/sudoers.d/claude-grid
-systemctl stop claude-grid 2>/dev/null || true   # nothing may write hub files while they move
+# (stopped only when there is something to move: installs from before 2.0.17)
+for f in hub-auth.json hub-logins.json hub-machines.json token; do
+  [ -f "$H/.claude-grid/$f" ] && { systemctl stop claude-grid 2>/dev/null || true; break; }   # nothing may write them while they move
+done
 # Move the hub's data out of Claude's home (installs from before 2.0.17), then make sure no
 # hub secret is left there. Attachments (uploads/) stay with Claude, who needs to read them.
 for f in hub-auth.json hub-logins.json hub-machines.json hub-order.json push-vapid.json push-subs.json voice.json sessions.json sessions.json.bak token; do
@@ -153,13 +156,15 @@ su - $U -c '$HOME/.local/bin/claude mcp remove playwright --scope user >/dev/nul
 
 # ---------- Claude Grid ----------
 say "Installing Claude Grid"
-systemctl stop claude-grid 2>/dev/null || true   # sessions are saved and resume after the update
-rm -rf "$APP" && mkdir -p "$APP"
-cp -R "$SRC/." "$APP/"
-rm -rf "$APP/node_modules" "$APP/dist"
-( cd "$APP" && npm install --omit=dev --no-audit --no-fund ) || die "npm install failed"
+# Built next to the running copy, then swapped in: the hub keeps running during the slow part
+# (npm install) and is only restarted at the very end, so an update means ~2 s of 502, not a minute.
+rm -rf "$APP.new" && mkdir -p "$APP.new"
+cp -R "$SRC/." "$APP.new/"
+rm -rf "$APP.new/node_modules" "$APP.new/dist"
+( cd "$APP.new" && npm install --omit=dev --no-audit --no-fund ) || die "npm install failed"
 # the code belongs to root: neither Claude nor the hub can change it
-chown -R root:root "$APP" && chmod -R go-w "$APP"
+chown -R root:root "$APP.new" && chmod -R go-w "$APP.new"
+rm -rf "$APP.old"; [ -d "$APP" ] && mv "$APP" "$APP.old"; mv "$APP.new" "$APP"; rm -rf "$APP.old"
 if [ "$NEED_PW" = 1 ]; then
   ( cd "$APP" && runuser -u $GU -- env HOME="$GH" CLAUDE_GRID_HUB=1 CLAUDE_GRID_NEW_PASSWORD="$PW1" node "$APP/server.js" set-password >/dev/null ) \
     || die "Could not save the password"
@@ -324,6 +329,10 @@ cat > /etc/caddy/Caddyfile <<EOF
 		header_up X-Forwarded-For {client_ip}
 		header_up X-Forwarded-Proto https
 	}
+	handle_errors 502 503 {
+		header Content-Type "text/html; charset=utf-8"
+		respond "<!doctype html><meta name=viewport content='width=device-width'><meta http-equiv=refresh content=3><body style='font:17px -apple-system,sans-serif;text-align:center;padding:60px 20px;background:#16191e;color:#d7dae0'><p>Claude Grid is restarting (probably an update).</p><p style='color:#7d8590'>This page reloads by itself in a moment.</p>" 503
+	}
 }
 EOF
 else
@@ -335,6 +344,10 @@ $DOMAIN {
 		-Server
 	}
 	reverse_proxy 127.0.0.1:7681
+	handle_errors 502 503 {
+		header Content-Type "text/html; charset=utf-8"
+		respond "<!doctype html><meta name=viewport content='width=device-width'><meta http-equiv=refresh content=3><body style='font:17px -apple-system,sans-serif;text-align:center;padding:60px 20px;background:#16191e;color:#d7dae0'><p>Claude Grid is restarting (probably an update).</p><p style='color:#7d8590'>This page reloads by itself in a moment.</p>" 503
+	}
 }
 EOF
 fi
@@ -342,9 +355,10 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
 
 systemctl daemon-reload
 systemctl enable --now cg-screen cg-wm cg-vnc claude-grid
+systemctl restart claude-grid   # the new version (sessions are saved and resume)
 systemctl enable cg-browser >/dev/null 2>&1; systemctl restart cg-browser
 sleep 4; curl -fs http://127.0.0.1:9222/json/version >/dev/null && ok "Browser running on the server's screen" || printf '\033[1;33m! The browser did not start yet: journalctl -u cg-browser\033[0m\n'
-systemctl restart caddy
+systemctl reload caddy 2>/dev/null || systemctl restart caddy   # reload: no dropped connections
 
 # ---------- Cloudflare Tunnel (optional) ----------
 if [ "$CF_TUNNEL" = 1 ]; then
@@ -367,7 +381,7 @@ if [ "$CF_TUNNEL" = 1 ]; then
   mkdir -p /etc/cloudflared
   if [ -f "$CFD/$TID.json" ]; then install -m 600 "$CFD/$TID.json" "/etc/cloudflared/$TID.json"; fi
   [ -f "/etc/cloudflared/$TID.json" ] || die "Tunnel '$TNAME' exists but its key isn't on this server. Delete it in Cloudflare (Networks → Tunnels) and run again."
-  cat > /etc/cloudflared/config.yml <<EOF
+  cat > /etc/cloudflared/config.yml.new <<EOF
 tunnel: $TID
 credentials-file: /etc/cloudflared/$TID.json
 ingress:
@@ -378,7 +392,13 @@ EOF
   # Point the domain at the tunnel (replaces the old A record)
   cloudflared tunnel route dns --overwrite-dns "$TID" "$DOMAIN"
   [ -f /etc/systemd/system/cloudflared.service ] || cloudflared service install >/dev/null 2>&1
-  systemctl enable cloudflared >/dev/null 2>&1; systemctl restart cloudflared
+  systemctl enable cloudflared >/dev/null 2>&1
+  # restart the tunnel only when its settings changed (a restart drops every connection)
+  if cmp -s /etc/cloudflared/config.yml.new /etc/cloudflared/config.yml && systemctl is-active --quiet cloudflared; then
+    rm /etc/cloudflared/config.yml.new
+  else
+    mv /etc/cloudflared/config.yml.new /etc/cloudflared/config.yml; systemctl restart cloudflared
+  fi
   ok "Tunnel '$TNAME' → https://$DOMAIN"
 fi
 
