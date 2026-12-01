@@ -138,6 +138,7 @@ function meta(s) {
     status: s.status, message: s.message, alive: !!s.pty,
     claudeSessionId: s.claudeSessionId || null, since: s.since, layout: s.layout || null, tag: s.tag || '',
     cols: s.cols, rows: s.rows, machine: MACHINE_NAME, machineKey: 'local',
+    snoozeUntil: s.snoozeUntil || 0, // 💤 quiet until then, then a reminder (0 = not snoozed)
   };
 }
 const localList = () => order.map((id) => meta(sessions.get(id)));
@@ -160,6 +161,7 @@ function saveState() {
       status: s.restoreStatus ? s.restoreStatus.status : s.status,
       message: s.restoreStatus ? s.restoreStatus.message : s.message,
       since: s.restoreStatus ? s.restoreStatus.since : s.since,
+      snoozeUntil: s.snoozeUntil || 0,
     };
   });
   const tmp = `${STATE_FILE}.${process.pid}.tmp`;
@@ -212,8 +214,38 @@ function setStatus(s, status, message = '', { restored = false } = {}) {
   s.since = Date.now();
   broadcast({ t: 'status', id: s.id, status, message, since: s.since, ...(restored ? { restored: true } : {}) });
   if (['needs', 'done', 'seen', 'working', 'idle'].includes(status)) saveSoon();
-  if (prev !== status && !restored) pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, status, message);
+  if (prev !== status && !restored && !isSnoozed(s)) pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, status, message);
 }
+
+// ---------- 💤 snooze: stay quiet about a session until a time, then remind ----------
+// Lives on the machine that runs the session (saved in sessions.json), so it works in the Mac app alone and
+// shows the same on every device. While snoozed: no highlight (the UI's job) and no push. At the time: the
+// session is highlighted again and a reminder goes out. Typing into the session ends the snooze early.
+const MAX_SNOOZE = 30 * 24 * 3600e3;
+const isSnoozed = (s) => (s.snoozeUntil || 0) > Date.now();
+function setSnooze(s, until, due = false) {
+  const was = s.snoozeUntil || 0;
+  if (was === until && !due) return;
+  s.snoozeUntil = until;
+  // was: which snooze this ends (a hub uses it to send each reminder only once)
+  broadcast({ t: 'snooze', id: s.id, until, ...(due ? { due: true, was } : {}) });
+  saveSoon();
+}
+const bootTime = Date.now();
+function snoozeDue(s) {
+  // just restarted: wait until the session got its status back, so the reminder says the right thing
+  if (restoring || (s.restoreStatus && Date.now() - bootTime < 30_000)) return;
+  // "Done"/"Ready" sessions turn green again, so the reminder is visible on the grid, not only heard.
+  // restored:true = no ordinary "finished" alert for this change; the reminder below is the alert.
+  if (s.status === 'seen' || s.status === 'idle') setStatus(s, 'done', 'Reminder — your turn', { restored: true });
+  setSnooze(s, 0, true);
+  pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, s.status, s.message, true);
+}
+setInterval(() => {
+  if (shuttingDown) return;
+  const now = Date.now();
+  for (const s of sessions.values()) if (s.snoozeUntil && s.snoozeUntil <= now) snoozeDue(s);
+}, 5000).unref();
 
 function startPty(s, { resume = false } = {}) {
   const env = {
@@ -289,7 +321,7 @@ function restoredStatus(status, message, since) {
   return null;
 }
 
-function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null, resume = false, layout = null, status = null, message = '', since = null, tag = '' }) {
+function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null, resume = false, layout = null, status = null, message = '', since = null, tag = '', snoozeUntil = 0 }) {
   const dir = expandHome(cwd || SESSION_HOME);
   try { if (!fs.statSync(dir).isDirectory()) throw new Error(`Not a folder: ${dir}`); }
   catch (e) { if (e.code === 'ENOENT') throw new Error(`Folder not found: ${dir}`); if (!SESSION_USER || e.code !== 'EACCES') throw e; } // hub: the session user checks it
@@ -298,7 +330,7 @@ function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null,
     name: name || path.basename(dir) || dir,
     cwd: dir, mode, claudeSessionId, layout, tag: cleanTag(tag),
     status: 'starting', message: '', since: Date.now(),
-    pty: null, buffer: '', cols: 120, rows: 32,
+    pty: null, buffer: '', cols: 120, rows: 32, snoozeUntil: Number(snoozeUntil) || 0,
     restoreStatus: resume && mode === 'claude' ? restoredStatus(status, message, since) : null,
   };
   sessions.set(s.id, s);
@@ -776,24 +808,33 @@ function pushVapid() {
 let pushSubs = HUB ? loadJSON(PUSH_SUBS_FILE, []) : [];
 const savePushSubs = () => { try { saveJSON(PUSH_SUBS_FILE, pushSubs); } catch {} };
 const lastPush = new Map(); // id → time, so a flapping session can't flood the iPad
-function pushStatus(id, m, status, message) {
+const reminded = new Map(); // "id:time of that snooze" → done, so one snooze gives one reminder
+function firstReminder(id, was) { // a Mac and the hub can both notice that a snooze ran out
+  const k = `${id}:${was}`;
+  if (reminded.has(k)) return false;
+  if (reminded.size > 500) reminded.clear();
+  reminded.set(k, 1);
+  return true;
+}
+// remind: a snooze just ran out (💤) → "reminder" instead of "needs you / finished", for any status
+function pushStatus(id, m, status, message, remind = false) {
   if (!HUB || restoring || shuttingDown || !pushSubs.length) return;
-  if (status !== 'needs' && status !== 'done') return;
+  if (!remind && status !== 'needs' && status !== 'done') return;
   // someone is looking at Claude Grid right now → the page itself shows it, no push
   for (const ws of clients) if (!ws.isHubLink && ws.visible && ws.readyState === 1) return;
-  const key = `${id}:${status}`;
+  const key = `${id}:${remind ? 'remind' : status}`;
   if (Date.now() - (lastPush.get(key) || 0) < 10_000) return;
   lastPush.set(key, Date.now());
-  const what = status === 'needs' ? 'needs you' : 'finished';
+  const what = remind ? (status === 'needs' ? 'still needs you (reminder)' : 'reminder') : status === 'needs' ? 'needs you' : 'finished';
   for (const sub of pushSubs.slice()) {
     const h = sub.hidden || {};
     const tagKey = m.tag ? String(m.tag).toLowerCase() : '\u0000none';
     // hidden on that device (screen-sharing privacy) → no name, no message
     const secret = (h.ids || []).includes(id) || (h.tags || []).includes(tagKey) || (h.machines || []).includes(m.machineKey || 'local');
     const payload = secret
-      ? { title: `A hidden session ${what}`, body: '', tag: `cg-${id}` }
-      : { title: `${m.name}${m.machine ? ` (${m.machine})` : ''}: ${what}`, body: String(message || '').slice(0, 140), tag: `cg-${id}`, id };
-    webPush.send(pushVapid(), pushVapid().subject || 'https://localhost', sub, payload, { urgency: status === 'needs' ? 'high' : 'normal', topic: crypto.createHash('sha256').update(id).digest('base64url').slice(0, 32) })
+      ? { title: remind ? '⏰ Reminder: a hidden session' : `A hidden session ${what}`, body: '', tag: `cg-${id}` }
+      : { title: `${remind ? '⏰ ' : ''}${m.name}${m.machine ? ` (${m.machine})` : ''}: ${what}`, body: String(message || '').slice(0, 140), tag: `cg-${id}`, id };
+    webPush.send(pushVapid(), pushVapid().subject || 'https://localhost', sub, payload, { urgency: status === 'needs' || remind ? 'high' : 'normal', topic: crypto.createHash('sha256').update(id).digest('base64url').slice(0, 32) })
       .then((r) => {
         if (r.gone) { pushSubs = pushSubs.filter((x) => x.endpoint !== sub.endpoint); savePushSubs(); }
         else if (r.status && (r.status < 200 || r.status >= 300)) console.error(`Push failed: HTTP ${r.status}`);
@@ -863,7 +904,15 @@ function onAgentMessage(a, m) {
       const prev = x && x.status;
       if (x) { x.status = m.status; x.message = m.message; x.since = m.since; }
       toUI({ ...m, id });
-      if (x && prev !== m.status && !m.restored) pushStatus(id, { name: x.name, tag: x.tag, machine: a.name, machineKey: a.key }, m.status, m.message);
+      if (x && prev !== m.status && !m.restored && !isSnoozed(x)) pushStatus(id, { name: x.name, tag: x.tag, machine: a.name, machineKey: a.key }, m.status, m.message);
+      break;
+    }
+    case 'snooze': { // 💤 set / ended on that Mac; due = its time ran out → the reminder
+      const x = a.sessions.get(m.id);
+      if (x) x.snoozeUntil = Number(m.until) || 0;
+      const due = !!m.due && firstReminder(id, Number(m.was) || 0);
+      toUI({ t: 'snooze', id, until: Number(m.until) || 0, ...(due ? { due } : {}) });
+      if (x && due) pushStatus(id, { name: x.name, tag: x.tag, machine: a.name, machineKey: a.key }, x.status, x.message, true);
       break;
     }
     case 'size': { const x = a.sessions.get(m.id); if (x) { x.cols = m.cols; x.rows = m.rows; } toUI({ ...m, id }); break; }
@@ -979,6 +1028,19 @@ function attachAgent(ws, rec, nameHint) {
   ws.on('close', () => { if (a.ws === ws) { a.online = false; sendList(); } });
   sendList();
 }
+// 💤 A Mac that is asleep or offline when its snooze runs out can't say so: the hub reminds anyway
+// (20 s later, so the Mac's own message normally comes first; firstReminder keeps it to one reminder).
+if (HUB) setInterval(() => {
+  const now = Date.now();
+  for (const a of agents.values()) for (const [lid, x] of a.sessions) {
+    if (!x.snoozeUntil || x.snoozeUntil > now - 20_000) continue;
+    const was = x.snoozeUntil, id = remoteId(a.key, lid);
+    x.snoozeUntil = 0;
+    if (!firstReminder(id, was)) continue;
+    toUI({ t: 'snooze', id, until: 0, due: true });
+    pushStatus(id, { name: x.name, tag: x.tag, machine: a.name, machineKey: a.key }, a.online ? x.status : 'offline', a.online ? x.message : `${a.name} is offline`, true);
+  }
+}, 5000).unref();
 // keep connections alive through proxies, drop dead ones
 if (HUB) setInterval(() => {
   for (const a of agents.values()) {
@@ -1100,7 +1162,18 @@ function handleClientMessage(m, ws) {
   const s = m.id ? sessions.get(m.id) : null;
   try {
     switch (m.t) {
-      case 'input': if (s && s.pty) s.pty.write(m.data); break;
+      case 'input':
+        if (s && s.pty) s.pty.write(m.data);
+        // typing into a snoozed session = you're dealing with it now → the snooze ends. Only text and Enter
+        // count: what xterm sends by itself (focus, mouse, cursor reports) always starts with Esc.
+        if (s && s.snoozeUntil && /^[^\x00-\x0c\x0e-\x1f\x7f]/.test(m.data)) setSnooze(s, 0);
+        break;
+      case 'snooze': { // 💤 ms from now (the device's clock may differ from this machine's); 0 = wake up now
+        if (!s) break;
+        const ms = Math.max(0, Math.min(MAX_SNOOZE, Number(m.ms) || 0));
+        setSnooze(s, ms ? Date.now() + ms : 0);
+        break;
+      }
       case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
       // phone/iPad diagnostics (sizes, modes, scroll positions; never terminal text) → this server's log only
       case 'diag': if (HUB) { const { t, ...d } = m; console.log('[diag]', JSON.stringify(d).slice(0, 600)); } break;
@@ -1129,7 +1202,10 @@ function handleClientMessage(m, ws) {
       }
       case 'ack': { // "mark as done": you've seen it, stop highlighting
         const list = m.all ? [...sessions.values()] : s ? [s] : [];
-        for (const x of list) if (x.status === 'done' || (m.force && x.status === 'needs')) setStatus(x, 'seen', 'Marked as done');
+        for (const x of list) {
+          if (m.all && isSnoozed(x)) continue; // "All done" is about what's highlighted now; a snoozed one still reminds
+          if (x.status === 'done' || (m.force && x.status === 'needs')) { setStatus(x, 'seen', 'Marked as done'); setSnooze(x, 0); }
+        }
         break;
       }
       case 'setOrder':

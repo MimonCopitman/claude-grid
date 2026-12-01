@@ -60,9 +60,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 ### WebSocket protocol (server ⇄ UI), JSON messages `{t: …}`
 - server → UI: `list` (all frames' meta; on a hub also `hub`, `machine`, `browser`),
   `output`, `snapshot` (recent screen on connect), `status`, `size`, `closed`,
-  `error`, `hubState` (Mac's link to its hub).
+  `error`, `hubState` (Mac's link to its hub), `snooze` (`until`; `due:true` = its time ran out → remind).
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
-  `ack` (mark done; `all:true`), `setOrder`, `visible` (window on screen → hub sends no push),
+  `ack` (mark done; `all:true`), `snooze` (`ms` from now; 0 = wake), `setOrder`, `visible` (window on screen → hub sends no push),
   plus `rpc` (hub → Mac: dirs/conversations/projects/upload).
 - `status` may carry `restored:true` (brought back after a restart): never pushed.
 - A **Mac connects OUT to the hub** at `/agent` (Bearer pairing token) and is treated by
@@ -175,6 +175,17 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   a session sized for the Mac's wide window otherwise wraps into a mess on the phone. Phone default font: 11 px.
 - Tests that restart the server: kill only the listener (`lsof -ti tcp:PORT -sTCP:LISTEN`); plain `lsof -ti`
   also kills the test browser's connection and looks like a lost login.
+- **💤 Snooze** lives on the machine that runs the session (`snoozeUntil` in its meta and sessions.json), so the Mac app
+  alone has it and every device shows the same. The UI sends `{t:'snooze', ms}` (a duration: device clocks differ);
+  the server's 5 s timer ends it with `{t:'snooze', until:0, due:true}` and sends the reminder push. While snoozed:
+  the UI shows it as `s-snoozed` (`shownStatus`; no highlight, not in the attention bar or badge) and the server sends
+  no push for its status changes. Typed text or Enter (`input` not starting with a control character; xterm's own
+  replies all start with Esc) ends the snooze. At the reminder, "Done"/"Ready" sessions go back to green
+  (`restored:true`, so there is one alert, the reminder). The hub also reminds for a Mac that is offline at that
+  time (20 s later; `firstReminder` keeps it to one). Hidden sessions: reminder without the name. A Mac running an
+  older version has no `snoozeUntil` in its meta: the UI says to update it instead of pretending.
+- **Frame header**: the buttons never shrink (`flex: none`); in narrow frames the folder gives way first, then the
+  machine, then the status text. Before, the buttons were squeezed and ↻ ✕ fell off the edge.
 - **Answer buttons (`#choices`, touch only)** are read off the screen (`readMenu`): a Claude Code menu ends with a line
   containing "Esc to cancel" just below the last text; options are `N. label` lines above it; the question is the first
   line at column 0–1 above them; a `← … →` row above that means several questions (tabs). Wrapped lines are joined

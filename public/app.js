@@ -111,6 +111,20 @@
 
   const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
 
+  // 💤 Snoozed (meta.snoozeUntil, kept by the machine that runs the session): not highlighted and silent
+  // until that time; then the server ends it and sends the reminder ({t:'snooze', due:true}).
+  const snoozed = (f) => (f.meta.snoozeUntil || 0) > Date.now();
+  const shownStatus = (f) => (snoozed(f) ? 'snoozed' : f.meta.status); // for colors
+  const isWaiting = (f) => (f.meta.status === 'needs' || f.meta.status === 'done') && !snoozed(f);
+  function clock(t) { // "14:30" · "tomorrow 09:00" · "Mon 7 Dec 09:00"
+    const d = new Date(t), now = new Date(), tm = new Date();
+    tm.setDate(now.getDate() + 1);
+    const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return hm;
+    if (d.toDateString() === tm.toDateString()) return `tomorrow ${hm}`;
+    return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${hm}`;
+  }
+
   // ---------------- websocket ----------------
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -165,6 +179,7 @@
       else if (m.t === 'output') { const f = frames.get(m.id); if (f) writeOut(f, m.data); }
       else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); writeOut(f, m.data); } }
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
+      else if (m.t === 'snooze') onSnooze(m);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
     };
@@ -228,6 +243,7 @@
         <span class="fmsg"></span>
         <span class="fbtns">
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">✓ Done</button>
+          <button data-act="snooze" class="snz" title="Snooze — remind me later">💤</button>
           <button data-act="rename" title="Rename (or double-click the name)">✎</button>
           <button data-act="hide" title="Hide this terminal — for screen sharing (⌘⇧H)">🙈</button>
           <button data-act="view" title="Focus on this terminal / back to grid (Ctrl+Shift+F)">⤢</button>
@@ -282,6 +298,7 @@
     el.querySelector('.fbtns').addEventListener('click', (e) => {
       const act = e.target.closest('button')?.dataset.act;
       if (act === 'ack') send({ t: 'ack', id: s.id });
+      if (act === 'snooze') snoozeSheet(s.id);
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
       if (act === 'hide') hideSession(s.id);
       if (act === 'view') { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
@@ -1196,15 +1213,15 @@
       }
       prevTag = tagKey(tg);
       const t = document.createElement('div');
-      t.className = `tab s-${f.meta.status}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
+      t.className = `tab s-${shownStatus(f)}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
       if (tg) t.style.setProperty('--tagc', tagColor(tg));
       t.draggable = true;
-      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span><span class="nm"></span>` +
-        (f.meta.status === 'done' ? '<span class="tack" title="Mark as done">✓</span>' : '');
+      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? '<span class="zz">💤</span>' : ''}<span class="nm"></span>` +
+        (f.meta.status === 'done' && !snoozed(f) ? '<span class="tack" title="Mark as done">✓</span>' : '');
       t.querySelector('.nm').textContent = f.meta.name;
       t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
       t.querySelector('.tack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(id); });
-      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${f.meta.message || STATUS_LABEL[f.meta.status] || ''}`;
+      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? '💤 snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${f.meta.message || STATUS_LABEL[f.meta.status] || ''}`;
       t.onclick = () => focusFrame(id);
       makeTabDraggable(t, id);
       tablist.appendChild(t);
@@ -1240,16 +1257,27 @@
     f.meta.status = status;
     f.meta.message = message;
     f.meta.since = since || Date.now();
-    f.el.className = f.el.className.replace(/\bs-\w+/g, '').replace(/\s+/g, ' ').trim() + ` s-${status}`;
+    f.el.className = f.el.className.replace(/\bs-\w+/g, '').replace(/\s+/g, ' ').trim() + ` s-${shownStatus(f)}`;
     renderMsg(f);
     renderAttention();
     renderTabs();
-    if (!quiet && prev !== status && (status === 'needs' || status === 'done')) alertUser(f, status);
+    if (!quiet && prev !== status && (status === 'needs' || status === 'done') && !snoozed(f)) alertUser(f, status);
+  }
+  // 💤 set, ended, or (due) its time ran out: the reminder
+  function onSnooze(m) {
+    const f = frames.get(m.id);
+    if (!f) return;
+    f.meta.snoozeUntil = m.until || 0;
+    updateStatus(f.id, f.meta.status, f.meta.message, f.meta.since, true);
+    if (!m.due) return;
+    toast(isVisible(f.id) ? `⏰ Reminder: ${f.meta.name}` : '⏰ Reminder: a hidden session'); // hidden → no name (screen sharing)
+    alertUser(f, f.meta.status, true);
   }
 
   function renderMsg(f) {
     const label = STATUS_LABEL[f.meta.status] || f.meta.status;
     const parts = [f.meta.message || label];
+    if (snoozed(f)) parts.unshift(`💤 until ${clock(f.meta.snoozeUntil)}`);
     if (f.title && f.meta.status !== 'needs') parts.push(f.title);
     const el = f.el.querySelector('.fmsg');
     el.textContent = parts.join(' · ');
@@ -1257,7 +1285,7 @@
   }
 
   function renderAttention() {
-    const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && (f.meta.status === 'needs' || f.meta.status === 'done'));
+    const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && isWaiting(f));
     const waiting = allWaiting.filter((f) => isVisible(f.id));
     const hiddenWaiting = allWaiting.length - waiting.length;
     waiting.sort((a, b) => (a.meta.status === b.meta.status ? a.meta.since - b.meta.since : a.meta.status === 'needs' ? -1 : 1));
@@ -1267,14 +1295,25 @@
       const chip = document.createElement('span');
       chip.className = `chip ${f.meta.status}`;
       chip.innerHTML = `<b></b><span class="txt"></span><span class="age"></span>` +
-        (f.meta.status === 'done' ? '<span class="cack" title="Mark as done">✓</span>' : '');
+        (f.meta.status === 'done' ? '<span class="cack" title="Mark as done">✓</span>' : '') +
+        '<span class="csnz" title="Snooze — remind me later">💤</span>';
       chip.querySelector('b').textContent = f.meta.name;
       chip.querySelector('.txt').textContent = f.meta.status === 'needs' ? (f.meta.message || 'needs you') : 'your turn';
       chip.querySelector('.age').textContent = age(f.meta.since);
       chip.title = f.meta.message || '';
       chip.onclick = () => focusFrame(f.id);
       chip.querySelector('.cack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(f.id); });
+      chip.querySelector('.csnz').addEventListener('click', (e) => { e.stopPropagation(); snoozeSheet(f.id); });
       attention.appendChild(chip);
+    }
+    const asleep = order.map((id) => frames.get(id)).filter((f) => f && snoozed(f) && isVisible(f.id)).length;
+    if (asleep) {
+      const z = document.createElement('span');
+      z.className = 'chip snoozed';
+      z.textContent = `💤 ${asleep} snoozed`;
+      z.title = 'Snoozed sessions: quiet until their time, then you get a reminder — click to see or wake them';
+      z.onclick = snoozedSheet;
+      attention.appendChild(z);
     }
     if (hiddenWaiting) { // no names — safe while sharing your screen
       const h = document.createElement('span');
@@ -1314,16 +1353,17 @@
       o.start(); o.stop(audio.currentTime + 0.4);
     } catch {}
   }
-  function alertUser(f, status) {
+  function alertUser(f, status, remind) { // remind: a snooze ran out
     const visible = !document.hidden && document.hasFocus();
     const looking = visible && (view === 'focus' ? currentId === f.id : focusedId === f.id);
-    if (looking) return;
-    beep(status === 'needs');
+    if (looking && !remind) return;
+    beep(status === 'needs' || remind);
     if (!visible) {
-      if (status === 'needs') native?.attention();
+      if (status === 'needs' || remind) native?.attention();
       if ('Notification' in window && Notification.permission === 'granted') {
         const secret = !isVisible(f.id); // hidden → don't show its name or message (screen sharing)
-        const n = new Notification(secret ? `A hidden session ${status === 'needs' ? 'needs you' : 'finished'}` : `${f.meta.name}: ${status === 'needs' ? 'needs you' : 'finished'}`, {
+        const what = remind ? 'reminder' : status === 'needs' ? 'needs you' : 'finished';
+        const n = new Notification(secret ? (remind ? '⏰ Reminder: a hidden session' : `A hidden session ${what}`) : `${remind ? '⏰ ' : ''}${f.meta.name}: ${what}`, {
           body: secret ? '' : f.meta.message || '', tag: `cg-${f.id}`, silent: true,
         });
         n.onclick = () => { native ? native.show() : window.focus(); focusFrame(f.id); n.close(); };
@@ -1388,7 +1428,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1401,6 +1441,7 @@
     else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
     else if (e.code === 'KeyR') { const f = frames.get(view === 'focus' ? currentId : focusedId); if (f) startRename(f, f.el.querySelector('.fname')); }
     else if (e.code === 'KeyH') hideSession(currentSessionId());
+    else if (e.code === 'KeyS') snoozeSheet(currentSessionId());
     else if (e.code === 'KeyU') showAll();
     else if (e.code === 'KeyT') { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); }
     else if (e.code === 'ArrowRight') (e.altKey ? moveCurrent(1) : step(1));
@@ -1417,7 +1458,7 @@
   function goTo(i) { const vis = shownIds(); if (vis[i]) focusFrame(vis[i]); }
   function nextNeeding() {
     const all = shownIds().map((id) => frames.get(id));
-    const list = all.filter((f) => f.meta.status === 'needs').concat(all.filter((f) => f.meta.status === 'done'));
+    const list = all.filter((f) => f.meta.status === 'needs' && isWaiting(f)).concat(all.filter((f) => f.meta.status === 'done' && isWaiting(f)));
     if (!list.length) return;
     const cur = view === 'focus' ? currentId : focusedId;
     const i = list.findIndex((f) => f.id === cur);
@@ -1712,6 +1753,7 @@
       toggleView, goTo: () => goTo(arg), resetSizes: resetSizes,
       done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
       allDone: markAllDone,
+      snooze: () => snoozeSheet(currentSessionId()),
       theme: () => setTheme(arg),
       tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
       hide: () => hideSession(currentSessionId()),
@@ -1920,17 +1962,18 @@
   }
 
   function renderShell() { if (isTouch) { renderHome(); renderNav(); scheduleChoices(); } }
-  const isWaiting = (f) => f.meta.status === 'needs' || f.meta.status === 'done';
   function renderNav() {
     if (!isPhone()) return;
     const f = frames.get(currentId);
-    const st = f ? f.meta.status : '';
+    const st = f ? shownStatus(f) : '';
     document.getElementById('navbar').className = st ? `s-${st}` : '';
     document.getElementById('nav-name').textContent = f ? f.meta.name : '';
     const vis = shownIds();
     const pos = f && vis.length > 1 ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
-    document.getElementById('nav-status').textContent = f ? (f.meta.message || STATUS_LABEL[st] || st) + pos : '';
+    document.getElementById('nav-status').textContent = f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status) + pos : '';
     document.getElementById('nav-done').hidden = st !== 'done';
+    document.getElementById('nav-snooze').hidden = !f || !(isWaiting(f) || snoozed(f));
+    document.getElementById('nav-snooze').classList.toggle('on', !!f && snoozed(f));
     const others = vis.map((id) => frames.get(id)).filter((x) => x.id !== currentId && isWaiting(x));
     const badge = document.querySelector('#nav-back .badge');
     badge.hidden = !others.length;
@@ -1940,16 +1983,16 @@
 
   function card(f) {
     const c = document.createElement('div');
-    c.className = `card s-${f.meta.status}${f.id === currentId && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
+    c.className = `card s-${shownStatus(f)}${f.id === currentId && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
     c.dataset.id = f.id;
     const tg = f.meta.tag || '';
     c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b><span class="cage"></span></div>
       <div class="cmsg"></div><div class="cmeta"></div></div>` +
-      (f.meta.status === 'done' ? '<button class="cack" aria-label="Mark as done" title="Mark as done">✓</button>' : '') +
+      (f.meta.status === 'done' && !snoozed(f) ? '<button class="cack" aria-label="Mark as done" title="Mark as done">✓</button>' : '') +
       '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';
     c.querySelector('.cname').textContent = f.meta.name;
     c.querySelector('.cage').textContent = isWaiting(f) || f.meta.status === 'working' ? age(f.meta.since) : '';
-    c.querySelector('.cmsg').textContent = f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status;
+    c.querySelector('.cmsg').textContent = (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status);
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
     meta.appendChild(document.createTextNode([f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
@@ -1964,7 +2007,8 @@
     if (!isTouch) return;
     if (!isPhone() && !document.body.classList.contains('side') && !document.body.classList.contains('side-over')) return;
     const vis = shownIds().map((id) => frames.get(id));
-    const needs = vis.filter((f) => f.meta.status === 'needs'), done = vis.filter((f) => f.meta.status === 'done');
+    const needs = vis.filter((f) => f.meta.status === 'needs' && isWaiting(f)), done = vis.filter((f) => f.meta.status === 'done' && isWaiting(f));
+    const asleep = vis.filter(snoozed);
     const sum = document.getElementById('home-sum');
     sum.innerHTML = '';
     const part = (n, cls, txt) => { if (!n) return; const s = document.createElement('span'); s.className = cls; s.textContent = txt; sum.appendChild(s); };
@@ -1982,7 +2026,8 @@
     if (isPhone()) { // phone: what needs you first
       group('Needs you', needs);
       group('Your turn', done);
-      group(needs.length || done.length ? 'Other sessions' : '', vis.filter((f) => !isWaiting(f)));
+      group('💤 Snoozed', asleep);
+      group(needs.length || done.length || asleep.length ? 'Other sessions' : '', vis.filter((f) => !isWaiting(f) && !snoozed(f)));
     } else group('', vis); // iPad sidebar: stable order, like the tabs
     const hiddenN = order.length - vis.length;
     if (hiddenN) {
@@ -2028,6 +2073,8 @@
         <input name="v" autocomplete="off" spellcheck="false"><p class="note"></p>
         <menu><button type="button" value="cancel">Cancel</button><button type="submit" class="primary">Save</button></menu></form>`;
       const fm = sheetEl.querySelector('form'), inp = fm.v;
+      if (opts.type) inp.type = opts.type;
+      if (opts.ok) fm.querySelector('[type=submit]').textContent = opts.ok;
       fm.querySelector('b').textContent = title;
       fm.querySelector('.note').textContent = opts.note || '';
       inp.value = value || ''; inp.placeholder = opts.placeholder || '';
@@ -2056,13 +2103,49 @@
     const f = frames.get(id);
     if (!f) return;
     sheet(f.meta.name, [
-      f.meta.status === 'done' && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
+      f.meta.status === 'done' && !snoozed(f) && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
+      { icon: '💤', label: snoozed(f) ? 'Snoozed' : 'Snooze — remind me later', right: snoozed(f) ? `until ${clock(f.meta.snoozeUntil)}` : '', run: () => snoozeSheet(id) },
       { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
       { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
       { icon: '🙈', label: 'Hide (for screen sharing)', run: () => hideSession(id) },
       { icon: '↻', label: 'Restart', run: () => { if (ask(`Restart "${f.meta.name}"? The Claude conversation will be resumed.`)) send({ t: 'restart', id }); } },
       { icon: '✕', label: 'Close session', danger: true, run: () => { if (ask(`Close "${f.meta.name}"? This ends the terminal.`)) send({ t: 'close', id }); } },
     ], [f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
+  }
+  // 💤 Snooze: "remind me in 5 min … tomorrow". The device works out the time (its own clock and time zone)
+  // and sends how long from now; the machine that runs the session keeps it and reminds.
+  function snoozeSheet(id) {
+    const f = frames.get(id);
+    if (!f) return;
+    if (!('snoozeUntil' in f.meta)) return toast(`Snooze needs the newest Claude Grid on ${f.meta.machine || 'that computer'}: quit it there and run ./install-app.sh`, true);
+    const go = (until) => { send({ t: 'snooze', id, ms: Math.max(1000, until - Date.now()) }); toast(`💤 Snoozed · reminder ${clock(until)}`); };
+    const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+    const inMin = (label, min) => ({ icon: '⏱', label, right: clock(Date.now() + min * 60e3), run: () => go(Date.now() + min * 60e3) });
+    const toMonday = (8 - new Date().getDay()) % 7 || 7;
+    const pick = async () => {
+      const d = new Date(Date.now() + 3600e3 - new Date().getTimezoneOffset() * 60e3); // local time for the picker
+      const v = await sheetInput('Remind me at', d.toISOString().slice(0, 16), { type: 'datetime-local', ok: 'Snooze' });
+      if (!v) return;
+      const t = new Date(v).getTime();
+      if (!(t > Date.now())) return toast('Pick a time in the future', true);
+      go(t);
+    };
+    sheet(snoozed(f) ? 'Snoozed' : 'Snooze — remind me…', [
+      snoozed(f) && { icon: '⏰', label: 'Wake up now', right: `until ${clock(f.meta.snoozeUntil)}`, run: () => send({ t: 'snooze', id, ms: 0 }) },
+      inMin('In 5 minutes', 5), inMin('In 10 minutes', 10), inMin('In 30 minutes', 30), inMin('In 1 hour', 60), inMin('In 4 hours', 240),
+      new Date().getHours() < 17 && { icon: '🌆', label: 'This evening', right: clock(at(0, 18)), run: () => go(at(0, 18)) },
+      { icon: '🌅', label: 'Tomorrow morning', right: clock(at(1, 9)), run: () => go(at(1, 9)) },
+      toMonday > 1 && { icon: '📅', label: 'Monday morning', right: clock(at(toMonday, 9)), run: () => go(at(toMonday, 9)) },
+      { icon: '🗓', label: 'Pick a time…', run: pick },
+    ], `${isVisible(id) ? f.meta.name + ' · ' : ''}quiet until then, then a reminder`);
+  }
+  function snoozedSheet() {
+    const list = order.map((id) => frames.get(id)).filter((f) => f && snoozed(f) && isVisible(f.id));
+    if (!list.length) return;
+    sheet('💤 Snoozed', [
+      ...list.map((f) => ({ icon: '💤', label: f.meta.name, right: `until ${clock(f.meta.snoozeUntil)}`, run: () => snoozeSheet(f.id) })),
+      list.length > 1 && { icon: '⏰', label: 'Wake all now', run: () => list.forEach((f) => send({ t: 'snooze', id: f.id, ms: 0 })) },
+    ], 'Tap one to wake it or change its time');
   }
   // 📄 Text & links: the terminal's text where the iPhone/iPad's own selection and Copy work, and its links
   // as buttons. (Taps in Claude Code go to Claude Code as mouse clicks, so text can't be selected there.)
@@ -2122,6 +2205,7 @@
   document.getElementById('nav-back').onclick = goHome;
   document.getElementById('nav-more').onclick = () => sessionActions(currentId);
   document.getElementById('nav-done').onclick = () => markDone(currentId);
+  document.getElementById('nav-snooze').onclick = () => snoozeSheet(currentId);
   document.getElementById('home-settings').onclick = settingsSheet;
   document.getElementById('home-new').onclick = () => openNew();
   // tapping outside a dialog closes it on touch screens (there's no Esc key)

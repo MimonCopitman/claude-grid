@@ -86,6 +86,7 @@ Switch between the two views with ⌘↩. You can also click ⤢ on a frame or d
 | ⌘⇧H | Hide the current session |
 | ⌘⇧U | Show all hidden sessions |
 | ⌘⇧D | Mark all as done |
+| ⌘⇧S | Snooze the current session (remind me later) |
 | ⇧↩ or ⌥↩ | New line inside the Claude prompt |
 | ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
 | ⌘, | Themes & text size |
@@ -128,6 +129,22 @@ Drag files from Finder onto a terminal, and their paths are typed in, escaped li
 - **Rename**: double-click a name (on a frame or a Focus tab), click ✎, or press ⌘R. Type the new name and press Enter. Esc cancels.
 - **Mark as done**: when a session is green ("your turn") but you don't want to reply now, click **✓ Done** on the frame, click ✓ on its tab or top-bar chip, or press ⌘D. The highlight stops and the session leaves the top bar. A hollow green dot stays, so you still know it's waiting. **✓ All done** in the top bar clears every green session at once.
 - As soon as you send that session a new message, it goes back to normal tracking.
+
+## Snooze: "remind me later" (💤)
+
+When a session is waiting for you but you can't deal with it now, snooze it: it stops being highlighted and stops
+notifying you, and at the time you picked you get a **reminder** and it lights up again.
+
+- **Where**: 💤 on the frame's header, 💤 on its chip in the top bar, or ⌘⇧S. On the iPhone/iPad: 💤 in the session's
+  title bar, or **⋯ → Snooze**.
+- **When**: in 5, 10 or 30 minutes, 1 or 4 hours, this evening (18:00), tomorrow morning (9:00), Monday morning, or
+  **Pick a time…** (up to 30 days).
+- While snoozed, the session shows **💤 until 14:30** and the top bar shows **💤 1 snoozed** (click it to see them,
+  wake one up, or change its time). **Wake up now** ends a snooze early.
+- **Typing in the session ends the snooze** (you're dealing with it now), so the next "finished" alert comes as usual.
+- The reminder is a sound and a message in Claude Grid, and a notification on your iPhone/iPad when notifications
+  (🔔) are on. A snooze survives quitting and reopening Claude Grid, and it's the same on every device.
+- If the Mac that runs the session is asleep or offline at that time, the hub still sends the reminder.
 
 ## Sessions and conversation IDs
 

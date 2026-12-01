@@ -125,8 +125,12 @@ body.view-focus .frame.current { visibility: visible; pointer-events: auto; z-in
 .fhead .fname { font-weight: 600; white-space: nowrap; }
 .fhead .fcwd { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
 .fhead .fmsg { flex: 1; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.fhead .fbtns { display: flex; gap: 3px; }
-.fhead .fbtns button { padding: 0 6px; height: 20px; font-size: 12px; background: transparent; border-color: transparent; }
+/* the buttons never shrink or wrap; in a narrow frame the name, machine and folder give way instead */
+.fhead .fbtns { display: flex; gap: 3px; flex: none; }
+.fhead .fbtns button { padding: 0 6px; height: 20px; font-size: 12px; background: transparent; border-color: transparent; white-space: nowrap; }
+.fhead .fname { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.fhead .fcwd { flex: 0 100 auto; min-width: 0; }   /* first to give way: folder, then machine; the name and status last */
+.fhead .fmsg { flex: 1 5 90px; min-width: 0; }
 .fhead .fbtns button:hover { background: var(--btn-hover); }
 .fterm { flex: 1; min-height: 0; padding: 4px 0 0 6px; }
 .fterm .xterm { height: 100%; }
@@ -219,6 +223,22 @@ input.rename { font: 600 13px -apple-system, BlinkMacSystemFont, sans-serif; col
 .tab.s-seen .dot { background: transparent; box-shadow: 0 0 0 2px var(--done) inset; }
 .tab .tack, .chip .cack { margin-left: 2px; padding: 0 5px; border-radius: 4px; font-size: 11px; cursor: pointer; }
 .tab .tack:hover, .chip .cack:hover { background: rgba(47,191,113,.3); }
+/* 💤 snooze: quiet until a time, then a reminder. A snoozed session has no highlight (class s-snoozed). */
+.chip .csnz { margin-left: 2px; padding: 0 4px; border-radius: 4px; font-size: 11px; cursor: pointer; opacity: .75; }
+.chip .csnz:hover { background: var(--btn-hover); opacity: 1; }
+.chip.snoozed { color: var(--muted); border-color: var(--line); cursor: pointer; }
+.chip.snoozed:hover { color: var(--text); background: var(--btn); }
+/* header 💤: always there for a waiting or snoozed session; for the others it appears when the mouse is on the header */
+.fhead .fbtns button.snz { display: none; opacity: .6; }
+.frame.s-needs .fbtns button.snz, .frame.s-done .fbtns button.snz, .frame.s-snoozed .fbtns button.snz, .fhead:hover .fbtns button.snz, body.touch .fbtns button.snz { display: inline-block; }
+.fhead .fbtns button.snz:hover, .frame.s-snoozed .fhead .fbtns button.snz { opacity: 1; }
+.frame.s-snoozed .fhead .fbtns button.snz { background: var(--seg-on); border-color: var(--ring); }
+.frame.s-snoozed .dot, .tab.s-snoozed .dot, .card.s-snoozed .dot { background: transparent; box-shadow: 0 0 0 2px var(--muted) inset; }
+.frame.s-snoozed .fmsg { color: var(--muted); }
+.tab .zz { font-size: 10px; margin-right: 3px; }
+#nav-snooze[hidden] { display: none; }
+#nav-snooze.on { background: var(--seg-on) !important; border-radius: 10px; }
+dialog.sheet { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .chip.clear { color: var(--muted); border-color: var(--line); }
 .chip.clear:hover { color: var(--text); background: var(--btn); }
 .toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,.25);
@@ -305,7 +325,7 @@ input.tagedit { font-size: 12px; font-weight: 400; }
 
 /* ---------- machines / hub ---------- */
 body:not(.is-hub) .hub-only, body.is-hub .local-only { display: none !important; }
-.fhead .fmach { display: none; flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.fhead .fmach { display: none; flex: 0 10 auto; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 body.multi-machine .fhead .fmach { display: inline; }
 .frame.offline { opacity: .6; }
 .frame.offline .fterm { filter: grayscale(1); }
