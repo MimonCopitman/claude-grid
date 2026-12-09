@@ -52,6 +52,12 @@ If you cloned the repository with git instead, run `./install-app.sh` in your cl
 
 This builds **Claude Grid.app** on your Mac, copies it to /Applications and opens it. You can then keep it in the Dock like any other app. Run `./install-app.sh` again whenever you get an updated version. Your sessions are kept.
 
+**Updating (git clone):** run `./update.sh` in the folder, or double-click **Update Claude Grid.command** in Finder.
+It gets the newest version (`git pull`), and if there is one, builds it, closes Claude Grid, installs it and opens it again.
+If Claude Grid asks "sessions are still working — Quit?", click **Quit**: every session comes back afterwards.
+You can run it from a terminal inside Claude Grid too: it then works in the background and shows a notification when done
+(progress: `~/Library/Logs/claude-grid-update.log`). Nothing new → it just says so. `./update.sh --force` reinstalls anyway.
+
 The browser version still works if you prefer it: `./start.sh`.
 
 ## Two views

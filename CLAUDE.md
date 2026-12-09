@@ -261,9 +261,11 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
 ## Shipping an update
 1. Bump `version` in `package.json` (shown in *About Claude Grid* and by `install-app.sh`).
 2. Update `README.md` (user-facing) — and `SERVER-SETUP.md` if the server changes.
-3. On the Mac, the user installs from their clone of this repo: quit the app (⌘Q) →
-   `./install-app.sh` in the repo folder.
-   The script refuses to install while the old app is still running (on purpose).
+3. On the Mac, the user updates from their clone of this repo: `./update.sh` (git pull → install-app.sh,
+   or double-click `Update Claude Grid.command`). install-app.sh asks the app to quit and waits for the
+   Quit/Cancel answer (60 s; 180 s via update.sh); it refuses to install while the old app still runs.
+   Run from a terminal *inside* Claude Grid, update.sh re-runs itself detached (`setsid`), or quitting the
+   app would kill it halfway; log in `~/Library/Logs/claude-grid-update.log`.
 4. Server update: upload the new code → `bash server-setup.sh` (keeps password,
    sessions, pairings; `RESET_PASSWORD=1` to change the password).
 5. Commit with a clear message. The user pushes; the repository is private.

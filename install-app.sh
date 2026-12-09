@@ -18,8 +18,12 @@ APP="$(ls -d dist/mac*/Claude\ Grid.app | head -1)"
 # The old version must be fully closed, or macOS keeps running the old code.
 if pgrep -f "Claude Grid.app/Contents/MacOS" >/dev/null; then
   echo "→ Closing the running Claude Grid (your sessions are saved and will resume)…"
-  osascript -e 'tell application "Claude Grid" to quit' >/dev/null 2>&1 || true
-  for i in $(seq 1 20); do pgrep -f "Claude Grid.app/Contents/MacOS" >/dev/null || break; sleep 0.5; done
+  echo "  (if it asks \"sessions are still working — Quit?\", click Quit)"
+  # quit is asked in the background: with sessions working the app shows a Quit/Cancel question,
+  # and waiting for the answer must not stop this script
+  osascript -e 'tell application "Claude Grid" to quit' >/dev/null 2>&1 &
+  WAIT=${CG_QUIT_WAIT:-60}  # seconds to wait for an answer (update.sh: 180)
+  for i in $(seq 1 $((WAIT * 2))); do pgrep -f "Claude Grid.app/Contents/MacOS" >/dev/null || break; sleep 0.5; done
   if pgrep -f "Claude Grid.app/Contents/MacOS" >/dev/null; then
     echo ""
     echo "✗ Claude Grid is still open (maybe you pressed Cancel)."
