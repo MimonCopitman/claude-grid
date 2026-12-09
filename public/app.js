@@ -199,6 +199,8 @@
   let pendingFocusNew = false;
   let lastUserInput = 0; // time of the last real key / tap / paste (see term.onData)
   for (const ev of ['keydown', 'input', 'paste', 'compositionend', 'pointerdown']) document.addEventListener(ev, () => { lastUserInput = Date.now(); }, true);
+  let lastPointer = ''; // 'pen' = Apple Pencil, 'touch' = finger, 'mouse'
+  document.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; }, true);
   function syncList(list) {
     gotList = true;
     const ids = list.map((s) => s.id);
@@ -1478,7 +1480,7 @@
     }
   }
   function addTouchScroll(f, area) {
-    let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0, holdT = 0;
+    let y0 = null, x0 = 0, lastY = 0, lastT = 0, v = 0, carry = 0, mode = null, raf = 0, holdT = 0, pen = false;
     const lineH = () => (area.clientHeight / Math.max(1, f.term.rows)) || 16;
     const scrollBy = (px) => {
       carry += px / lineH();
@@ -1502,6 +1504,7 @@
       cancelAnimationFrame(raf);
       if (e.touches.length !== 1) { y0 = null; return; }
       y0 = lastY = e.touches[0].clientY; x0 = e.touches[0].clientX; lastT = performance.now(); v = 0; carry = 0; mode = null;
+      pen = e.touches[0].touchType === 'stylus'; // Apple Pencil (Safari)
       clearTimeout(holdT); holdT = setTimeout(() => { if (mode === null && y0 !== null) { mode = 'hold'; textSheet(f); } }, 600); // long-press → text & links
       diag('touch', { target: String(e.target.className || e.target.tagName).slice(0, 40), touchAction: getComputedStyle(e.target).touchAction });
     }, { passive: true, capture: true }); // capture: we see the finger before xterm's own handlers (iOS)
@@ -1523,6 +1526,9 @@
       clearTimeout(holdT);
       if (mode === 'hold') { e.preventDefault(); y0 = null; return; } // the long-press opened the sheet: no click
       if (mode !== null) { const bf = f.term.buffer.active; diag('swipe', { mode, buf: bf.type, mouse: f.term.modes.mouseTrackingMode, vy: bf.viewportY, base: bf.baseY, rows: f.term.rows, cols: f.term.cols, meta: `${f.meta.cols}x${f.meta.rows}`, foreign: !!f.foreign, v: +v.toFixed(2) }); }
+      // a tap with the Apple Pencil: open the handwriting box (Scribble only works in a real text box,
+      // and the terminal's own input is a tiny hidden one). No click → no keyboard, no click sent to Claude.
+      if (mode === null && y0 !== null && pen) { e.preventDefault(); y0 = null; claimSize(f); writeSheet(f, true); return; }
       if (mode === null && y0 !== null) claimSize(f); // a tap (not a scroll): you're using it on this screen
       if (mode !== 'scroll') { y0 = null; return; }
       y0 = null;
@@ -1677,6 +1683,7 @@
     if (!f) return;
     if (k === 'kbd') { f.term.blur(); document.activeElement?.blur(); return; }
     if (k === 'text') return textSheet(f);
+    if (k === 'write') return writeSheet(f, lastPointer === 'pen');
     if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
     if (k === 'mic') { if (rec) stopVoice(); else startVoice(f.id); return; } // the mic prompt needs the tap too
     if (k === 'paste') {
@@ -1723,6 +1730,36 @@
     fm.querySelector('[value=cancel]').onclick = () => sheetEl.close();
     sheetEl.showModal();
     fm.v.focus();
+  }
+
+  // ✍︎ Write: a big text box for the Apple Pencil (iPadOS Scribble turns handwriting into text there),
+  // or for typing / dictating at leisure. Opens from ✍︎ in the key bar or a Pencil tap on the terminal.
+  // What you wrote but didn't send stays as a draft for that session.
+  function writeSheet(f, byPen) {
+    if (!f) return;
+    sheetEl.innerHTML = `<form class="sheet-form write-form"><div class="sheet-title" tabindex="-1" autofocus><b>✍︎ Write to Claude</b></div>
+      <textarea name="v" rows="6" autocomplete="off" placeholder="Write here with your Apple Pencil, or type"></textarea>
+      <p class="note">${esc(f.meta.name)}: “Send” types it into the prompt and presses ↩. “Insert” only types it.</p>
+      <menu><button type="button" value="kbd" title="Close and type in the terminal">⌨︎ Keyboard</button><button type="button" value="insert">Insert</button><button type="submit" class="primary">Send ↩</button></menu></form>`;
+    const fm = sheetEl.querySelector('form');
+    fm.v.value = f.draft || '';
+    let done = false;
+    const put = (enter) => {
+      const t = fm.v.value.replace(/\s+$/, '');
+      done = true; f.draft = ''; sheetEl.close();
+      if (t) pasteText(f, t);
+      if (enter && t) setTimeout(() => send({ t: 'input', id: f.id, data: '\r' }), 60); // after the text arrives
+    };
+    fm.onsubmit = (e) => { e.preventDefault(); put(true); };
+    fm.querySelector('[value=insert]').onclick = () => put(false);
+    fm.querySelector('[value=kbd]').onclick = () => { sheetEl.close(); claimSize(f); f.term.focus(); };
+    // keep the draft; a previous sheet's late "close" event arrives while this one is open: ignore that
+    const onClose = () => { if (sheetEl.open) return; sheetEl.removeEventListener('close', onClose); if (!done) f.draft = fm.v.value; };
+    sheetEl.addEventListener('close', onClose);
+    sheetEl.dataset.opened = Date.now(); // the Pencil lifting off mustn't count as a tap outside
+    sheetEl.showModal();
+    // With the Pencil, don't focus the box: you just write into it (focusing pops up the keyboard)
+    if (!byPen) { fm.v.focus(); fm.v.setSelectionRange(fm.v.value.length, fm.v.value.length); }
   }
 
   // swipe left/right with one finger in Focus mode to switch terminals

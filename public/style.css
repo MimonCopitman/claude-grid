@@ -644,3 +644,8 @@ body.touch:not(.phone).kb-open { --top-pad: env(safe-area-inset-top); --head-h: 
 body.touch:not(.phone).kb-open #topbar, body.touch:not(.phone).kb-open #tagbar, body.touch:not(.phone).kb-open #tabs { display: none !important; }
 body.touch:not(.phone).kb-open .fhead { display: none; }
 body.touch:not(.phone).kb-open #grid { margin-top: var(--top-pad); }
+
+/* ✍︎ Write (Apple Pencil): a roomy box to write in by hand; normal text, not the terminal font */
+.write-form textarea { min-height: 180px; font: 20px/1.4 -apple-system, system-ui, sans-serif; }
+body.touch:not(.phone) dialog.sheet:has(.write-form) { width: min(640px, 94vw); }
+.write-form .sheet-title:focus { outline: none; }
