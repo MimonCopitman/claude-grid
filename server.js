@@ -20,6 +20,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 const pty = require('node-pty');
 const webPush = require('./push');
 const files = require('./files');
+const macBrowserLib = require('./macbrowser');
 const { execFile } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
@@ -95,7 +96,9 @@ fs.writeFileSync(path.join(ZDOT, '.zshrc'), proxy('.zshrc') +
   // keep working if your .zshrc defines `alias claude=...`
   `__cg_bin="${'$'}{CLAUDE_GRID_CMD:-claude}"; [ "$__cg_bin" = claude ] && [ -n "${'$'}{aliases[claude]}" ] && __cg_bin="${'$'}{aliases[claude]}"\n` +
   `unalias claude 2>/dev/null\n` +
-  `claude() { command ${'$'}{=~__cg_bin} --settings "$CLAUDE_GRID_SETTINGS" "$@"; }\n` +
+  // 🌐 on a Mac, Claude also gets its own Chrome (--mcp-config). It goes *before* --settings: the option takes
+  // several values, and the next option ends the list, so it can never swallow your own words.
+  `claude() { local -a __cg_mcp; [ -n "$CLAUDE_GRID_MCP" ] && __cg_mcp=(--mcp-config "$CLAUDE_GRID_MCP"); command ${'$'}{=~__cg_bin} "${'$'}{__cg_mcp[@]}" --settings "$CLAUDE_GRID_SETTINGS" "$@"; }\n` +
   // restore normal ZDOTDIR so nested shells behave as usual
   `export ZDOTDIR="$CLAUDE_GRID_ORIG_ZDOTDIR"\n`);
 fs.writeFileSync(path.join(ZDOT, '.zlogin'), `[ -f "$CLAUDE_GRID_ORIG_ZDOTDIR/.zlogin" ] && source "$CLAUDE_GRID_ORIG_ZDOTDIR/.zlogin"\n`);
@@ -255,6 +258,7 @@ function startPty(s, { resume = false } = {}) {
     CLAUDE_GRID_TOKEN: hookToken(s.id), // only good for reporting this session's status
     CLAUDE_GRID_SETTINGS: SETTINGS_FILE,
     CLAUDE_GRID_CMD: CLAUDE_CMD,
+    ...(macBrowser && macBrowser.mcpPath ? { CLAUDE_GRID_MCP: macBrowser.mcpPath } : {}), // 🌐 Claude's Chrome (Mac only)
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     LANG: process.env.LANG || 'en_US.UTF-8', // apps opened from the Dock get no LANG
@@ -297,7 +301,7 @@ function startPty(s, { resume = false } = {}) {
   });
 
   if (s.mode === 'claude') {
-    let cmd = IS_ZSH && !SESSION_USER ? 'claude' : `${CLAUDE_CMD} --settings "$CLAUDE_GRID_SETTINGS"`;
+    let cmd = IS_ZSH && !SESSION_USER ? 'claude' : `${CLAUDE_CMD}${env.CLAUDE_GRID_MCP ? ' --mcp-config "$CLAUDE_GRID_MCP"' : ''} --settings "$CLAUDE_GRID_SETTINGS"`;
     if (resume && s.claudeSessionId) cmd += ` --resume ${shq(s.claudeSessionId)}`;
     setTimeout(() => { if (s.pty === p) p.write(cmd + '\r'); }, 250);
     setStatus(s, 'starting', 'Starting Claude…');
@@ -766,7 +770,7 @@ server.on('upgrade', (req, sock, head) => {
     return wss.handleUpgrade(req, sock, head, (ws) => attachAgent(ws, rec, name));
   }
 
-  if (url.pathname !== '/ws' && url.pathname !== '/browser/ws') return deny();
+  if (url.pathname !== '/ws' && url.pathname !== '/browser/ws' && url.pathname !== '/chrome/ws') return deny();
   const origin = req.headers.origin || '';
   const localOrigin = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin);
   let sameHost = false;
@@ -774,6 +778,15 @@ server.on('upgrade', (req, sock, head) => {
   const tokenOk = url.searchParams.get('token') === TOKEN && isLocalDirect(req) && localOrigin;
   const loginOk = HUB && hubLoggedIn(req) && sameHost;
   if (!tokenOk && !loginOk) return deny();
+  if (url.pathname === '/chrome/ws') { // 🌐 a Mac's Chrome for Claude: on the hub one of its Macs, on a Mac its own
+    const key = url.searchParams.get('m') || '';
+    if (HUB) {
+      if (!/^m[0-9a-f]{6}$/.test(key) || !machinesDb().machines.some((x) => x.key === key)) return deny(404);
+      return cbWss.handleUpgrade(req, sock, head, (ws) => cbViewerHub(ws, key));
+    }
+    if (key !== 'local') return deny(404);
+    return cbWss.handleUpgrade(req, sock, head, (ws) => cbViewerLocal(ws));
+  }
   if (url.pathname === '/browser/ws') {
     if (!BROWSER) return deny(404);
     return vncWss.handleUpgrade(req, sock, head, (ws) => bridgeVnc(ws));
@@ -918,8 +931,35 @@ function onAgentMessage(a, m) {
     case 'size': { const x = a.sessions.get(m.id); if (x) { x.cols = m.cols; x.rows = m.rows; } toUI({ ...m, id }); break; }
     case 'closed': a.sessions.delete(m.id); a.buffers.delete(m.id); toUI({ t: 'closed', id }); sendList(); break;
     case 'error': toUI({ t: 'error', message: `${a.name}: ${m.message}` }); break;
+    case 'cbFrame': case 'cbState': { // 🌐 that Mac's Chrome → whoever watches it here
+      const str = JSON.stringify(m.t === 'cbFrame' ? { t: 'cbFrame', data: String(m.data || ''), w: m.w, h: m.h } : { ...m, machine: a.name });
+      for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1 && (m.t === 'cbState' || v.bufferedAmount < 1.5e6)) v.send(str);
+      break;
+    }
     case 'rpcResult': { const done = pendingRpc.get(m.rid); if (done) { pendingRpc.delete(m.rid); done(m.result); } break; }
   }
+}
+
+// 🌐 viewers of a Mac's Chrome (/chrome/ws?m=<machine key>): the hub only passes messages through. The Mac
+// streams only while this hub has at least one viewer for it.
+const cbViewers = new Map(); // machine key → Set of viewer sockets
+const CB_OPS = new Set(['state', 'start', 'tab', 'open', 'click', 'wheel', 'text', 'key', 'nav', 'reload', 'back', 'forward']);
+function cbViewerHub(ws, key) {
+  const a = agents.get(key);
+  const toMac = (obj) => { const x = agents.get(key); if (x && x.online && x.ws.readyState === 1) { x.ws.send(JSON.stringify(obj)); return true; } return false; };
+  if (!cbViewers.has(key)) cbViewers.set(key, new Set());
+  const set = cbViewers.get(key);
+  set.add(ws);
+  ws.on('message', (raw) => {
+    if (raw.length > 20000) return;
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m.op !== 'string') return;
+    if (m.op === 'watch') { ws.cbSize = { w: m.w, h: m.h }; toMac({ t: 'cb', op: 'watch', w: m.w, h: m.h }); return; }
+    if (!CB_OPS.has(m.op)) return;
+    toMac({ ...m, t: 'cb' });
+  });
+  ws.on('close', () => { set.delete(ws); if (!set.size) { cbViewers.delete(key); toMac({ t: 'cb', op: 'unwatch' }); } });
+  if (!a || !a.online) ws.send(JSON.stringify({ t: 'cbState', offline: true, machine: a ? a.name : '' }));
 }
 
 function agentRpc(key, method, p, extra = {}, timeout = 6000) {
@@ -1025,8 +1065,15 @@ function attachAgent(ws, rec, nameHint) {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', (raw) => { let m; try { m = JSON.parse(raw); } catch { return; } onAgentMessage(a, m); });
-  ws.on('close', () => { if (a.ws === ws) { a.online = false; sendList(); } });
+  ws.on('close', () => {
+    if (a.ws !== ws) return;
+    a.online = false; sendList();
+    for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1) v.send(JSON.stringify({ t: 'cbState', offline: true, machine: a.name }));
+  });
   sendList();
+  // someone was already watching this Mac's Chrome (it reconnected): start its stream again
+  const vs = cbViewers.get(a.key);
+  if (vs && vs.size) { const sz = [...vs].pop().cbSize || {}; ws.send(JSON.stringify({ t: 'cb', op: 'watch', w: sz.w, h: sz.h })); }
 }
 // 💤 A Mac that is asleep or offline when its snooze runs out can't say so: the hub reminds anyway
 // (20 s later, so the Mac's own message normally comes first; firstReminder keeps it to one reminder).
@@ -1129,11 +1176,39 @@ function connectHub() {
   ws.on('close', () => {
     clients.delete(ws);
     if (hubLink !== ws) return;
+    if (cbHubWatching) { cbHubWatching = false; cbWatchChanged(); } // the hub asks again after reconnecting
     if (hubState.state === 'connected' || hubState.state === 'connecting') hubState = { state: 'disconnected', url: cfg.url };
     broadcastHubState();
     hubTimer = setTimeout(connectHub, hubBackoff);
     hubBackoff = Math.min(hubBackoff * 2, 10000);
   });
+}
+
+// ---------- 🌐 Claude's Chrome on this Mac (macbrowser.js) ----------
+// Watched from this Mac's own page (/chrome/ws?m=local) or through the hub (messages {t:'cb'} on the link).
+// Frames go out only while someone watches; the hub tells us when its first viewer comes and its last goes.
+const cbLocal = new Set();     // this Mac's own viewer pages
+let cbHubWatching = false;
+const macBrowser = !HUB && !SESSION_USER && process.platform === 'darwin' && process.env.CLAUDE_GRID_NO_CHROME !== '1'
+  ? macBrowserLib.create({
+    dataDir: DATA_DIR,
+    port: Number(process.env.CLAUDE_GRID_CHROME_PORT || 9339),
+    emit: (obj) => {
+      const str = JSON.stringify(obj);
+      for (const v of cbLocal) if (v.readyState === 1) v.send(str);
+      if (cbHubWatching && hubLink && hubLink.readyState === 1) hubLink.send(str);
+    },
+    // skip a frame while a viewer (or the link to the hub) is still busy sending the previous ones
+    busy: () => [...cbLocal].some((v) => v.bufferedAmount > 1.5e6) || (cbHubWatching && !!hubLink && hubLink.bufferedAmount > 1.5e6),
+  })
+  : null;
+function cbWatchChanged(w, h) { if (macBrowser) macBrowser.setWatching(cbLocal.size > 0 || cbHubWatching, w, h); }
+function cbViewerLocal(ws) {
+  if (!macBrowser) { ws.send(JSON.stringify({ t: 'cbState', installed: false, unsupported: true })); return ws.close(); }
+  cbLocal.add(ws);
+  ws.on('message', (raw) => { let m; try { m = JSON.parse(raw); } catch { return; } if (m && typeof m.op === 'string') macBrowser.op(m); });
+  ws.on('close', () => { cbLocal.delete(ws); cbWatchChanged(); });
+  macBrowser.state();
 }
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
@@ -1213,6 +1288,11 @@ function handleClientMessage(m, ws) {
           order = m.ids.slice(); saveState(); sendList();
         }
         break;
+      case 'cb': // 🌐 the hub: someone is watching / clicking in Claude's Chrome on this Mac
+        if (!ws.isHubLink || !macBrowser || typeof m.op !== 'string') break;
+        if (m.op === 'watch' || m.op === 'unwatch') { cbHubWatching = m.op === 'watch'; cbWatchChanged(m.w, m.h); if (cbHubWatching) macBrowser.state(); break; }
+        macBrowser.op(m);
+        break;
       case 'rpc': { // a hub asking this machine for folders / conversations, or to save an attachment
         if (!['dirs', 'conversations', 'projects', 'upload'].includes(m.method)) { ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: null })); break; }
         const data = m.method === 'upload' ? Buffer.from(String(m.data || ''), 'base64') : null;
@@ -1229,6 +1309,7 @@ function handleClientMessage(m, ws) {
 wss.on('connection', (ws) => attachClient(ws));
 
 // ---------- live browser: WebSocket <-> VNC (VNC itself listens on localhost only) ----------
+const cbWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 const vncWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, handleProtocols: (p) => (p.has('binary') ? 'binary' : false) });
 function bridgeVnc(ws) {
   const tcp = net.connect(VNC_PORT, '127.0.0.1');

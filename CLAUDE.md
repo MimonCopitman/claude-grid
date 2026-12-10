@@ -32,6 +32,9 @@ public/app.js        All UI logic (one IIFE): frames (xterm.js), grid split-pane
 public/style.css     All styles; colors come from CSS variables (see themes)
 public/themes.js     Theme palettes; sets CSS variables on <html>; loaded before CSS paints
 public/login.html    Hub login page          public/browser.html  live server browser (noVNC)
+macbrowser.js        🌐 Mac only: Claude's own Chrome (profile ~/.claude-grid/chrome, DevTools 127.0.0.1:9339), written
+                     browser-mcp.sh + mcp.json (Playwright MCP, given to claude via --mcp-config), CDP screencast + input
+public/chrome.html   🌐 viewer of a Mac's Claude Chrome (JPEG frames over /chrome/ws; opens watch-only)
 push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
 files.js             Folder lists, Claude projects/conversations, saving attachments. On the hub it runs
                      as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
@@ -64,6 +67,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
   `ack` (mark done; `all:true`), `snooze` (`ms` from now; 0 = wake), `setOrder`, `visible` (window on screen → hub sends no push),
   plus `rpc` (hub → Mac: dirs/conversations/projects/upload).
+- 🌐 `/chrome/ws?m=<machine key>` (hub: login + same origin; Mac: `m=local` + token): viewer ⇄ `{op:…}`
+  (watch, state, start, tab, open, click, wheel, text, key, nav, reload, back, forward; the hub forwards only these,
+  as `{t:'cb', op}` on the Mac's link). Mac → `cbState` (tabs, running) and `cbFrame` (JPEG), frames **only while
+  watched** (the hub sends `watch`/`unwatch` for its first/last viewer, again after a reconnect), ≤ 8/s, skipped while
+  a socket's `bufferedAmount` is high. Every op is checked on the Mac (`macbrowser.js op()`): only http(s) URLs.
 - `status` may carry `restored:true` (brought back after a restart): never pushed.
 - A **Mac connects OUT to the hub** at `/agent` (Bearer pairing token) and is treated by
   its own server exactly like a UI client (`attachClient(ws)` with `ws.isHubLink`).
@@ -122,8 +130,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    screen — not in the top bar, tabs, or notifications ("A hidden session needs you").
 6. Links: only `http(s)` are opened, in the default browser (`openLink`). On the hub, a **localhost** link
    printed by a *server* session opens in the server's own Chrome (`POST /api/browser-open`: login + same origin,
-   loopback hosts only, via Chrome's DevTools port on 127.0.0.1); one from a Mac's session is not opened from
-   other devices (a toast says why). There is deliberately no proxy to a Mac's localhost. Never open
+   loopback hosts only, via Chrome's DevTools port on 127.0.0.1); one from a Mac's session opens in that Mac's
+   🌐 Claude Chrome (shown as pictures; the hub never connects to the Mac's ports). There is deliberately no proxy to a Mac's localhost. Never open
    `file://` or app URLs; dropped files must never navigate the window.
 7. No secrets in the repo (`.gitignore` covers zips, node_modules, .env). Tokens live in
    `~/.claude-grid`, not in the project folder.
@@ -233,6 +241,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - noVNC is ESM with an `exports` map: resolve it via `require.resolve('@novnc/novnc')`.
 - Terminal links printed by Claude are OSC-8: handled by xterm's `linkHandler`, not the
   web-links addon. Both must go through `openLink`.
+- **🌐 `--mcp-config` takes several values**: it must come *before* `--settings` in the `claude()` wrapper and in
+  `startPty`'s command, so the next option ends its list; after it, your prompt words would be read as config files.
+- 🌐 Claude's Chrome needs `--disable-backgrounding-occluded-windows` (+ renderer/timer flags): covered by other windows,
+  Chrome stops drawing and the live view freezes. Playwright needs Node ≥ 20: browser-mcp.sh picks one (nvm/Homebrew).
+- Headless WebKit (Playwright) freezes on a plain-http hub page after login (old versions too); real iPads are fine.
+  Test the hub page with Chromium (+ `hasTouch`/`isMobile` for the iPad).
 - Electron single-instance lock: a stale copy can make a new launch hang in tests —
   kill old instances first.
 

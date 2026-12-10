@@ -222,6 +222,7 @@
     order = ids;
     machines = [...new Map(list.map((x) => [x.machineKey || 'local', x.machine || ''])).entries()];
     document.body.classList.toggle('multi-machine', machines.length > 1 || isHub);
+    document.body.classList.toggle('has-chrome', chromeMachines().length > 0);
     for (const id of [...hiddenIds]) if (!frames.has(id)) hiddenIds.delete(id);
     renderAttention();
     renderTagBar();
@@ -1046,7 +1047,7 @@
         } catch { toast('Could not reach the hub to open the link', true); }
         return;
       }
-      if (!native) return toast(`This link only works on ${f.meta.machine || 'that Mac'} itself (it points to that computer's own localhost).`, true);
+      if (!native) { openChrome(f.meta.machineKey, f.meta.machine || 'Mac', uri); return toast(`Opening it in Claude's Chrome on ${f.meta.machine || 'that Mac'}`); }
     }
     if (native) native.openExternal(uri);
     else window.open(uri, '_blank', 'noopener');
@@ -1862,9 +1863,31 @@
   document.getElementById('btn-group').onclick = groupByTag;
   // live server browser: loaded only while open (saves bandwidth on the iPad)
   const bPanel = document.getElementById('browser-panel'), bFrame = document.getElementById('browser-frame');
-  const openBrowser = () => { bPanel.hidden = false; if (!bFrame.src) bFrame.src = '/browser.html'; };
+  const bHead = bPanel.querySelector('.bp-head');
+  function showPanel(src, title, hint) {
+    bHead.querySelector('b').textContent = title; bHead.querySelector('.hint').textContent = hint; bHead.querySelector('a').href = src;
+    bPanel.hidden = false;
+    if (bFrame.getAttribute('src') !== src) bFrame.src = src;
+  }
+  const openBrowser = () => showPanel('/browser.html', '🖥 Server desktop', 'Claude\'s Chrome and the server\'s screen');
+  // 🌐 Claude's own Chrome on a Mac (macbrowser.js there): only that browser window, streamed while open.
+  // On the hub: each connected Mac; on a Mac's own page: this Mac. `open` = a link to open there first.
+  function chromeMachines() {
+    if (!isHub) return native || /Mac/.test(navigator.platform) ? [{ key: 'local', name: hubName || 'this Mac' }] : [];
+    return machines.filter(([k]) => k !== 'local').map(([key, name]) => ({ key, name: name || 'Mac' }));
+  }
+  function openChrome(key, name, open) {
+    showPanel(`/chrome.html?m=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}${open ? `&open=${encodeURIComponent(open)}` : ''}`,
+      `🌐 Claude's Chrome on ${name}`, 'Only that Chrome window, live. 👁 Watching: tap ✋ to click and type');
+  }
+  function pickChrome() {
+    const list = chromeMachines();
+    if (list.length === 1) return openChrome(list[0].key, list[0].name);
+    sheet('Claude\'s Chrome on…', list.map((m) => ({ icon: '🌐', label: m.name, run: () => openChrome(m.key, m.name) })));
+  }
+  document.getElementById('btn-chrome').onclick = () => (bPanel.hidden || !/chrome\.html/.test(bFrame.getAttribute('src') || '') ? pickChrome() : closeBrowser());
   const closeBrowser = () => { bPanel.hidden = true; bFrame.removeAttribute('src'); };
-  document.getElementById('btn-browser').onclick = () => (bPanel.hidden ? openBrowser() : closeBrowser());
+  document.getElementById('btn-browser').onclick = () => (bPanel.hidden || !/browser\.html/.test(bFrame.getAttribute('src') || '') ? openBrowser() : closeBrowser());
   document.getElementById('browser-close').onclick = closeBrowser;
   document.getElementById('btn-hub').onclick = openHubDialog;
   document.getElementById('hub-form').addEventListener('submit', saveHub);
@@ -2180,6 +2203,10 @@
     sheet(f.meta.name, [
       f.meta.status === 'done' && !snoozed(f) && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
       { icon: '💤', label: snoozed(f) ? 'Snoozed' : 'Snooze — remind me later', right: snoozed(f) ? `until ${clock(f.meta.snoozeUntil)}` : '', run: () => snoozeSheet(id) },
+      (() => { // 🌐 the Chrome Claude uses on this session's Mac
+        const key = isHub ? f.meta.machineKey : 'local', m = chromeMachines().find((x) => x.key === key);
+        return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
+      })(),
       { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
       { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
       { icon: '🙈', label: 'Hide (for screen sharing)', run: () => hideSession(id) },
@@ -2272,6 +2299,7 @@
       { icon: '🔔', label: 'Notifications', right: notifOn ? 'On' : 'Off', run: () => notifyBtn.click() },
       isHub && { icon: '💻', label: 'Machines', run: openMachines },
       document.body.classList.contains('has-browser') && { icon: '🖥', label: 'Server desktop', run: openBrowser },
+      ...chromeMachines().map((m) => ({ icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) })),
       order.some((id) => !isVisible(id)) && { icon: '🙈', label: 'Hidden sessions', run: openHiddenSheet },
       isHub && { icon: '⎋', label: 'Sign out', danger: true, run: () => { if (ask('Sign out of Claude Grid on this device?')) { const fm = document.createElement('form'); fm.method = 'post'; fm.action = '/logout'; document.body.appendChild(fm); fm.submit(); } } },
     ]);

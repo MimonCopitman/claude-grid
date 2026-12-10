@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Claude's Chrome — Claude Grid</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/themes.js"></script>
+  <script>CG_THEMES.applyVars();</script>
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    body { display: flex; flex-direction: column; background: var(--bg); }
+    #bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line);
+      overflow-x: auto; scrollbar-width: none; flex: none; }
+    #bar::-webkit-scrollbar { display: none; }
+    #bar button, #bar select { flex: none; white-space: nowrap; min-height: 36px; }
+    #bar select { max-width: 220px; padding: 0 8px; }
+    #url { flex: 1; min-width: 160px; min-height: 36px; padding: 0 10px; font-size: 14px; color: var(--text); background: var(--input-bg);
+      border: 1px solid var(--line); border-radius: 8px; }
+    #ctl.on { background: #c96442; border-color: #c96442; color: #fff; }
+    #state { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    #state.ok { color: var(--done-text); }
+    #keys { display: none; gap: 6px; }
+    body.control #keys { display: flex; }
+    #screen { flex: 1; min-height: 0; position: relative; background: var(--bg); touch-action: none; }
+    #img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none;
+      -webkit-touch-callout: none; touch-action: none; }
+    body.control #img { cursor: pointer; }
+    #msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px));
+      background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; text-align: center;
+      font-size: 14px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+    #msg[hidden] { display: none; }
+    #msg button { margin-top: 12px; min-height: 40px; padding: 0 16px; }
+    /* typing goes through this (it opens the iPad/iPhone keyboard; a hardware keyboard works too) */
+    #kb { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <b id="title">🌐</b>
+    <span id="state">Connecting…</span>
+    <select id="tabs" title="Tabs in Claude's Chrome"></select>
+    <button id="back" title="Back">←</button>
+    <button id="fwd" title="Forward">→</button>
+    <button id="reload" title="Reload">↻</button>
+    <input id="url" type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Address">
+    <span id="keys">
+      <button id="btn-kbd" title="Type into the page">⌨︎</button>
+      <button data-key="Escape">Esc</button>
+      <button data-key="Tab">Tab</button>
+      <button data-key="Enter">↩</button>
+      <button data-key="Backspace">⌫</button>
+    </span>
+    <button id="ctl" title="Watch only, or click and type in Claude's Chrome">👁 Watching</button>
+  </div>
+  <div id="screen">
+    <img id="img" alt="" draggable="false">
+    <input id="kb" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type into the page">
+    <div id="msg" hidden></div>
+  </div>
+<script>
+(() => {
+  // 🌐 Live view of the separate Chrome Claude uses on a Mac (macbrowser.js on that Mac). Opens watch-only:
+  // taps and keys go to that Chrome only after "✋ Control". Only that Chrome's tab is shown, never the Mac's screen.
+  const qs = new URLSearchParams(location.search);
+  const key = qs.get('m') || 'local', macName = qs.get('name') || 'this Mac';
+  const $ = (id) => document.getElementById(id);
+  const img = $('img'), screenEl = $('screen'), stateEl = $('state'), msg = $('msg'), tabsEl = $('tabs'), urlEl = $('url'), kb = $('kb');
+  $('title').textContent = `🌐 ${macName}`;
+  document.title = `Claude's Chrome on ${macName} — Claude Grid`;
+  let openUrl = /^https?:\/\//i.test(qs.get('open') || '') ? qs.get('open') : '';
+  let ws = null, st = null, meta = { w: 0, h: 0 }, control = false, gotState = false, retry = 0, quietT = 0;
+
+  const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  const act = (o) => { if (control) send(o); };
+  function setMsg(html, btn) {
+    if (!html) { msg.hidden = true; return; }
+    msg.hidden = false; msg.innerHTML = html;
+    if (btn) { const b = document.createElement('button'); b.className = 'primary'; b.textContent = btn.label; b.onclick = btn.run; msg.appendChild(b); }
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function watchSize() { // frames as big as this screen really is (sharp, not bigger than needed)
+    const r = screenEl.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
+    return { w: Math.round(Math.min(1920, r.width * d)), h: Math.round(Math.min(1400, r.height * d)) };
+  }
+
+  function connect() {
+    if (document.hidden) return; // no stream while this page isn't on screen
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const tok = key === 'local' ? `&token=${encodeURIComponent(localStorage.getItem('cg-token') || '')}` : '';
+    ws = new WebSocket(`${proto}://${location.host}/chrome/ws?m=${encodeURIComponent(key)}${tok}`);
+    gotState = false;
+    ws.onopen = () => {
+      retry = 0; send({ op: 'watch', ...watchSize() }); send({ op: 'state' });
+      // a localhost link printed by one of that Mac's sessions: open it there (once, not on every reconnect)
+      if (openUrl) { send({ op: 'open', url: openUrl }); openUrl = ''; history.replaceState(null, '', location.pathname + `?m=${encodeURIComponent(key)}&name=${encodeURIComponent(macName)}`); }
+      clearTimeout(quietT);
+      quietT = setTimeout(() => { if (!gotState) { stateEl.textContent = 'No answer'; setMsg(`${esc(macName)} doesn't answer. It may need the newest Claude Grid: in the claude-grid folder there, run <b>./update.sh</b>.`); } }, 7000);
+    };
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === 'cbFrame') { meta = { w: m.w || meta.w, h: m.h || meta.h }; img.src = `data:image/jpeg;base64,${m.data}`; if (st && st.running) setMsg(''); return; }
+      if (m.t === 'cbState') { gotState = true; st = m; render(); }
+    };
+    ws.onclose = () => { ws = null; stateEl.textContent = 'Reconnecting…'; stateEl.className = ''; if (!document.hidden) setTimeout(connect, Math.min(10000, 1000 * 2 ** retry++)); };
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (ws) { ws.onclose = null; ws.close(); ws = null; } } else if (!ws) connect(); });
+
+  function render() {
+    const s = st || {};
+    stateEl.className = '';
+    if (s.offline) { stateEl.textContent = 'Offline'; img.removeAttribute('src'); return setMsg(`${esc(s.machine || macName)} is offline. It reconnects by itself when it's back.`); }
+    if (s.unsupported || s.installed === false) { stateEl.textContent = 'Not available'; return setMsg(s.unsupported ? 'Claude\'s Chrome works on a Mac running the Claude Grid app.' : `Google Chrome isn't installed on ${esc(macName)}. Install it there, then reopen this.`); }
+    if (!s.running) {
+      stateEl.textContent = 'Chrome is closed'; img.removeAttribute('src');
+      return setMsg(`Claude's Chrome isn't open on ${esc(macName)} yet. It opens by itself the first time Claude uses the browser.<br><span class="hint">(Sessions started before this update get it after ↻ Restart.)</span>`,
+        { label: 'Open it now', run: () => { send({ op: 'start' }); stateEl.textContent = 'Opening…'; } });
+    }
+    stateEl.textContent = '● Live'; stateEl.className = 'ok';
+    if (!s.tabs.length) setMsg('No tabs open.'); else if (img.getAttribute('src')) setMsg('');
+    tabsEl.innerHTML = '';
+    for (const t of s.tabs) { const o = document.createElement('option'); o.value = t.id; o.textContent = t.title || t.url || 'New tab'; tabsEl.appendChild(o); }
+    tabsEl.value = s.cur || '';
+    const cur = s.tabs.find((t) => t.id === s.cur);
+    if (cur && document.activeElement !== urlEl) urlEl.value = cur.url === 'about:blank' ? '' : cur.url;
+  }
+
+  // ---- watch only ⇄ control ----
+  function setControl(on) {
+    control = on;
+    document.body.classList.toggle('control', on);
+    $('ctl').classList.toggle('on', on);
+    $('ctl').textContent = on ? '✋ Controlling' : '👁 Watching';
+    urlEl.disabled = !on; tabsEl.disabled = false;
+    for (const id of ['back', 'fwd', 'reload']) $(id).disabled = !on;
+    if (!on) kb.blur();
+  }
+  $('ctl').onclick = () => setControl(!control);
+  setControl(false);
+  tabsEl.onchange = () => send({ op: 'tab', id: tabsEl.value }); // switching what you look at is fine while watching
+  $('back').onclick = () => act({ op: 'back' });
+  $('fwd').onclick = () => act({ op: 'forward' });
+  $('reload').onclick = () => act({ op: 'reload' });
+  urlEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && urlEl.value.trim()) { act({ op: 'nav', url: urlEl.value.trim() }); urlEl.blur(); } });
+
+  // ---- taps / clicks / scrolling on the picture → that tab ----
+  function toPage(cx, cy) { // where the picture is drawn (object-fit: contain) → the page's own coordinates
+    const r = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight;
+    if (!nw || !nh || !meta.w) return null;
+    const sc = Math.min(r.width / nw, r.height / nh), dw = nw * sc, dh = nh * sc;
+    const x = (cx - r.left - (r.width - dw) / 2) / dw, y = (cy - r.top - (r.height - dh) / 2) / dh;
+    if (x < 0 || y < 0 || x > 1 || y > 1) return null;
+    return { x: Math.round(x * meta.w), y: Math.round(y * meta.h), k: meta.h / dh };
+  }
+  let down = null;
+  img.addEventListener('pointerdown', (e) => {
+    if (!control) return;
+    e.preventDefault();
+    down = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: Date.now(), moved: false, touch: e.pointerType !== 'mouse', btn: e.button };
+    img.setPointerCapture(e.pointerId);
+  });
+  img.addEventListener('pointermove', (e) => {
+    if (!down || !control) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.moved = true;
+    if (down.moved && down.touch) { // finger / Pencil drag = scroll the page
+      const p = toPage(e.clientX, e.clientY);
+      if (p) act({ op: 'wheel', x: p.x, y: p.y, dx: (down.lx - e.clientX) * p.k, dy: (down.ly - e.clientY) * p.k });
+      down.lx = e.clientX; down.ly = e.clientY;
+    }
+  });
+  img.addEventListener('pointerup', (e) => {
+    if (!down || !control) return;
+    const d = down; down = null;
+    if (d.moved) return;
+    const p = toPage(e.clientX, e.clientY);
+    const long = d.touch && Date.now() - d.t > 600;
+    if (p) act({ op: 'click', x: p.x, y: p.y, button: d.btn === 2 || long ? 'right' : 'left' });
+  });
+  img.addEventListener('contextmenu', (e) => e.preventDefault());
+  img.addEventListener('wheel', (e) => {
+    if (!control) return;
+    e.preventDefault();
+    const p = toPage(e.clientX, e.clientY);
+    if (p) act({ op: 'wheel', x: p.x, y: p.y, dx: e.deltaX * p.k, dy: e.deltaY * p.k });
+  }, { passive: false });
+
+  // ---- typing ----
+  const SPECIAL = new Set(['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown']);
+  const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+  $('btn-kbd').onclick = () => kb.focus();
+  document.querySelectorAll('[data-key]').forEach((b) => b.onclick = () => act({ op: 'key', key: b.dataset.key }));
+  kb.addEventListener('input', () => { if (kb.value) { act({ op: 'text', text: kb.value }); kb.value = ''; } });
+  function onKey(e) {
+    if (!control || e.target === urlEl || e.isComposing) return;
+    if (SPECIAL.has(e.key)) { e.preventDefault(); act({ op: 'key', key: e.key, mods: mods(e) }); return; }
+    if ((e.ctrlKey || e.metaKey) && /^[a-z0-9]$/i.test(e.key)) { e.preventDefault(); act({ op: 'key', key: e.key, mods: mods(e) }); return; }
+    if (e.target !== kb && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); act({ op: 'text', text: e.key }); }
+  }
+  document.addEventListener('keydown', onKey);
+
+  let rsT = 0;
+  addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => send({ op: 'watch', ...watchSize() }), 300); });
+  connect();
+})();
+</script>
+</body>
+</html>

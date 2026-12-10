@@ -585,6 +585,7 @@ body.touch .fterm, body.touch .fterm * { touch-action: none; }
 
 /* ---------- live server browser ---------- */
 body:not(.has-browser) .browser-only { display: none !important; }
+body:not(.has-chrome) .chrome-only { display: none !important; }
 #browser-panel { position: fixed; inset: var(--head-h) 0 0 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); }
 #browser-panel[hidden] { display: none; }
 #browser-panel .bp-head { display: flex; align-items: center; gap: 12px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }

@@ -23,6 +23,11 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - **iPad:** in Focus mode a **sessions sidebar** sits next to the terminal (☰ shows or hides it; in portrait it slides over).
   - Both have a touch key bar (Esc, Tab, arrows, ↩ …), finger scrolling, and sheets instead of small pop-ups.
   - **📄 Text** (or long-press a terminal) shows its text to select and copy, and its links to tap.
+  - **🌐 Chrome** shows, live, the Chrome that Claude uses on each Mac: tap 🌐 (or ⋯ on a session → "Claude's Chrome on …").
+    Each Mac gives Claude its **own separate Chrome** (its own profile; your normal Chrome isn't used or shown, nor anything
+    else on the Mac's screen). It opens by itself the first time Claude uses the browser. The view opens **👁 Watching**;
+    tap **✋** to click, scroll and type in it. A localhost link printed by a Mac's session opens there too.
+    Sessions that were already running get it after ↻ Restart. Needs Google Chrome on the Mac.
   - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
   - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
