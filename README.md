@@ -24,7 +24,7 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - Both have a touch key bar (Esc, Tab, arrows, ↩ …), finger scrolling, and sheets instead of small pop-ups.
   - **📄 Text** (or long-press a terminal) shows its text to select and copy, and its links to tap.
   - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
-  - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
+  - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
 - on the iPad: **notifications** when a session needs you (even with the app closed, tap 🔔 once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
 

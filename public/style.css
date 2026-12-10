@@ -645,7 +645,18 @@ body.touch:not(.phone).kb-open #topbar, body.touch:not(.phone).kb-open #tagbar, 
 body.touch:not(.phone).kb-open .fhead { display: none; }
 body.touch:not(.phone).kb-open #grid { margin-top: var(--top-pad); }
 
-/* ✍︎ Write (Apple Pencil): a roomy box to write in by hand; normal text, not the terminal font */
-.write-form textarea { min-height: 180px; font: 20px/1.4 -apple-system, system-ui, sans-serif; }
-body.touch:not(.phone) dialog.sheet:has(.write-form) { width: min(640px, 94vw); }
-.write-form .sheet-title:focus { outline: none; }
+/* ✍︎ Write (Apple Pencil): a floating, movable, resizable box; the terminal stays usable behind it */
+#writebox { position: fixed; inset: auto; margin: 0; padding: 0; z-index: 90; display: none; flex-direction: column;
+  border-radius: 14px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.35); min-width: 0; max-width: none; }
+#writebox[open] { display: flex; }
+#writebox .wb-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; background: var(--btn);
+  border-bottom: 1px solid var(--line); cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+#writebox .wb-grip { color: var(--muted); font-size: 16px; }
+#writebox .wb-title { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#writebox .wb-x { flex: none; min-width: 40px; height: 34px; border-radius: 9px; }
+#writebox .wb-text { flex: 1; min-height: 0; margin: 10px 10px 0; padding: 10px 12px; resize: none; color: var(--text);
+  background: var(--input-bg); border: 1px solid var(--line); border-radius: 10px; font: 20px/1.4 -apple-system, system-ui, sans-serif; }
+#writebox .wb-foot { display: flex; gap: 8px; padding: 10px 22px 10px 10px; }
+#writebox .wb-foot button { flex: 1; min-height: 44px; font-size: 16px; border-radius: 12px; }
+#writebox .wb-resize { position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 56%, transparent 56%, transparent 66%, var(--muted) 66%, var(--muted) 72%, transparent 72%); opacity: .7; }

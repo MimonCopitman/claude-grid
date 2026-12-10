@@ -82,6 +82,17 @@
   </aside>
   <div id="scrim" hidden></div>
   <dialog id="sheet" class="sheet"></dialog>
+  <!-- ✍︎ Write: a floating box (not modal: the terminal stays visible and scrollable behind it) -->
+  <dialog id="writebox" aria-label="Write to Claude">
+    <div class="wb-head" title="Drag to move"><span class="wb-grip">⠿</span><b class="wb-title"></b><button type="button" class="wb-x" title="Close (keeps what you wrote)">✕</button></div>
+    <textarea class="wb-text" autocomplete="off" placeholder="Write here with your Apple Pencil, or type"></textarea>
+    <div class="wb-foot">
+      <button type="button" data-w="kbd" title="Close and type in the terminal">⌨︎ Keyboard</button>
+      <button type="button" data-w="insert" title="Type it into the prompt without pressing ↩">Insert</button>
+      <button type="button" data-w="send" class="primary" title="Type it into the prompt and press ↩">Send ↩</button>
+    </div>
+    <div class="wb-resize" title="Drag to resize" aria-hidden="true"></div>
+  </dialog>
 
   <div id="empty" hidden>
     <p>No sessions yet.</p>

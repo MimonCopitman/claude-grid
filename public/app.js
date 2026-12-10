@@ -1732,35 +1732,73 @@
     fm.v.focus();
   }
 
-  // ✍︎ Write: a big text box for the Apple Pencil (iPadOS Scribble turns handwriting into text there),
+  // ✍︎ Write: a floating text box for the Apple Pencil (iPadOS Scribble turns handwriting into text there),
   // or for typing / dictating at leisure. Opens from ✍︎ in the key bar or a Pencil tap on the terminal.
-  // What you wrote but didn't send stays as a draft for that session.
+  // Not modal: drag it by its title, resize it from the corner (remembered in cg-write-box), and the
+  // terminal behind stays visible and scrollable. Unsent text stays as a draft for that session.
+  const writeEl = document.getElementById('writebox');
+  const writeTa = writeEl.querySelector('.wb-text');
+  let writeF = null;
+  function writeGeom(g) { // keep it on screen, whatever the window size is now
+    const vw = innerWidth, vh = innerHeight;
+    const w = clamp(Math.round(g.w || Math.min(620, vw - 24)), 260, vw - 8);
+    const h = clamp(Math.round(g.h || 300), 170, vh - 8);
+    const x = clamp(Math.round(g.x ?? (vw - w) / 2), 4, vw - w - 4);
+    const y = clamp(Math.round(g.y ?? vh * 0.42), 4, vh - h - 4);
+    Object.assign(writeEl.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    return { x, y, w, h };
+  }
+  const writeSaved = () => { try { return JSON.parse(localStorage.getItem('cg-write-box')) || {}; } catch { return {}; } };
   function writeSheet(f, byPen) {
     if (!f) return;
-    sheetEl.innerHTML = `<form class="sheet-form write-form"><div class="sheet-title" tabindex="-1" autofocus><b>✍︎ Write to Claude</b></div>
-      <textarea name="v" rows="6" autocomplete="off" placeholder="Write here with your Apple Pencil, or type"></textarea>
-      <p class="note">${esc(f.meta.name)}: “Send” types it into the prompt and presses ↩. “Insert” only types it.</p>
-      <menu><button type="button" value="kbd" title="Close and type in the terminal">⌨︎ Keyboard</button><button type="button" value="insert">Insert</button><button type="submit" class="primary">Send ↩</button></menu></form>`;
-    const fm = sheetEl.querySelector('form');
-    fm.v.value = f.draft || '';
-    let done = false;
-    const put = (enter) => {
-      const t = fm.v.value.replace(/\s+$/, '');
-      done = true; f.draft = ''; sheetEl.close();
-      if (t) pasteText(f, t);
-      if (enter && t) setTimeout(() => send({ t: 'input', id: f.id, data: '\r' }), 60); // after the text arrives
-    };
-    fm.onsubmit = (e) => { e.preventDefault(); put(true); };
-    fm.querySelector('[value=insert]').onclick = () => put(false);
-    fm.querySelector('[value=kbd]').onclick = () => { sheetEl.close(); claimSize(f); f.term.focus(); };
-    // keep the draft; a previous sheet's late "close" event arrives while this one is open: ignore that
-    const onClose = () => { if (sheetEl.open) return; sheetEl.removeEventListener('close', onClose); if (!done) f.draft = fm.v.value; };
-    sheetEl.addEventListener('close', onClose);
-    sheetEl.dataset.opened = Date.now(); // the Pencil lifting off mustn't count as a tap outside
-    sheetEl.showModal();
+    if (writeEl.open && writeF === f) { if (!byPen) writeTa.focus(); return; }
+    if (writeEl.open && writeF) writeF.draft = writeTa.value; // switching to another session's box
+    writeF = f;
+    writeEl.querySelector('.wb-title').textContent = `✍︎ To ${isVisible(f.id) ? f.meta.name : 'a hidden session'}`; // never a hidden one's name
+    writeTa.value = f.draft || '';
+    writeGeom(writeSaved());
+    if (!writeEl.open) writeEl.show();
     // With the Pencil, don't focus the box: you just write into it (focusing pops up the keyboard)
-    if (!byPen) { fm.v.focus(); fm.v.setSelectionRange(fm.v.value.length, fm.v.value.length); }
+    if (!byPen) { writeTa.focus(); writeTa.setSelectionRange(writeTa.value.length, writeTa.value.length); }
   }
+  function closeWrite(keepDraft = true) {
+    if (writeF) writeF.draft = keepDraft ? writeTa.value : '';
+    writeEl.close();
+  }
+  writeEl.querySelector('.wb-x').onclick = () => closeWrite();
+  writeEl.querySelector('.wb-foot').addEventListener('click', (e) => {
+    const k = e.target.closest('button')?.dataset.w, f = writeF && frames.get(writeF.id);
+    if (!k) return;
+    if (!f) { closeWrite(false); return toast('That session is closed', true); }
+    if (k === 'kbd') { closeWrite(); claimSize(f); f.term.focus(); return; }
+    const t = writeTa.value.replace(/\s+$/, '');
+    closeWrite(false);
+    if (t) pasteText(f, t);
+    if (k === 'send' && t) setTimeout(() => send({ t: 'input', id: f.id, data: '\r' }), 60); // after the text arrives
+  });
+  writeEl.addEventListener('cancel', (e) => { e.preventDefault(); closeWrite(); }); // Esc: close, keep the draft
+  // drag (title bar) and resize (corner) with a finger, the Pencil or a mouse
+  function writeDrag(handle, resize) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      const r = writeEl.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+      const move = (ev) => {
+        const dx = ev.clientX - sx, dy = ev.clientY - sy;
+        writeGeom(resize ? { x: r.left, y: r.top, w: r.width + dx, h: r.height + dy } : { x: r.left + dx, y: r.top + dy, w: r.width, h: r.height });
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+        const g = writeEl.getBoundingClientRect();
+        localStorage.setItem('cg-write-box', JSON.stringify({ x: g.left, y: g.top, w: g.width, h: g.height }));
+      };
+      handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+    });
+  }
+  writeDrag(writeEl.querySelector('.wb-head'), false);
+  writeDrag(writeEl.querySelector('.wb-resize'), true);
+  addEventListener('resize', () => { if (!writeEl.open) return; const g = writeEl.getBoundingClientRect(); writeGeom({ x: g.left, y: g.top, w: g.width, h: g.height }); });
 
   // swipe left/right with one finger in Focus mode to switch terminals
   let touch0 = null;
