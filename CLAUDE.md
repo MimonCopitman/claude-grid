@@ -282,7 +282,7 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
    app would kill it halfway; log in `~/Library/Logs/claude-grid-update.log`.
 4. Server update: upload the new code → `bash server-setup.sh` (keeps password,
    sessions, pairings; `RESET_PASSWORD=1` to change the password).
-5. Commit with a clear message. The user pushes; the repository is private.
+5. Commit with a clear message. The user pushes; the repository is public (MIT): never commit secrets, server addresses or personal data.
 
 ## Do / Don't
 **Do**
@@ -299,4 +299,4 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
 - Don't weaken any rule in "Security rules", even "temporarily" for testing.
 - Don't type into the user's Terminal via computer use (it's blocked by design);
   give them a command or a `.command` script instead.
-- Don't publish anything (GitHub, hosting) without the user's say-so; the repo is private.
+- Don't publish anything (GitHub, hosting) without the user's say-so. The repo is public: keep secrets, server addresses and personal details out of it.
