@@ -35,6 +35,8 @@ public/login.html    Hub login page          public/browser.html  live server br
 macbrowser.js        🌐 Mac only: Claude's own Chrome (profile ~/.claude-grid/chrome, DevTools 127.0.0.1:9339), written
                      browser-mcp.sh + mcp.json (Playwright MCP, given to claude via --mcp-config), CDP screencast + input
 public/chrome.html   🌐 viewer of a Mac's Claude Chrome (JPEG frames over /chrome/ws; opens watch-only)
+todos.js             ☑ Todos: the list logic with no I/O (clean a todo, apply one change). Used for a machine's own
+                     list and for the hub's copy of a Mac's list. Text never holds control characters.
 push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
 files.js             Folder lists, Claude projects/conversations, saving attachments. On the hub it runs
                      as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
@@ -63,10 +65,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 ### WebSocket protocol (server ⇄ UI), JSON messages `{t: …}`
 - server → UI: `list` (all frames' meta; on a hub also `hub`, `machine`, `browser`),
   `output`, `snapshot` (recent screen on connect), `status`, `size`, `closed`,
-  `error`, `hubState` (Mac's link to its hub), `snooze` (`until`; `due:true` = its time ran out → remind).
+  `error`, `hubState` (Mac's link to its hub), `snooze` (`until`; `due:true` = its time ran out → remind),
+  `todos` (☑ the whole list after every change; on a hub: every machine's, ids prefixed like sessions, `offline`).
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
   `ack` (mark done; `all:true`), `snooze` (`ms` from now; 0 = wake), `setOrder`, `visible` (window on screen → hub sends no push),
-  plus `rpc` (hub → Mac: dirs/conversations/projects/upload).
+  `todo` (☑ `op`: `add` text/sessionId · `set` id + text/done/sessionId · `del` ids),
+  plus `rpc` (hub → Mac: dirs/conversations/projects/upload). Hub → Mac `todo` carries `q`; the Mac answers `todoAck`.
 - 🌐 `/chrome/ws?m=<machine key>` (hub: login + same origin; Mac: `m=local` + token): viewer ⇄ `{op:…}`
   (watch, state, start, tab, open, click, wheel, text, key, nav, reload, back, forward; the hub forwards only these,
   as `{t:'cb', op}` on the Mac's link). Mac → `cbState` (tabs, running) and `cbFrame` (JPEG), frames **only while
@@ -101,9 +105,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
-  `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `hub.json` (Mac: hub address +
+  `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `todos.json` (☑ this machine's todos; mode 600),
+  `hub.json` (Mac: hub address +
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
-  cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `push-vapid.json` (push signing
+  cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `hub-todos.json` (☑ a copy of each
+  Mac's todos + the changes waiting for it; mode 600), `push-vapid.json` (push signing
   key), `push-subs.json` (devices + each device's hidden list; mode 600), `voice.json` (OpenAI key
   for 🎤, set with `node server.js set-voice-key`; mode 600; never sent to clients).
 - `~/.claude-grid/uploads/` (every machine): images/videos attached from the iPad/browser (`POST /api/upload`,
@@ -192,6 +198,17 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`restored:true`, so there is one alert, the reminder). The hub also reminds for a Mac that is offline at that
   time (20 s later; `firstReminder` keeps it to one). Hidden sessions: reminder without the name. A Mac running an
   older version has no `snoozeUntil` in its meta: the UI says to update it instead of pretending.
+- **☑ Todos** live where 💤 snooze lives: on the machine they belong to (`todos.json`). Attached to a session → that
+  session's machine; no session → the machine whose page it was added on (on the hub page: the hub). The Mac app
+  alone has them; a hub shows every machine's and, attaching a todo to a session on another machine, moves it there.
+  The hub keeps a copy of each Mac's list plus the changes that Mac has not confirmed (`hub-todos.json`): what you
+  see is copy + pending, so the phone can add and tick todos while the Mac sleeps. Every change is safe to apply
+  twice (ids come from the sender; `del` names ids) because the hub sends unconfirmed ones again at each reconnect.
+  A Mac with an older version never confirms: the hub just keeps those todos for it. Closing a session keeps its
+  todos (`sessionId: null`, `from: {name, cwd, closed}`). **Next-prompt offer** (`.fprop`, `paintFrameTodos`): only
+  in `done`/`seen`/`idle`; a click pastes the text (never Enter) and ticks the todo off; in `needs` it asks first,
+  because typed text can answer Claude's question. The pill lies over the terminal and must never resize it.
+  Todos of hidden sessions/machines are not shown (count only). Todo text is never put in a push or a log.
 - **Frame header**: the buttons never shrink (`flex: none`); in narrow frames the folder gives way first, then the
   machine, then the status text. Before, the buttons were squeezed and ↻ ✕ fell off the edge.
 - **Answer buttons (`#choices`, touch only)** are read off the screen (`readMenu`): a Claude Code menu ends with a line

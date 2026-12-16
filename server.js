@@ -21,6 +21,7 @@ const pty = require('node-pty');
 const webPush = require('./push');
 const files = require('./files');
 const macBrowserLib = require('./macbrowser');
+const todoLib = require('./todos');
 const { execFile } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
@@ -53,6 +54,8 @@ const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub:
 const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
 const { UPLOAD_MAX } = files;   // attachments are saved by files.js, as the session user
 const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
+const TODOS_FILE = path.join(DATA_DIR, 'todos.json');            // ☑ this machine's todos
+const HUB_TODOS_FILE = path.join(DATA_DIR, 'hub-todos.json');    // on the hub: each Mac's todos (a copy) + changes waiting for it
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
 const CDP_PORT = Number(process.env.CLAUDE_GRID_CDP_PORT || 9222);   // the hub's always-open Chrome (cg-browser.service), localhost only
@@ -355,6 +358,7 @@ function closeSession(id) {
   const s = sessions.get(id);
   if (!s) return;
   killSession(s);
+  todosSessionClosed(s); // ☑ its todos stay, with a note of where they came from
   sessions.delete(id);
   order = order.filter((x) => x !== id);
   saveState();
@@ -808,6 +812,140 @@ const sha = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
 const toUI = (obj) => { const str = JSON.stringify(obj); for (const ws of clients) if (!ws.isHubLink && ws.readyState === 1) ws.send(str); };
 
 // =====================================================================
+// ☑ Todos: things not to forget, optionally attached to a session (the list logic is in todos.js)
+// =====================================================================
+// Like 💤 snooze, a todo lives on the machine it belongs to: one attached to a session lives where that
+// session runs; one without a session lives on the machine whose page it was added on. So the Mac app alone
+// has them, and a hub shows every machine's. When a session is closed its todos stay and say where they came from.
+let todos = todoLib.cleanList(loadJSON(TODOS_FILE, []));
+// attached todos always carry their session's current name and folder
+const localTodos = () => todos.map((t) => { const s = t.sessionId && sessions.get(t.sessionId); return s ? { ...t, from: { name: s.name, cwd: s.cwd } } : t; });
+function saveTodos() { try { saveJSON(TODOS_FILE, localTodos()); } catch (e) { console.error('todos: save failed', e.message); } }
+const uiTodos = () => (HUB ? hubTodoList() : localTodos().map((t) => ({ ...t, machine: MACHINE_NAME, machineKey: 'local' })));
+// A hub that this Mac is connected to gets the plain local list; UI windows get uiTodos().
+function sendTodos() {
+  const local = JSON.stringify({ t: 'todos', list: localTodos() });
+  let ui = null;
+  for (const ws of clients) {
+    if (ws.readyState !== 1) continue;
+    if (ws.isHubLink) ws.send(local);
+    else ws.send(ui || (ui = JSON.stringify({ t: 'todos', list: uiTodos() })));
+  }
+}
+// One change to this machine's list: from a page, or (on a Mac) from the hub. true = done.
+function todoOp(m, ws) {
+  const op = todoLib.cleanOp(m);
+  let err = op ? '' : 'Unknown todo change';
+  if (op) {
+    if (op.sessionId) { // attach: only to a session that exists here
+      const s = sessions.get(op.sessionId);
+      if (s) op.from = { name: s.name, cwd: s.cwd };
+      else { op.sessionId = null; op.from = op.from ? { ...op.from, closed: op.from.closed || Date.now() } : null; } // closed meanwhile
+    }
+    err = todoLib.apply(todos, op);
+    if (!err) { saveTodos(); sendTodos(); }
+  }
+  if (err && ws && !ws.isHubLink && ws.readyState === 1) ws.send(JSON.stringify({ t: 'error', message: err }));
+  // the hub repeats a change until this answer comes (see hubTodoQueue)
+  if (ws && ws.isHubLink && m && m.q != null && ws.readyState === 1) ws.send(JSON.stringify({ t: 'todoAck', q: m.q }));
+  return !err;
+}
+function todosSessionClosed(s) {
+  let n = 0;
+  for (const t of todos) if (t.sessionId === s.id) { t.sessionId = null; t.from = { name: s.name, cwd: s.cwd, closed: Date.now() }; n++; }
+  if (n) { saveTodos(); sendTodos(); }
+}
+function todosSessionRenamed(s) { if (todos.some((t) => t.sessionId === s.id)) { saveTodos(); sendTodos(); } }
+function todosCheckSessions() { // after a start: a session that could not be brought back counts as closed
+  let n = 0;
+  for (const t of todos) if (t.sessionId && !sessions.has(t.sessionId)) { t.sessionId = null; t.from = t.from ? { ...t.from, closed: Date.now() } : null; n++; }
+  if (n) saveTodos();
+}
+
+// ---- hub: the other machines' todos ----
+// hubTodos[machine key] = { list: that Mac's list as it last sent it, pending: changes it has not confirmed, q }.
+// What people see is list + pending: a change made on the phone shows at once and survives the Mac being asleep.
+// It is sent when the Mac is connected and again each time it reconnects, until the Mac answers {t:'todoAck', q}
+// (a Mac with an older Claude Grid never answers: the hub then simply keeps those todos for it).
+const TODO_PENDING_MAX = 300;
+const hubTodos = {};
+if (HUB) {
+  const raw = loadJSON(HUB_TODOS_FILE, {});
+  for (const [key, e] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    if (!e || typeof e !== 'object') continue;
+    const pending = (Array.isArray(e.pending) ? e.pending : []).slice(0, TODO_PENDING_MAX)
+      .map((p) => { const op = todoLib.cleanOp(p); return op && Number.isInteger(p.q) ? { ...op, q: p.q } : null; }).filter(Boolean);
+    hubTodos[key] = { list: todoLib.cleanList(e.list), pending, q: Math.max(Number(e.q) || 0, 0, ...pending.map((p) => p.q)) };
+  }
+}
+const saveHubTodos = () => { try { saveJSON(HUB_TODOS_FILE, hubTodos); } catch (e) { console.error('todos: save failed', e.message); } };
+function hubTodoView(key) {
+  const e = hubTodos[key];
+  if (!e) return [];
+  const list = e.list.map((t) => ({ ...t }));
+  for (const op of e.pending) todoLib.apply(list, op);
+  return list;
+}
+function hubTodoList() {
+  const out = localTodos().map((t) => ({ ...t, machine: MACHINE_NAME, machineKey: 'local' }));
+  for (const m of machinesStatus()) {
+    for (const t of hubTodoView(m.key)) {
+      out.push({ ...t, id: remoteId(m.key, t.id), sessionId: t.sessionId ? remoteId(m.key, t.sessionId) : null, machine: m.name, machineKey: m.key, ...(m.online ? {} : { offline: true }) });
+    }
+  }
+  return out;
+}
+function hubTodoQueue(key, op, ws) {
+  const fail = (msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'error', message: msg })); return false; };
+  const m = machinesStatus().find((x) => x.key === key);
+  if (!m || !op) return fail('That computer is no longer connected to this hub');
+  const e = hubTodos[key] || (hubTodos[key] = { list: [], pending: [], q: 0 });
+  if (e.pending.length >= TODO_PENDING_MAX) return fail(`${m.name} has too many todo changes waiting for it: try again when it is back online`);
+  const err = todoLib.apply(hubTodoView(key), op); // would it work there? (the limit, an empty text)
+  if (err) return fail(err);
+  op.q = ++e.q;
+  e.pending.push(op);
+  saveHubTodos();
+  sendTodos();
+  const a = agents.get(key);
+  if (a && a.online && a.ws.readyState === 1) a.ws.send(JSON.stringify({ t: 'todo', ...op }));
+  return true;
+}
+// a change from one of the hub's pages: find the machine that holds that todo (or should)
+function hubTodoOp(m, ws) {
+  const where = (id) => { const sp = splitId(id); return sp ? { key: sp[0], id: sp[1] } : { key: 'local', id: id || null }; };
+  const go = (key, op) => (key === 'local' ? todoOp(op, ws) : hubTodoQueue(key, todoLib.cleanOp(op), ws));
+  const fromOf = (key, sid) => { const a = key !== 'local' && sid ? agents.get(key) : null, x = a && a.sessions.get(sid); return x ? { name: x.name, cwd: x.cwd } : null; };
+  if (m.op === 'add') {
+    const s = where(typeof m.sessionId === 'string' ? m.sessionId : '');
+    return go(s.key, { op: 'add', id: todoLib.newId(), text: m.text, sessionId: s.id, from: fromOf(s.key, s.id) });
+  }
+  if (m.op === 'del') {
+    const by = new Map();
+    for (const x of Array.isArray(m.ids) ? m.ids.slice(0, 2000) : []) { const w = where(String(x)); if (!by.has(w.key)) by.set(w.key, []); by.get(w.key).push(w.id); }
+    for (const [key, ids] of by) go(key, { op: 'del', ids });
+    return true;
+  }
+  if (m.op !== 'set') return false;
+  const t = where(String(m.id || ''));
+  const op = { op: 'set', id: t.id };
+  if (typeof m.text === 'string') op.text = m.text;
+  if (typeof m.done === 'boolean') op.done = m.done;
+  if ('sessionId' in m) {
+    const s = typeof m.sessionId === 'string' && m.sessionId ? where(m.sessionId) : { key: t.key, id: null }; // "no session": it stays where it is
+    if (s.key !== t.key) { // attached to a session on another machine: the todo moves to that machine
+      const cur = (t.key === 'local' ? localTodos() : hubTodoView(t.key)).find((x) => x.id === t.id);
+      if (!cur) return false;
+      const text = typeof m.text === 'string' && todoLib.cleanText(m.text) ? m.text : cur.text;
+      return go(s.key, { op: 'add', id: todoLib.newId(), text, done: cur.done, created: cur.created, sessionId: s.id, from: fromOf(s.key, s.id) })
+        && go(t.key, { op: 'del', ids: [t.id] });
+    }
+    op.sessionId = s.id; op.from = fromOf(s.key, s.id);
+  }
+  return go(t.key, op);
+}
+
+// =====================================================================
 // HUB: push notifications (see push.js) — "needs you" / "finished" while Claude Grid is closed
 // =====================================================================
 let vapidCache = null;
@@ -937,6 +1075,17 @@ function onAgentMessage(a, m) {
       break;
     }
     case 'rpcResult': { const done = pendingRpc.get(m.rid); if (done) { pendingRpc.delete(m.rid); done(m.result); } break; }
+    case 'todos': { // ☑ that Mac's whole list, sent after every change there
+      const e = hubTodos[a.key] || (hubTodos[a.key] = { list: [], pending: [], q: 0 });
+      e.list = todoLib.cleanList(m.list);
+      saveHubTodos(); sendTodos();
+      break;
+    }
+    case 'todoAck': { // ☑ that Mac has made a change we sent it
+      const e = hubTodos[a.key];
+      if (e && e.pending.some((op) => op.q === m.q)) { e.pending = e.pending.filter((op) => op.q !== m.q); saveHubTodos(); sendTodos(); }
+      break;
+    }
   }
 }
 
@@ -976,6 +1125,7 @@ function agentRpc(key, method, p, extra = {}, timeout = 6000) {
 // messages from a UI window that concern other machines
 function hubRoute(m, ws) {
   const send = (a, obj) => { if (a && a.online && a.ws.readyState === 1) { a.ws.send(JSON.stringify(obj)); return true; } return false; };
+  if (m.t === 'todo') { hubTodoOp(m, ws); return true; } // ☑ goes to the machine that holds that todo
   if (m.t === 'create' && m.machine && m.machine !== 'local') {
     const a = agents.get(m.machine);
     const { machine, ...rest } = m;
@@ -1046,7 +1196,9 @@ function removeMachine(key) {
   if (a) { try { a.ws.close(4001, 'removed'); } catch {} agents.delete(key); }
   hubOrder = hubOrder.filter((id) => !id.startsWith(key + SEP));
   try { saveJSON(ORDER_FILE, hubOrder); } catch {}
+  if (hubTodos[key]) { delete hubTodos[key]; saveHubTodos(); }
   sendList();
+  sendTodos();
 }
 function machinesStatus() {
   return machinesDb().machines.map((x) => {
@@ -1067,10 +1219,13 @@ function attachAgent(ws, rec, nameHint) {
   ws.on('message', (raw) => { let m; try { m = JSON.parse(raw); } catch { return; } onAgentMessage(a, m); });
   ws.on('close', () => {
     if (a.ws !== ws) return;
-    a.online = false; sendList();
+    a.online = false; sendList(); sendTodos();
     for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1) v.send(JSON.stringify({ t: 'cbState', offline: true, machine: a.name }));
   });
   sendList();
+  // ☑ todo changes made here while that Mac was away (or not confirmed by it yet)
+  for (const op of (hubTodos[a.key] || { pending: [] }).pending) ws.send(JSON.stringify({ t: 'todo', ...op }));
+  sendTodos();
   // someone was already watching this Mac's Chrome (it reconnected): start its stream again
   const vs = cbViewers.get(a.key);
   if (vs && vs.size) { const sz = [...vs].pop().cbSize || {}; ws.send(JSON.stringify({ t: 'cb', op: 'watch', w: sz.w, h: sz.h })); }
@@ -1214,6 +1369,7 @@ function cbViewerLocal(ws) {
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
   ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION }));
+  ws.send(JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() }));
   for (const id of order) {
     const s = sessions.get(id);
     ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));
@@ -1249,6 +1405,7 @@ function handleClientMessage(m, ws) {
         setSnooze(s, ms ? Date.now() + ms : 0);
         break;
       }
+      case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
       case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
       // phone/iPad diagnostics (sizes, modes, scroll positions; never terminal text) → this server's log only
       case 'diag': if (HUB) { const { t, ...d } = m; console.log('[diag]', JSON.stringify(d).slice(0, 600)); } break;
@@ -1268,7 +1425,7 @@ function handleClientMessage(m, ws) {
       }
       case 'close': closeSession(m.id); break;
       case 'restart': restartSession(m.id); break;
-      case 'rename': if (s && m.name) { s.name = String(m.name).slice(0, 60); saveState(); sendList(); } break;
+      case 'rename': if (s && m.name) { s.name = String(m.name).slice(0, 60); saveState(); sendList(); todosSessionRenamed(s); } break;
       case 'setTag': {
         const ids = Array.isArray(m.ids) ? m.ids : m.id ? [m.id] : [];
         for (const x of ids) { const t = sessions.get(x); if (t) t.tag = cleanTag(m.tag); }
@@ -1333,6 +1490,7 @@ function start() {
       try { createSession({ ...x, resume: true }); } catch (e) { console.error(`Could not restore ${x.name}: ${e.message}`); }
     }
     restoring = false;
+    todosCheckSessions();
     asSessionUser('clean');
     saveState();
     server.once('error', reject);

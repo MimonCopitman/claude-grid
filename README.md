@@ -99,6 +99,7 @@ Switch between the two views with ⌘↩. You can also click ⤢ on a frame or d
 | ⌘⇧U | Show all hidden sessions |
 | ⌘⇧D | Mark all as done |
 | ⌘⇧S | Snooze the current session (remind me later) |
+| ⌘⇧O | Todos (opens on the current session's todos) |
 | ⇧↩ or ⌥↩ | New line inside the Claude prompt |
 | ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
 | ⌘, | Themes & text size |
@@ -157,6 +158,28 @@ notifying you, and at the time you picked you get a **reminder** and it lights u
 - The reminder is a sound and a message in Claude Grid, and a notification on your iPhone/iPad when notifications
   (🔔) are on. A snooze survives quitting and reopening Claude Grid, and it's the same on every device.
 - If the Mac that runs the session is asleep or offline at that time, the hub still sends the reminder.
+
+## Todos: so you don't forget (☑)
+
+A place to write down what still has to be done, with or without a session.
+
+- **Open it**: **☑ Todos** in the top bar, ☑ on a session's header, or ⌘⇧O. On the iPhone: ☑ at the top of the
+  Sessions screen, or **⋯ → Todos for this session**.
+- **Add**: type and press ↩ (on the iPhone/iPad: **Add**). Choose **No session**, or attach it to a session.
+- **Attached to a session**: the session shows ☑ with the number of open todos, and when it is your turn there,
+  the first one is offered as the next prompt: **☑ Next …** at the top right of the terminal. Click it and the text
+  is typed into the prompt and the todo is ticked off; **you press ↩** to send it, so you can still change it.
+  **+2** shows the others, **✕** means "not now" (it comes back after the next turn).
+- **In the list**: tick the box when it's done, click the text to change it, **Use ▸** types it into its session,
+  **⋯** attaches it to a session, moves it to another one, detaches or deletes it. Finished todos stay under
+  **Done** until you delete them.
+- **When a session is closed, its todos stay.** They move to **No session** and say where they came from:
+  the session's name, its folder, and when it was closed.
+- **Where they are kept**: on the computer they belong to, like sessions. A todo attached to a session is kept by
+  the computer that runs that session; one without a session by the computer you added it on (on the hub page or
+  the iPhone/iPad: the hub). So **This Mac** shows this Mac's todos, and the hub shows everybody's. If a Mac is
+  asleep, the hub still shows its todos and remembers your changes until the Mac is back.
+- Todos of hidden sessions are hidden too (only a count), and a todo is never part of a notification.
 
 ## Sessions and conversation IDs
 

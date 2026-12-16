@@ -661,3 +661,84 @@ body.touch:not(.phone).kb-open #grid { margin-top: var(--top-pad); }
 #writebox .wb-foot button { flex: 1; min-height: 44px; font-size: 16px; border-radius: 12px; }
 #writebox .wb-resize { position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; cursor: nwse-resize; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 56%, transparent 56%, transparent 66%, var(--muted) 66%, var(--muted) 72%, transparent 72%); opacity: .7; }
+
+/* ---------- ☑ todos ---------- */
+/* count on the Todos buttons */
+.tcount { display: inline-block; min-width: 17px; height: 17px; line-height: 17px; padding: 0 5px; margin-left: 5px; border-radius: 9px;
+  background: var(--seg-on); color: var(--text); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
+.tcount[hidden] { display: none; }
+#home-todos { position: relative; margin-right: 10px; }
+#home-todos .tcount { position: absolute; top: -4px; right: -6px; margin: 0; background: #c96442; color: #fff; }
+/* ☑ on a frame's header: always there when the session has todos, otherwise on hover (like 💤) */
+.fhead .fbtns button.ftodo { display: none; opacity: .6; }
+.frame.has-todos .fbtns button.ftodo, .fhead:hover .fbtns button.ftodo, body.touch .fbtns button.ftodo { display: inline-block; }
+.frame.has-todos .fbtns button.ftodo, .fhead .fbtns button.ftodo:hover { opacity: 1; }
+.ftodo .n { margin-left: 3px; font-variant-numeric: tabular-nums; }
+.ftodo .n:empty { display: none; }
+/* the next todo, offered as the next prompt: a small pill over the top right corner of the terminal.
+   It lies over the terminal (never resizes it) and takes clicks only on itself. */
+.fprop { position: absolute; top: 34px; right: 16px; z-index: 5; display: flex; align-items: stretch; max-width: min(72%, 460px);
+  background: var(--panel); border: 1px solid var(--done); border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.28); overflow: hidden; font-size: 12px; }
+.fprop[hidden] { display: none; }
+.fprop button { border: 0; border-radius: 0; background: transparent; height: 26px; padding: 0 9px; color: var(--text); white-space: nowrap; }
+.fprop button:hover { background: var(--btn-hover); }
+.fprop .fp-use { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; text-align: left; }
+.fprop .fp-l { flex: none; color: var(--done-text); font-weight: 600; }
+.fprop .fp-t { overflow: hidden; text-overflow: ellipsis; }
+.fprop .fp-more, .fprop .fp-x { flex: none; color: var(--muted); border-left: 1px solid var(--line); }
+.fprop .fp-more[hidden] { display: none; }
+body.touch .fprop { top: 42px; font-size: 14px; max-width: calc(100% - 24px); right: 10px; }
+body.touch .fprop button { height: 38px; padding: 0 12px; }
+body.phone .fprop, body.touch:not(.phone).kb-open .fprop { top: 8px; }
+
+/* the Todos panel */
+dialog.todos { width: 560px; max-width: calc(100vw - 24px); max-height: min(760px, calc(100dvh - 40px)); padding: 16px 18px; }
+dialog.todos[open] { display: flex; flex-direction: column; }
+.td-head { display: flex; align-items: center; justify-content: space-between; flex: none; margin-bottom: 12px; }
+.td-head h3 { margin: 0; }
+.td-head button { border: 0; background: transparent; color: var(--muted); width: 30px; height: 30px; padding: 0; font-size: 14px; }
+.td-head button:hover { background: var(--btn-hover); color: var(--text); }
+.td-add { flex: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.td-add textarea, .td-list textarea.tedit { display: block; width: 100%; padding: 8px 10px; font: inherit; line-height: 1.4; color: var(--text);
+  background: var(--input-bg); border: 1px solid var(--line); border-radius: 7px; resize: none; }
+.td-add textarea { min-height: 36px; max-height: 160px; }
+.td-add .td-row { display: flex; gap: 8px; align-items: center; }
+dialog.todos .td-row select { flex: 1; min-width: 0; width: auto; margin: 0; }
+.td-add .td-row button { flex: none; height: 32px; padding: 0 16px; }
+.td-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px 2px; overscroll-behavior: contain; }
+.tsec { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 14px 2px 5px; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.tsec { cursor: pointer; }
+button.tsec:hover { color: var(--text); background: transparent; }
+.tgroup { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel2); }
+.trow { display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 10px; }
+.trow + .trow { border-top: 1px solid var(--line); }
+.trow .tchk { flex: none; width: 20px; height: 20px; margin-top: 1px; padding: 0; border-radius: 5px; border: 1.5px solid var(--muted); background: transparent;
+  color: #fff; font-size: 13px; line-height: 1; font-weight: 700; }
+.trow .tchk:hover { border-color: var(--done); background: var(--done-soft); }
+.trow.done .tchk { background: var(--done); border-color: var(--done); }
+.tbody { flex: 1; min-width: 0; }
+.ttext { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; cursor: text; border-radius: 4px; }
+.ttext:hover { background: var(--hover); }
+.trow.done .ttext { color: var(--muted); text-decoration: line-through; }
+.tfrom { margin-top: 2px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.tfrom[hidden] { display: none; }
+.trow .tuse, .trow .tmore { flex: none; height: 24px; padding: 0 8px; font-size: 12px; background: transparent; border-color: transparent; color: var(--muted); white-space: nowrap; }
+.trow .tuse { color: var(--done-text); border-color: color-mix(in srgb, var(--done) 45%, transparent); }
+.trow .tuse[hidden] { display: none; }
+.trow .tuse:hover, .trow .tmore:hover { background: var(--btn-hover); color: var(--text); }
+.tnote { margin: 8px 2px 0; font-size: 12px; color: var(--muted); }
+.tnote.tempty { padding: 26px 12px; text-align: center; font-size: 13px; }
+.tdone { margin-top: 16px; }
+.tdone summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 2px 8px; }
+.tdone .tclear { margin-top: 8px; font-size: 12px; color: var(--muted); background: transparent; }
+.tdone .tclear:hover { color: var(--text); background: var(--btn-hover); }
+/* touch: bigger targets, 16px text in fields (smaller makes iOS zoom in) */
+body.touch .td-add textarea, body.touch .td-list textarea.tedit { font-size: 16px; padding: 10px 11px; }
+body.touch .td-add .td-row button { height: 42px; }
+body.touch .ttext { font-size: 16px; }
+body.touch .trow { padding: 11px 6px 11px 12px; gap: 12px; }
+body.touch .trow .tchk { width: 26px; height: 26px; font-size: 15px; }
+body.touch .trow .tuse, body.touch .trow .tmore { height: 36px; min-width: 40px; font-size: 14px; }
+body.touch .td-head button { width: 40px; height: 40px; font-size: 16px; }
+body.phone dialog.todos { max-height: calc(100dvh - var(--top-pad, 0px) - var(--kb, 0px) - 12px); }

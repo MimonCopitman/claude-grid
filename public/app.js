@@ -22,6 +22,7 @@
       '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> tag</span>',
       '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>H</kbd> hide · <kbd>U</kbd> show all</span>',
       '<span><kbd>⌘</kbd><kbd>T</kbd> new session</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> todos</span>',
       '<span>Drag a header to move · drag the gaps to resize</span>',
       '<span><kbd>⇧</kbd><kbd>↩</kbd> new line</span>',
     ].join('');
@@ -97,6 +98,13 @@
   const frames = new Map(); // id -> frame
   let order = [];
   let ws = null;
+  // ☑ todos (see "todos" further down). Declared up here: the first layout() already draws with them.
+  let todos = [];        // every todo this page may show (the server's 'todos' message)
+  let todoCtx = null;    // the session the Todos panel was opened for: its todos first, new ones attach to it
+  const todoDlg = document.getElementById('todo-dialog');
+  const todoForm = document.getElementById('todo-form');
+  const todoBox = document.getElementById('todo-list');
+  const sessionTodos = (id) => todos.filter((t) => t.sessionId === id && !t.done);
   let focusedId = null;   // terminal with keyboard focus
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
   const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -180,6 +188,7 @@
       else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); writeOut(f, m.data); } }
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
       else if (m.t === 'snooze') onSnooze(m);
+      else if (m.t === 'todos') onTodos(m.list);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
     };
@@ -226,6 +235,7 @@
     for (const id of [...hiddenIds]) if (!frames.has(id)) hiddenIds.delete(id);
     renderAttention();
     renderTagBar();
+    paintTodos();
     if (!currentId || !frames.has(currentId) || !isVisible(currentId)) currentId = shownIds()[0] || null;
     if (created && pendingFocusNew) {
       pendingFocusNew = false;
@@ -245,6 +255,7 @@
         <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fname"></span><span class="fcwd"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
+          <button data-act="todos" class="ftodo" title="Todos for this session">☑<span class="n"></span></button>
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">✓ Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">💤</button>
           <button data-act="rename" title="Rename (or double-click the name)">✎</button>
@@ -255,6 +266,7 @@
         </span>
       </div>
       <div class="fterm"></div>
+      <div class="fprop" hidden><button type="button" class="fp-use"><span class="fp-l">☑ Next</span><span class="fp-t"></span></button><button type="button" class="fp-more" title="All todos for this session"></button><button type="button" class="fp-x" title="Not now" aria-label="Not now">✕</button></div>
       <div class="drop-hint"></div>`;
     grid.appendChild(el);
 
@@ -301,12 +313,20 @@
     el.querySelector('.fbtns').addEventListener('click', (e) => {
       const act = e.target.closest('button')?.dataset.act;
       if (act === 'ack') send({ t: 'ack', id: s.id });
+      if (act === 'todos') showTodos(s.id);
       if (act === 'snooze') snoozeSheet(s.id);
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
       if (act === 'hide') hideSession(s.id);
       if (act === 'view') { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
       if (act === 'restart' && ask(`Restart "${f.meta.name}"? The Claude conversation will be resumed.`)) send({ t: 'restart', id: s.id });
       if (act === 'close' && ask(`Close "${f.meta.name}"? This ends the terminal.`)) send({ t: 'close', id: s.id });
+    });
+    // ☑ the next todo of this session, offered as the next prompt (see paintFrameTodos)
+    el.querySelector('.fprop').addEventListener('click', (e) => {
+      if (e.target.closest('.fp-x')) { f.propOff = true; paintFrameTodos(f); if (!isTouch) term.focus(); return; }
+      if (e.target.closest('.fp-more')) return showTodos(s.id);
+      const next = sessionTodos(s.id)[0];
+      if (next) useTodo(next);
     });
     el.querySelector('.fhead').addEventListener('click', (e) => { if (!e.target.closest('button')) term.focus(); });
     el.querySelector('.fhead').addEventListener('dblclick', (e) => {
@@ -364,8 +384,9 @@
     layout();
     renderAttention();
     renderTagBar();
+    paintTodos(); // a hidden session's todos are hidden with it
   }
-  const hideSession = (id) => id && setHidden(() => hiddenIds.add(id));
+  const hideSession =(id) => id && setHidden(() => hiddenIds.add(id));
   const showSession = (id) => setHidden(() => {
     hiddenIds.delete(id);
     const f = frames.get(id); if (f) { hiddenTags.delete(tagKey(f.meta.tag)); hiddenMachines.delete(f.meta.machineKey || 'local'); } // showing one also shows its groups
@@ -1261,6 +1282,8 @@
     f.meta.message = message;
     f.meta.since = since || Date.now();
     f.el.className = f.el.className.replace(/\bs-\w+/g, '').replace(/\s+/g, ' ').trim() + ` s-${shownStatus(f)}`;
+    if (status === 'working' && prev !== 'working') f.propOff = false; // a new turn: its next todo is offered again afterwards
+    paintFrameTodos(f);
     renderMsg(f);
     renderAttention();
     renderTabs();
@@ -1431,7 +1454,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1445,6 +1468,7 @@
     else if (e.code === 'KeyR') { const f = frames.get(view === 'focus' ? currentId : focusedId); if (f) startRename(f, f.el.querySelector('.fname')); }
     else if (e.code === 'KeyH') hideSession(currentSessionId());
     else if (e.code === 'KeyS') snoozeSheet(currentSessionId());
+    else if (e.code === 'KeyO') (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId()));
     else if (e.code === 'KeyU') showAll();
     else if (e.code === 'KeyT') { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); }
     else if (e.code === 'ArrowRight') (e.altKey ? moveCurrent(1) : step(1));
@@ -1830,6 +1854,7 @@
       done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
       allDone: markAllDone,
       snooze: () => snoozeSheet(currentSessionId()),
+      todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
       theme: () => setTheme(arg),
       tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
       hide: () => hideSession(currentSessionId()),
@@ -2093,7 +2118,8 @@
     c.querySelector('.cmsg').textContent = (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status);
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
-    meta.appendChild(document.createTextNode([f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
+    const nTodo = sessionTodos(f.id).length;
+    meta.appendChild(document.createTextNode([nTodo ? `☑ ${nTodo}` : '', f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
     c.onclick = (e) => {
       if (e.target.closest('.cack')) return markDone(f.id);
       if (e.target.closest('.cmore')) return sessionActions(f.id);
@@ -2203,6 +2229,7 @@
     sheet(f.meta.name, [
       f.meta.status === 'done' && !snoozed(f) && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
       { icon: '💤', label: snoozed(f) ? 'Snoozed' : 'Snooze — remind me later', right: snoozed(f) ? `until ${clock(f.meta.snoozeUntil)}` : '', run: () => snoozeSheet(id) },
+      { icon: '☑', label: 'Todos for this session', right: sessionTodos(id).length ? String(sessionTodos(id).length) : '', run: () => showTodos(id) },
       (() => { // 🌐 the Chrome Claude uses on this session's Mac
         const key = isHub ? f.meta.machineKey : 'local', m = chromeMachines().find((x) => x.key === key);
         return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
@@ -2310,6 +2337,8 @@
   document.getElementById('nav-done').onclick = () => markDone(currentId);
   document.getElementById('nav-snooze').onclick = () => snoozeSheet(currentId);
   document.getElementById('home-settings').onclick = settingsSheet;
+  document.getElementById('home-todos').onclick = () => showTodos(null);
+  document.getElementById('btn-todos').onclick = () => showTodos(null);
   document.getElementById('home-new').onclick = () => openNew();
   // tapping outside a dialog closes it on touch screens (there's no Esc key)
   if (isTouch) document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => {
@@ -2317,6 +2346,207 @@
     const r = d.getBoundingClientRect();
     if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) d.close();
   }));
+
+  // ---------------- ☑ todos ----------------
+  // Things not to forget. A todo can be attached to a session: it then shows on that session (☑ in its
+  // header) and, when it is your turn there, its first todo is offered as the next prompt (.fprop: a tap
+  // types it into the prompt and ticks it off; you press ↩). A todo without a session is just a note.
+  // The list lives on the machines (see server.js); this page only shows it and sends changes.
+  // Todos of hidden sessions and hidden computers stay out of sight too (screen sharing).
+  let todoDoneOpen = false, todoEscAt = 0;
+  const todoFrame = (t) => (t.sessionId ? frames.get(t.sessionId) : null);
+  const todoHidden = (t) => hiddenMachines.has(t.machineKey || 'local') || (!!todoFrame(t) && !isVisible(t.sessionId));
+  const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const sendTodo = (o) => { if (ws && ws.readyState === 1) { send({ t: 'todo', ...o }); return true; } toast('Not connected right now: try again in a moment', true); return false; };
+
+  function onTodos(list) {
+    const had = new Set(todos.map((t) => t.id));
+    todos = Array.isArray(list) ? list : [];
+    // a todo newly attached to a session is offered there, even after "not now" this turn
+    for (const t of todos) if (!had.has(t.id) && !t.done) { const f = todoFrame(t); if (f) f.propOff = false; }
+    paintTodos();
+  }
+  function paintTodos() { // everything that shows todos
+    const n = todos.filter((t) => !t.done && !todoHidden(t)).length;
+    for (const el of document.querySelectorAll('#btn-todos .tcount, #home-todos .tcount')) { el.hidden = !n; el.textContent = n; }
+    for (const f of frames.values()) paintFrameTodos(f);
+    if (todoDlg.open) renderTodoList();
+    renderShell();
+  }
+  function paintFrameTodos(f) {
+    const open = sessionTodos(f.id);
+    f.el.classList.toggle('has-todos', open.length > 0);
+    f.el.querySelector('.ftodo .n').textContent = open.length || '';
+    const p = f.el.querySelector('.fprop');
+    // offered only while Claude waits for your next prompt (not during a question or a permission prompt)
+    const show = open.length > 0 && !f.propOff && ['done', 'seen', 'idle'].includes(f.meta.status) && !snoozed(f) && !f.meta.offline;
+    p.hidden = !show;
+    if (!show) return;
+    p.querySelector('.fp-t').textContent = oneLine(open[0].text);
+    p.querySelector('.fp-use').title = `Type this todo into the prompt and tick it off. You press ↩ to send.\n\n${open[0].text}`;
+    const more = p.querySelector('.fp-more');
+    more.hidden = open.length < 2;
+    more.textContent = `+${open.length - 1}`;
+  }
+  // "use as the next prompt": typed into that session's prompt like a paste, never sent by itself
+  function useTodo(t) {
+    const f = todoFrame(t);
+    if (!f || f.meta.offline || f.meta.status === 'exited') return toast('That session is not running right now', true);
+    // Claude is showing a question or a permission prompt there: typed text could answer it (a digit picks an option)
+    if (f.meta.status === 'needs' && !ask(`Claude is asking something in "${isVisible(f.id) ? f.meta.name : 'that session'}" right now. Typing the todo there could answer its question. Type it anyway?`)) return;
+    if (!sendTodo({ op: 'set', id: t.id, done: true })) return;
+    if (todoDlg.open) todoDlg.close();
+    if (currentSessionId() !== f.id || atHome) openSession(f.id);
+    pasteText(f, t.text);
+    if (!isTouch) f.term.focus();
+    toast('In the prompt: press ↩ to send it. The todo is ticked off.');
+  }
+
+  function showTodos(id) {
+    todoCtx = id && frames.has(id) && isVisible(id) ? id : null;
+    todoBox.querySelector('textarea.tedit')?.remove(); // an edit left open last time
+    fillTodoSessions(todoCtx || '');
+    renderTodoList();
+    if (!todoDlg.open) todoDlg.showModal();
+    if (!isTouch) todoForm.elements.text.focus(); // touch: no surprise keyboard
+  }
+  const sessionLabel = (f) => `${f.meta.name}${machines.length > 1 && f.meta.machine ? ` · 💻 ${f.meta.machine}` : ''}`;
+  function fillTodoSessions(want) {
+    const sel = todoForm.elements.sid, was = want === undefined ? sel.value : want;
+    sel.innerHTML = '';
+    const opt = (v, label) => { const o = document.createElement('option'); o.value = v; o.textContent = label; sel.appendChild(o); };
+    opt('', 'No session');
+    for (const id of shownIds()) opt(id, `→ ${sessionLabel(frames.get(id))}`);
+    sel.value = frames.has(was) && isVisible(was) ? was : '';
+  }
+  const growTodoInput = () => { const ta = todoForm.elements.text; ta.style.height = 'auto'; ta.style.height = `${Math.min(160, ta.scrollHeight + 2)}px`; };
+  todoForm.elements.text.addEventListener('input', growTodoInput);
+  todoForm.elements.text.addEventListener('keydown', (e) => { // Enter adds (⇧↩ = new line); on touch keyboards Enter is a new line and "Add" adds
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isTouch) { e.preventDefault(); todoForm.requestSubmit(); }
+  });
+  todoForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ta = todoForm.elements.text, text = ta.value.trim();
+    if (!text) return ta.focus();
+    if (!sendTodo({ op: 'add', text, sessionId: todoForm.elements.sid.value || null })) return;
+    ta.value = ''; growTodoInput();
+    if (!isTouch) ta.focus();
+  });
+  // Esc while editing a todo ends the edit, not the whole panel
+  todoDlg.addEventListener('cancel', (e) => { if (Date.now() - todoEscAt < 400 || todoBox.querySelector('textarea.tedit')) e.preventDefault(); });
+
+  function renderTodoList() {
+    if (todoBox.querySelector('textarea.tedit')) return; // typing in a todo: don't redraw under the cursor
+    fillTodoSessions();
+    todoBox.innerHTML = '';
+    const shown = todos.filter((t) => !todoHidden(t));
+    const open = shown.filter((t) => !t.done), done = shown.filter((t) => t.done).sort((a, b) => b.doneAt - a.doneAt);
+    const hiddenN = todos.filter((t) => !t.done).length - open.length;
+    const note = (cls, txt) => { const p = document.createElement('p'); p.className = cls; p.textContent = txt; todoBox.appendChild(p); return p; };
+    const group = (title, list, go, emptyText) => {
+      if (!list.length && !emptyText) return;
+      const h = document.createElement(go ? 'button' : 'div');
+      h.className = 'tsec'; h.textContent = title;
+      if (go) { h.type = 'button'; h.title = 'Go to this session'; h.onclick = go; }
+      todoBox.appendChild(h);
+      if (!list.length) return note('tnote', emptyText);
+      const g = document.createElement('div'); g.className = 'tgroup';
+      list.forEach((t) => g.appendChild(todoRow(t)));
+      todoBox.appendChild(g);
+    };
+    const goTo = (id) => () => { todoDlg.close(); openSession(id); };
+    const rest = new Set(open);
+    const take = (fn) => { const l = [...rest].filter(fn); l.forEach((t) => rest.delete(t)); return l; };
+    const ctx = todoCtx && frames.get(todoCtx);
+    if (ctx) group(sessionLabel(ctx), take((t) => t.sessionId === todoCtx), goTo(todoCtx), 'Nothing for this session yet. Add one above: it is offered here as the next prompt.');
+    group('No session', take((t) => !t.sessionId));
+    for (const id of order) if (frames.has(id)) group(sessionLabel(frames.get(id)), take((t) => t.sessionId === id), goTo(id));
+    // attached to a session of a computer that is not connected right now
+    const away = new Map();
+    for (const t of rest) { const k = `${t.from?.name || 'A session'} · 💻 ${t.machine || 'another computer'}`; if (!away.has(k)) away.set(k, []); away.get(k).push(t); }
+    for (const [k, l] of away) group(`${k} (not connected right now)`, l);
+    if (!open.length && !ctx) note('tnote tempty', 'Nothing to remember yet. Write a todo above. Attach it to a session and it is offered there as the next prompt.');
+    if (hiddenN) note('tnote', `🙈 ${hiddenN} more in hidden sessions`); // no names: safe while sharing your screen
+    if (done.length) {
+      const d = document.createElement('details');
+      d.className = 'tdone'; d.open = todoDoneOpen;
+      const sm = document.createElement('summary'); sm.textContent = `Done (${done.length})`; d.appendChild(sm);
+      d.addEventListener('toggle', () => { todoDoneOpen = d.open; });
+      const g = document.createElement('div'); g.className = 'tgroup';
+      done.forEach((t) => g.appendChild(todoRow(t)));
+      const clr = document.createElement('button'); clr.type = 'button'; clr.className = 'tclear'; clr.textContent = 'Delete all finished';
+      clr.onclick = () => { if (ask(`Delete ${done.length} finished todo${done.length === 1 ? '' : 's'}?`)) sendTodo({ op: 'del', ids: done.map((t) => t.id) }); };
+      d.append(g, clr);
+      todoBox.appendChild(d);
+    }
+  }
+  function todoRow(t) {
+    const f = todoFrame(t);
+    const r = document.createElement('div');
+    r.className = `trow${t.done ? ' done' : ''}`;
+    r.innerHTML = '<button type="button" class="tchk"></button><div class="tbody"><div class="ttext" title="Click to edit"></div><div class="tfrom"></div></div>'
+      + '<button type="button" class="tuse" title="Type it into that session\'s prompt and tick it off. You press ↩ to send.">Use ▸</button>'
+      + '<button type="button" class="tmore" aria-label="More" title="More">⋯</button>';
+    const chk = r.querySelector('.tchk');
+    chk.textContent = t.done ? '✓' : '';
+    chk.title = t.done ? 'Not done yet' : 'Mark as done';
+    chk.setAttribute('aria-label', chk.title);
+    chk.onclick = () => sendTodo({ op: 'set', id: t.id, done: !t.done });
+    const tx = r.querySelector('.ttext');
+    tx.textContent = t.text;
+    tx.onclick = () => editTodo(t, tx);
+    // where it came from: a closed session's name and folder; the computer, when it isn't this one
+    const from = [];
+    if (!t.sessionId && t.from) from.push(`from ${t.from.name || 'a session'}`, shortPath(t.from.cwd), t.from.closed ? `session closed ${ago(t.from.closed)}` : '');
+    if (t.done && f) from.push(`in ${f.meta.name}`);
+    if (!f && (t.machineKey || 'local') !== 'local') from.push(`💻 ${t.machine || 'another computer'}${t.offline ? ' (offline: changes reach it when it is back)' : ''}`);
+    const fr = r.querySelector('.tfrom');
+    fr.textContent = from.filter(Boolean).join(' · ');
+    fr.hidden = !fr.textContent;
+    const use = r.querySelector('.tuse');
+    use.hidden = !(f && !t.done && !f.meta.offline && f.meta.status !== 'exited');
+    use.onclick = () => useTodo(t);
+    r.querySelector('.tmore').onclick = () => todoActions(t);
+    return r;
+  }
+  function editTodo(t, el) {
+    if (todoBox.querySelector('textarea.tedit')) return;
+    const ta = document.createElement('textarea');
+    ta.className = 'tedit'; ta.maxLength = 2000; ta.value = t.text;
+    ta.rows = clamp(t.text.split('\n').length + Math.floor(t.text.length / 60), 2, 8);
+    el.replaceWith(ta);
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    let over = false;
+    const finish = (save) => {
+      if (over) return;
+      over = true;
+      const v = ta.value.trim();
+      ta.remove(); // first, so the list may redraw
+      if (save && v && v !== t.text) sendTodo({ op: 'set', id: t.id, text: v });
+      renderTodoList();
+    };
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isTouch) { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); todoEscAt = Date.now(); finish(false); }
+    });
+    ta.addEventListener('blur', () => finish(true));
+  }
+  function todoActions(t) {
+    const f = todoFrame(t);
+    sheet(oneLine(t.text).slice(0, 70), [
+      f && !t.done && { icon: '▸', label: `Use as the next prompt in ${f.meta.name}`, run: () => useTodo(t) },
+      { icon: '📎', label: t.sessionId ? 'Move to another session…' : 'Attach to a session…', run: () => todoAttach(t) },
+      t.sessionId && { icon: '⤫', label: 'Detach from its session', run: () => sendTodo({ op: 'set', id: t.id, sessionId: null }) },
+      { icon: t.done ? '↺' : '✓', label: t.done ? 'Not done yet' : 'Mark as done', run: () => sendTodo({ op: 'set', id: t.id, done: !t.done }) },
+      { icon: '✕', label: 'Delete', danger: true, run: () => sendTodo({ op: 'del', ids: [t.id] }) },
+    ], f ? `attached to ${f.meta.name}` : 'no session');
+  }
+  function todoAttach(t) {
+    const list = shownIds().filter((id) => id !== t.sessionId).map((id) => frames.get(id));
+    if (!list.length) return toast('There is no other session to attach it to', true);
+    sheet('Attach to…', list.map((f) => ({ icon: '→', label: f.meta.name, right: machines.length > 1 ? f.meta.machine || '' : '', run: () => sendTodo({ op: 'set', id: t.id, sessionId: f.id }) })),
+      'It is offered there as the next prompt');
+  }
 
   // ---------------- helpers ----------------
   function ask(q) { return native?.confirm ? native.confirm(q) : confirm(q); }
