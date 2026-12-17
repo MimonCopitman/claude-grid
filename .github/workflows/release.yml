@@ -1,0 +1,61 @@
+# Builds the Mac app and publishes it as a GitHub Release when a version tag is pushed (git push origin v2.0.42).
+# Macs running Claude Grid find the new release by themselves and update (electron/updater.js); a hub's
+# "Update server" button installs the same release (server-update.sh). Nothing is published from main.
+#
+# The app is not signed with an Apple Developer ID: it gets an ad-hoc signature, so the first open needs
+# "Open Anyway" (System Settings → Privacy & Security). Later updates are downloaded by the app and open normally.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write   # to create the release
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: The tag must match package.json
+        run: |
+          V=$(node -p "require('./package.json').version")
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $V"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Build (one app for Apple Silicon and Intel)
+        run: npx electron-builder --mac dir --universal --publish never
+
+      - name: Sign (ad-hoc), zip and disk image
+        run: |
+          APP="dist/mac-universal/Claude Grid.app"
+          [ -d "$APP" ] || { echo "::error::app not found"; ls dist; exit 1; }
+          chmod +x "$APP/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/"*/spawn-helper
+          # one consistent ad-hoc signature for the whole app (a half-signed app is "damaged" on Apple Silicon)
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p out
+          # the zip is what the app downloads to update itself; the dmg is the first download
+          ditto -c -k --keepParent "$APP" "out/Claude-Grid-$V-mac.zip"
+          shasum -a 256 "out/Claude-Grid-$V-mac.zip" | awk '{print $1}' > "out/Claude-Grid-$V-mac.zip.sha256"
+          mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Claude Grid" -srcfolder dmg -ov -format UDZO "out/Claude-Grid-$V.dmg"
+          ls -la out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the notes: the version's commit message, without the co-author lines
+          git log -1 --pretty=%B "$GITHUB_REF_NAME" | grep -v '^Co-Authored-By:' > notes.txt
+          gh release create "$GITHUB_REF_NAME" out/* --title "Claude Grid $V" --notes-file notes.txt

@@ -1,7 +1,7 @@
 {
   "name": "claude-grid",
   "productName": "Claude Grid",
-  "version": "2.0.41",
+  "version": "2.0.42",
   "license": "MIT",
   "private": true,
   "description": "One window with all your Claude Code terminals, highlighted when they need you",
@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server.js",
     "app": "electron .",
-    "build:mac": "electron-builder --mac --dir"
+    "build:mac": "electron-builder --mac --dir",
+    "build:release": "electron-builder --mac dir --universal"
   },
   "engines": {
     "node": ">=18"
@@ -39,6 +40,7 @@
       "files.js",
       "macbrowser.js",
       "todos.js",
+      "updates.js",
       "public/**",
       "electron/**",
       "build/icon.png",
@@ -54,7 +56,11 @@
       "identity": null,
       "extendInfo": {
         "NSHighResolutionCapable": true
-      }
+      },
+      "x64ArchFiles": "**/node_modules/node-pty/prebuilds/**"
     }
+  },
+  "updates": {
+    "repo": "MimonCopitman/claude-grid"
   }
 }

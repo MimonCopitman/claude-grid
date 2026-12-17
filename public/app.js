@@ -15,6 +15,7 @@
     document.getElementById('keys').innerHTML = [
       '<span><kbd>⌘</kbd><kbd>J</kbd> next that needs you</span>',
       '<span><kbd>⌘</kbd><kbd>↩</kbd> grid ⇄ focus</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>J</kbd> ⚡ turbo</span>',
       '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>[</kbd><kbd>]</kbd> or two-finger swipe: switch</span>',
       '<span><kbd>⌘</kbd><kbd>1</kbd>–<kbd>9</kbd> go to session</span>',
       '<span><kbd>⌘</kbd><kbd>D</kbd> mark done</span>',
@@ -104,6 +105,10 @@
   const todoDlg = document.getElementById('todo-dialog');
   const todoForm = document.getElementById('todo-form');
   const todoBox = document.getElementById('todo-list');
+  // ⚡ turbo state (see "⚡ turbo"). Declared up here: the first layout() already paints it.
+  let turboAuto = localStorage.getItem('cg-turbo-auto') !== 'off';
+  let turboClear = false, turboLeft = null, turboTimer = null, viewBeforeTurbo = 'focus';
+  const turboClearEl = document.getElementById('turbo-clear');
   const sessionTodos = (id) => todos.filter((t) => t.sessionId === id && !t.done);
   let focusedId = null;   // terminal with keyboard focus
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
@@ -112,9 +117,12 @@
   // Opened from the home screen (full-screen web app): see --top-pad in style.css
   if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.body.classList.add('standalone');
   // iPad/phone: start in Focus mode (one terminal) unless you chose otherwise
-  let view = (localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid')) === 'focus' ? 'focus' : 'grid';
+  const savedView = localStorage.getItem('cg-view') || (isTouch ? 'focus' : 'grid');
+  let view = savedView === 'focus' || savedView === 'turbo' ? 'focus' : 'grid';
+  // ⚡ Turbo = Focus that shows only the sessions waiting for you (see "⚡ turbo" further down); view stays 'focus'
+  let turbo = savedView === 'turbo';
   const isPhone = () => isTouch && Math.min(screen.width, screen.height) < 600; // phones: always Focus
-  if (isPhone()) { view = 'focus'; document.body.classList.add('phone', 'at-home'); }
+  if (isPhone()) { view = 'focus'; turbo = false; document.body.classList.add('phone', 'at-home'); } // a phone opens on its list
   let soundOn = localStorage.getItem('cg-sound') !== 'off';
 
   const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
@@ -177,9 +185,10 @@
           if (!uiVersion) uiVersion = m.version;
           else if (m.version !== uiVersion) { location.reload(); return; }
         }
+        if (m.versions) macVersions = m.versions;
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
-        if (isHub) setupPush();
+        if (isHub) { setupPush(); if (!hubUpdTimer) pollHubUpdate(); }
         if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => openSession(id), 50); } }
       }
       else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
@@ -358,6 +367,7 @@
   let hiddenTags = loadSet('cg-hidden-tags');
   let hiddenMachines = loadSet('cg-hidden-machines');
   let machines = []; // [[key, name]]
+  let macVersions = {}; // hub only: machine key → that Mac's Claude Grid version ('' = older than 2.0.42)
   let hiddenIds = loadSet('cg-hidden-ids');
   const saveHidden = () => {
     localStorage.setItem('cg-hidden-tags', JSON.stringify([...hiddenTags]));
@@ -374,6 +384,12 @@
   const allTags = () => {
     const seen = new Map();
     for (const id of order) { const t = frames.get(id)?.meta.tag; if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
+    return [...seen.values()];
+  };
+  // tags of sessions and of todos (a tag can be used only on todos): for the tag bar and suggestions
+  const everyTag = () => {
+    const seen = new Map(allTags().map((t) => [t.toLowerCase(), t]));
+    for (const t of todos) if (t.tag && !seen.has(t.tag.toLowerCase())) seen.set(t.tag.toLowerCase(), t.tag);
     return [...seen.values()];
   };
   function setHidden(fn) { fn(); saveHidden(); afterVisibilityChange(); }
@@ -394,7 +410,7 @@
   const toggleTag = (key) => setHidden(() => (hiddenTags.has(key) ? hiddenTags.delete(key) : hiddenTags.add(key)));
   function onlyTag(key) { // show only this tag (handy right before sharing your screen)
     setHidden(() => {
-      hiddenTags = new Set([NO_TAG, ...allTags().map(tagKey)].filter((k) => k !== key));
+      hiddenTags = new Set([NO_TAG, ...everyTag().map(tagKey)].filter((k) => k !== key));
       for (const id of [...hiddenIds]) if (tagKey(frames.get(id)?.meta.tag) === key) hiddenIds.delete(id);
     });
   }
@@ -884,7 +900,7 @@
   function renderTagBar() {
     const bar = document.getElementById('tagbar');
     const list = document.getElementById('taglist');
-    const tags = allTags();
+    const tags = everyTag();
     const hiddenCount = order.filter((id) => !isVisible(id)).length;
     document.getElementById('tag-list').innerHTML = tags.map((t) => `<option value="${esc(t)}">`).join('');
     const show = tags.length > 0 || hiddenCount > 0 || machines.length > 1;
@@ -906,14 +922,15 @@
       const sep = document.createElement('span'); sep.className = 'tagsep'; list.appendChild(sep);
     }
     const entries = tags.map((t) => [t, tagKey(t)]);
-    const untagged = order.filter((id) => !frames.get(id)?.meta.tag).length;
-    if (tags.length && untagged) entries.push(['no tag', NO_TAG]);
+    const untagged = order.filter((id) => !frames.get(id)?.meta.tag).length + todos.filter((t) => !t.done && !todoTag(t)).length;
+    if (tags.length && (untagged || hiddenTags.has(NO_TAG))) entries.push(['no tag', NO_TAG]);
     for (const [label, key] of entries) {
       const n = order.filter((id) => tagKey(frames.get(id)?.meta.tag) === key).length;
+      const nTodo = todos.filter((t) => !t.done && tagKey(todoTag(t)) === key).length;
       const c = document.createElement('button');
       c.className = 'tagchip' + (hiddenTags.has(key) ? ' off' : '');
       c.style.setProperty('--tagc', key === NO_TAG ? 'var(--muted)' : tagColor(label));
-      c.innerHTML = `<i></i><span></span><em>${n}</em>`;
+      c.innerHTML = `<i></i><span></span><em>${n || !nTodo ? n : `☑ ${nTodo}`}</em>`; // a tag used only on todos: count those
       c.querySelector('span').textContent = label;
       c.title = hiddenTags.has(key)
         ? `"${label}" is hidden — click to show`
@@ -1019,8 +1036,11 @@
     for (const m of list) {
       const row = document.createElement('div');
       row.className = 'mrow';
-      row.innerHTML = `<b></b><span class="${m.online ? 'ok' : 'off'}">${m.online ? `online · ${m.sessions} sessions` : 'offline'}</span><button>Remove</button>`;
+      row.innerHTML = `<b></b><span class="${m.online ? 'ok' : 'off'}">${m.online ? `online · ${m.sessions} sessions` : 'offline'}</span><span class="mver"></span><button>Remove</button>`;
       row.querySelector('b').textContent = `💻 ${m.name}`;
+      const mv = row.querySelector('.mver');
+      if (m.online && macBehind(m)) { mv.textContent = `⬆ on ${m.version || 'an older version'} — update it`; mv.title = 'Open Claude Grid on that Mac: Claude Grid → Check for Updates…'; mv.classList.add('behind'); }
+      else mv.textContent = m.version ? `v${m.version}` : '';
       row.querySelector('button').onclick = async () => {
         if (!ask(`Remove "${m.name}"? It will be disconnected and its pairing code stops working.`)) return;
         await fetch(`/api/machines?key=${encodeURIComponent(m.key)}`, { method: 'DELETE' });
@@ -1152,24 +1172,30 @@
     document.body.classList.toggle('view-focus', view === 'focus');
     applyShell();
     tabsBar.hidden = view !== 'focus';
-    document.querySelectorAll('#view-switch button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    document.querySelectorAll('#view-switch button').forEach((b) => b.classList.toggle('on', b.dataset.view === (turbo ? 'turbo' : view)));
     reconcileRows();
     renderRows();
+    grid.appendChild(turboClearEl); // ⚡ "All clear" lies over the terminals (they keep their size)
     for (const f of frames.values()) f.el.classList.toggle('current', f.id === currentId);
     shown.forEach((id, i) => { frames.get(id).el.querySelector('.num').textContent = i < 9 ? String(i + 1) : ''; });
     renderTabs();
+    paintTurbo();
     renderShell();
-    if (isPhone() && !atHome && !currentId) goHome(); // the last session closed or was hidden
+    if (isPhone() && !atHome && !currentId && !turbo) goHome(); // the last session closed or was hidden
     requestAnimationFrame(() => frames.forEach(refit));
   }
 
   function setView(v) {
-    if (isPhone()) v = 'focus';
-    view = v;
-    localStorage.setItem('cg-view', v);
+    const wasTurbo = turbo;
+    turbo = v === 'turbo';
+    if (turbo && !wasTurbo) viewBeforeTurbo = view;
+    view = isPhone() || v !== 'grid' ? 'focus' : 'grid';
+    localStorage.setItem('cg-view', turbo ? 'turbo' : view);
+    turboLeft = null; turboClear = false; clearTimeout(turboTimer);
     layout();
+    if (turbo && !wasTurbo) turboEnter();
     const f = frames.get(view === 'focus' ? currentId : (focusedId || currentId));
-    if (f) { if (!isTouch) f.term.focus(); f.el.scrollIntoView({ block: 'nearest' }); }
+    if (f && !turboClear) { if (!isTouch) f.term.focus(); f.el.scrollIntoView({ block: 'nearest' }); }
   }
 
   function setFocused(id) {
@@ -1182,6 +1208,7 @@
   function focusFrame(id, dir) {
     const f = frames.get(id);
     if (!f) return;
+    if (turbo) { turboLeft = null; if (turboClear) { turboClear = false; paintTurbo(); } }
     if (!isVisible(id)) { showSession(id); }
     if (view === 'focus' && currentId !== id) {
       const vis = shownIds();
@@ -1211,7 +1238,7 @@
   }
 
   function step(d) {
-    const vis = shownIds();
+    const vis = turbo ? turboStrip() : shownIds();
     if (!vis.length) return;
     const base = view === 'focus' ? currentId : (focusedId || currentId);
     const i = Math.max(0, vis.indexOf(base));
@@ -1225,10 +1252,10 @@
     if (tabDrag) return;                                 // …or while dragging a tab
     tablist.innerHTML = '';
     let prevTag = null;
-    shownIds().forEach((id, i) => {
+    (turbo ? turboStrip() : shownIds()).forEach((id, i) => {
       const f = frames.get(id);
       const tg = f.meta.tag || '';
-      if (allTags().length && tagKey(tg) !== prevTag) { // small label where a tag group starts
+      if (!turbo && allTags().length && tagKey(tg) !== prevTag) { // small label where a tag group starts
         const g = document.createElement('span');
         g.className = 'tabgroup';
         g.textContent = tg || 'no tag';
@@ -1239,15 +1266,15 @@
       const t = document.createElement('div');
       t.className = `tab s-${shownStatus(f)}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
       if (tg) t.style.setProperty('--tagc', tagColor(tg));
-      t.draggable = true;
-      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? '<span class="zz">💤</span>' : ''}<span class="nm"></span>` +
+      t.draggable = !turbo; // the queue's order is by urgency, not yours
+      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? '<span class="zz">💤</span>' : ''}${f.reminded && isWaiting(f) ? '<span class="zz" title="Back from a snooze">⏰</span>' : ''}<span class="nm"></span>` +
         (f.meta.status === 'done' && !snoozed(f) ? '<span class="tack" title="Mark as done">✓</span>' : '');
       t.querySelector('.nm').textContent = f.meta.name;
       t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
       t.querySelector('.tack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(id); });
       t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? '💤 snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${f.meta.message || STATUS_LABEL[f.meta.status] || ''}`;
       t.onclick = () => focusFrame(id);
-      makeTabDraggable(t, id);
+      if (!turbo) makeTabDraggable(t, id);
       tablist.appendChild(t);
       if (id === currentId) requestAnimationFrame(() => t.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
     });
@@ -1296,6 +1323,8 @@
     f.meta.snoozeUntil = m.until || 0;
     updateStatus(f.id, f.meta.status, f.meta.message, f.meta.since, true);
     if (!m.due) return;
+    f.reminded = true; // ⏰ in Turbo, until it is answered
+    turboCheck();
     toast(isVisible(f.id) ? `⏰ Reminder: ${f.meta.name}` : '⏰ Reminder: a hidden session'); // hidden → no name (screen sharing)
     alertUser(f, f.meta.status, true);
   }
@@ -1360,6 +1389,7 @@
     const needs = allWaiting.filter((f) => f.meta.status === 'needs').length;
     document.title = needs ? `(${needs}) Claude Grid — needs you` : allWaiting.length ? `(${allWaiting.length}) Claude Grid` : 'Claude Grid';
     native?.setBadge(needs ? String(needs) : allWaiting.length ? '•' : '');
+    turboCheck();
     renderShell();
   }
   setInterval(renderAttention, 30000);
@@ -1454,7 +1484,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1462,6 +1492,7 @@
   function handleShortcut(e) {
     if (!isShortcut(e)) return false;
     if (e.code === 'Space') nextNeeding();
+    else if (e.code === 'KeyJ') toggleTurbo();
     else if (e.code === 'KeyF' || e.code === 'KeyM') toggleView();
     else if (e.code === 'KeyN') openNew();
     else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
@@ -1482,7 +1513,7 @@
     if (view === 'grid' && focusedId) currentId = focusedId;
     setView(view === 'focus' ? 'grid' : 'focus');
   }
-  function goTo(i) { const vis = shownIds(); if (vis[i]) focusFrame(vis[i]); }
+  function goTo(i) { const vis = turbo ? turboStrip() : shownIds(); if (vis[i]) focusFrame(vis[i]); }
   function nextNeeding() {
     const all = shownIds().map((id) => frames.get(id));
     const list = all.filter((f) => f.meta.status === 'needs' && isWaiting(f)).concat(all.filter((f) => f.meta.status === 'done' && isWaiting(f)));
@@ -1848,7 +1879,7 @@
   // menu actions from the Mac app
   native?.onAction((name, arg) => {
     const actions = {
-      new: openNew, next: () => step(1), prev: () => step(-1), needing: nextNeeding,
+      new: openNew, next: () => step(1), prev: () => step(-1), needing: nextNeeding, turbo: toggleTurbo,
       grid: () => setView('grid'), focus: () => { if (focusedId) currentId = focusedId; setView('focus'); },
       toggleView, goTo: () => goTo(arg), resetSizes: resetSizes,
       done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
@@ -1881,7 +1912,7 @@
   applyTheme();
 
   document.querySelectorAll('#view-switch button').forEach((b) => (b.onclick = () => {
-    if (b.dataset.view === 'focus' && focusedId) currentId = focusedId;
+    if (b.dataset.view === 'focus' && focusedId && view === 'grid') currentId = focusedId;
     setView(b.dataset.view);
   }));
   function resetSizes() { rows = defaultRows(shownIds()); saveRows(); rowsSig = ''; layout(); }
@@ -2069,6 +2100,7 @@
 
   function goHome() {
     if (!isPhone()) return;
+    if (turbo) setView('focus'); // ‹ Sessions = out of Turbo
     atHome = true;
     document.body.classList.add('at-home');
     document.activeElement?.blur(); // the keyboard goes away with the terminal
@@ -2089,10 +2121,10 @@
     if (!isPhone()) return;
     const f = frames.get(currentId);
     const st = f ? shownStatus(f) : '';
-    document.getElementById('navbar').className = st ? `s-${st}` : '';
-    document.getElementById('nav-name').textContent = f ? f.meta.name : '';
-    const vis = shownIds();
-    const pos = f && vis.length > 1 ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
+    document.getElementById('navbar').className = (st ? `s-${st}` : '') + (turbo ? ' turbo' : '');
+    document.getElementById('nav-name').textContent = turbo && turboClear ? '⚡ All clear' : f ? `${turbo ? '⚡ ' : ''}${f.meta.name}` : '';
+    const vis = turbo ? turboStrip() : shownIds();
+    const pos = f && vis.length > 1 && vis.includes(f.id) ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
     document.getElementById('nav-status').textContent = f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status) + pos : '';
     document.getElementById('nav-done').hidden = st !== 'done';
     document.getElementById('nav-snooze').hidden = !f || !(isWaiting(f) || snoozed(f));
@@ -2152,6 +2184,10 @@
       group('Your turn', done);
       group('💤 Snoozed', asleep);
       group(needs.length || done.length || asleep.length ? 'Other sessions' : '', vis.filter((f) => !isWaiting(f) && !snoozed(f)));
+    } else if (turbo) { // iPad sidebar in ⚡ Turbo: only what waits for you, in the queue's order
+      const q = turboStrip().map((id) => frames.get(id));
+      group('', q);
+      if (!q.length) homeList.insertAdjacentHTML('beforeend', '<p class="home-calm">⚡ All clear — nothing needs you</p>');
     } else group('', vis); // iPad sidebar: stable order, like the tabs
     const hiddenN = order.length - vis.length;
     if (hiddenN) {
@@ -2353,9 +2389,22 @@
   // types it into the prompt and ticks it off; you press ↩). A todo without a session is just a note.
   // The list lives on the machines (see server.js); this page only shows it and sends changes.
   // Todos of hidden sessions and hidden computers stay out of sight too (screen sharing).
-  let todoDoneOpen = false, todoEscAt = 0;
+  let todoDoneOpen = false, todoEscAt = 0, lastTodoTags = '';
+  // the Todos panel's tag filter: '' = all, else a tagKey (NO_TAG = todos without a tag); kept per device
+  let todoFilter = localStorage.getItem('cg-todo-filter') || '';
+  const setTodoFilter = (k) => { todoFilter = k; if (k) localStorage.setItem('cg-todo-filter', k); else localStorage.removeItem('cg-todo-filter'); };
+  const todoFilterEl = document.getElementById('todo-filter');
+  // an older Mac (before 2.0.42) drops a todo's tag: say so instead of losing it quietly
+  const oldMacFor = (key) => !!key && key !== 'local' && macVersions[key] === '';
+  function warnOldMacTag(key, tag) {
+    if (tag && oldMacFor(key)) toast(`That Mac runs an older Claude Grid and will drop the tag. Update it to keep tags on its todos.`, true);
+  }
+  const keyOfSession = (id) => (id && frames.get(id)?.meta.machineKey) || 'local';
   const todoFrame = (t) => (t.sessionId ? frames.get(t.sessionId) : null);
-  const todoHidden = (t) => hiddenMachines.has(t.machineKey || 'local') || (!!todoFrame(t) && !isVisible(t.sessionId));
+  // a todo's tag: its own, or (a todo from before tags existed) its session's
+  function todoTag(t) { return t.tag || (t.sessionId && frames.get(t.sessionId)?.meta.tag) || ''; } // (no consts: the tag bar calls it early)
+  const todoHidden = (t) => hiddenMachines.has(t.machineKey || 'local') || (!!todoFrame(t) && !isVisible(t.sessionId))
+    || hiddenTags.has(tagKey(todoTag(t))); // hiding a tag hides its todos too (screen sharing)
   const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
   const sendTodo = (o) => { if (ws && ws.readyState === 1) { send({ t: 'todo', ...o }); return true; } toast('Not connected right now: try again in a moment', true); return false; };
 
@@ -2364,6 +2413,8 @@
     todos = Array.isArray(list) ? list : [];
     // a todo newly attached to a session is offered there, even after "not now" this turn
     for (const t of todos) if (!had.has(t.id) && !t.done) { const f = todoFrame(t); if (f) f.propOff = false; }
+    const tagsNow = everyTag().join('\n');
+    if (tagsNow !== lastTodoTags) { lastTodoTags = tagsNow; renderTagBar(); } // a new/removed tag used only on todos
     paintTodos();
   }
   function paintTodos() { // everything that shows todos
@@ -2405,7 +2456,9 @@
   function showTodos(id) {
     todoCtx = id && frames.has(id) && isVisible(id) ? id : null;
     todoBox.querySelector('textarea.tedit')?.remove(); // an edit left open last time
+    if (todoCtx) setTodoFilter(frames.get(todoCtx).meta.tag ? tagKey(frames.get(todoCtx).meta.tag) : ''); // opened from a session: its tag
     fillTodoSessions(todoCtx || '');
+    prefillTodoTag();
     renderTodoList();
     if (!todoDlg.open) todoDlg.showModal();
     if (!isTouch) todoForm.elements.text.focus(); // touch: no surprise keyboard
@@ -2419,6 +2472,13 @@
     for (const id of shownIds()) opt(id, `→ ${sessionLabel(frames.get(id))}`);
     sel.value = frames.has(was) && isVisible(was) ? was : '';
   }
+  // the new todo's tag: the chosen session's tag, or (no session) the tag being filtered on
+  function prefillTodoTag() {
+    const sid = todoForm.elements.sid.value, f = sid && frames.get(sid);
+    const byFilter = todoFilter && todoFilter !== NO_TAG ? everyTag().find((t) => tagKey(t) === todoFilter) || '' : '';
+    todoForm.elements.tag.value = f ? f.meta.tag || '' : byFilter;
+  }
+  todoForm.elements.sid.addEventListener('change', prefillTodoTag);
   const growTodoInput = () => { const ta = todoForm.elements.text; ta.style.height = 'auto'; ta.style.height = `${Math.min(160, ta.scrollHeight + 2)}px`; };
   todoForm.elements.text.addEventListener('input', growTodoInput);
   todoForm.elements.text.addEventListener('keydown', (e) => { // Enter adds (⇧↩ = new line); on touch keyboards Enter is a new line and "Add" adds
@@ -2428,7 +2488,9 @@
     e.preventDefault();
     const ta = todoForm.elements.text, text = ta.value.trim();
     if (!text) return ta.focus();
-    if (!sendTodo({ op: 'add', text, sessionId: todoForm.elements.sid.value || null })) return;
+    const sid = todoForm.elements.sid.value || null, tag = todoForm.elements.tag.value.replace(/\s+/g, ' ').trim();
+    if (!sendTodo({ op: 'add', text, sessionId: sid, tag })) return;
+    warnOldMacTag(sid ? keyOfSession(sid) : 'local', tag);
     ta.value = ''; growTodoInput();
     if (!isTouch) ta.focus();
   });
@@ -2439,9 +2501,12 @@
     if (todoBox.querySelector('textarea.tedit')) return; // typing in a todo: don't redraw under the cursor
     fillTodoSessions();
     todoBox.innerHTML = '';
-    const shown = todos.filter((t) => !todoHidden(t));
+    const visible = todos.filter((t) => !todoHidden(t));
+    renderTodoFilter(visible.filter((t) => !t.done));
+    const shown = todoFilter ? visible.filter((t) => tagKey(todoTag(t)) === todoFilter) : visible;
     const open = shown.filter((t) => !t.done), done = shown.filter((t) => t.done).sort((a, b) => b.doneAt - a.doneAt);
-    const hiddenN = todos.filter((t) => !t.done).length - open.length;
+    const hiddenN = todos.filter((t) => !t.done).length - visible.filter((t) => !t.done).length;
+    const filteredOut = visible.filter((t) => !t.done).length - open.length;
     const note = (cls, txt) => { const p = document.createElement('p'); p.className = cls; p.textContent = txt; todoBox.appendChild(p); return p; };
     const group = (title, list, go, emptyText) => {
       if (!list.length && !emptyText) return;
@@ -2465,7 +2530,8 @@
     const away = new Map();
     for (const t of rest) { const k = `${t.from?.name || 'A session'} · 💻 ${t.machine || 'another computer'}`; if (!away.has(k)) away.set(k, []); away.get(k).push(t); }
     for (const [k, l] of away) group(`${k} (not connected right now)`, l);
-    if (!open.length && !ctx) note('tnote tempty', 'Nothing to remember yet. Write a todo above. Attach it to a session and it is offered there as the next prompt.');
+    if (!open.length && !ctx && !filteredOut) note('tnote tempty', 'Nothing to remember yet. Write a todo above. Attach it to a session and it is offered there as the next prompt.');
+    if (filteredOut) note('tnote', `${filteredOut} more with other tags · tap “All” to see them`);
     if (hiddenN) note('tnote', `🙈 ${hiddenN} more in hidden sessions`); // no names: safe while sharing your screen
     if (done.length) {
       const d = document.createElement('details');
@@ -2480,11 +2546,34 @@
       todoBox.appendChild(d);
     }
   }
+  // chips above the list: All · each tag the visible open todos use · no tag
+  function renderTodoFilter(open) {
+    const tags = new Map();
+    for (const t of open) { const tg = todoTag(t); if (!tags.has(tagKey(tg))) tags.set(tagKey(tg), tg); }
+    const hasTagged = [...tags.keys()].some((k) => k !== NO_TAG);
+    if (todoFilter && !tags.has(todoFilter)) setTodoFilter(''); // that tag is gone (or hidden): show all
+    todoFilterEl.innerHTML = '';
+    todoFilterEl.hidden = !hasTagged;
+    if (!hasTagged) return;
+    const chip = (key, label) => {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'tagchip tfilt' + (todoFilter === key ? ' on' : '');
+      c.style.setProperty('--tagc', key === '' ? 'transparent' : key === NO_TAG ? 'var(--muted)' : tagColor(label));
+      c.innerHTML = `${key ? '<i></i>' : ''}<span></span><em>${open.filter((t) => !key || tagKey(todoTag(t)) === key).length}</em>`;
+      c.querySelector('span').textContent = label;
+      c.onclick = () => { setTodoFilter(key); if (!todoForm.elements.sid.value) prefillTodoTag(); renderTodoList(); };
+      todoFilterEl.appendChild(c);
+    };
+    chip('', 'All');
+    for (const [k, tg] of [...tags].filter(([k]) => k !== NO_TAG).sort((a, b) => a[1].localeCompare(b[1]))) chip(k, tg);
+    if (tags.has(NO_TAG)) chip(NO_TAG, 'no tag');
+  }
   function todoRow(t) {
     const f = todoFrame(t);
     const r = document.createElement('div');
     r.className = `trow${t.done ? ' done' : ''}`;
-    r.innerHTML = '<button type="button" class="tchk"></button><div class="tbody"><div class="ttext" title="Click to edit"></div><div class="tfrom"></div></div>'
+    r.innerHTML = '<button type="button" class="tchk"></button><div class="tbody"><div class="ttext" title="Click to edit"></div><div class="tfrom"><span class="ttag"></span><span class="tfrom-t"></span></div></div>'
       + '<button type="button" class="tuse" title="Type it into that session\'s prompt and tick it off. You press ↩ to send.">Use ▸</button>'
       + '<button type="button" class="tmore" aria-label="More" title="More">⋯</button>';
     const chk = r.querySelector('.tchk');
@@ -2500,8 +2589,9 @@
     if (!t.sessionId && t.from) from.push(`from ${t.from.name || 'a session'}`, shortPath(t.from.cwd), t.from.closed ? `session closed ${ago(t.from.closed)}` : '');
     if (t.done && f) from.push(`in ${f.meta.name}`);
     if (!f && (t.machineKey || 'local') !== 'local') from.push(`💻 ${t.machine || 'another computer'}${t.offline ? ' (offline: changes reach it when it is back)' : ''}`);
-    const fr = r.querySelector('.tfrom');
-    fr.textContent = from.filter(Boolean).join(' · ');
+    const fr = r.querySelector('.tfrom'), tg = todoTag(t), tt = r.querySelector('.ttag');
+    fr.querySelector('.tfrom-t').textContent = from.filter(Boolean).join(' · ');
+    if (tg) { tt.textContent = tg; tt.style.setProperty('--tagc', tagColor(tg)); tt.title = 'Tag — click to change'; tt.onclick = () => todoTagSheet(t); } else tt.remove();
     fr.hidden = !fr.textContent;
     const use = r.querySelector('.tuse');
     use.hidden = !(f && !t.done && !f.meta.offline && f.meta.status !== 'exited');
@@ -2535,6 +2625,7 @@
     const f = todoFrame(t);
     sheet(oneLine(t.text).slice(0, 70), [
       f && !t.done && { icon: '▸', label: `Use as the next prompt in ${f.meta.name}`, run: () => useTodo(t) },
+      { icon: '🏷', label: 'Tag…', right: todoTag(t), run: () => todoTagSheet(t) },
       { icon: '📎', label: t.sessionId ? 'Move to another session…' : 'Attach to a session…', run: () => todoAttach(t) },
       t.sessionId && { icon: '⤫', label: 'Detach from its session', run: () => sendTodo({ op: 'set', id: t.id, sessionId: null }) },
       { icon: t.done ? '↺' : '✓', label: t.done ? 'Not done yet' : 'Mark as done', run: () => sendTodo({ op: 'set', id: t.id, done: !t.done }) },
@@ -2544,9 +2635,188 @@
   function todoAttach(t) {
     const list = shownIds().filter((id) => id !== t.sessionId).map((id) => frames.get(id));
     if (!list.length) return toast('There is no other session to attach it to', true);
-    sheet('Attach to…', list.map((f) => ({ icon: '→', label: f.meta.name, right: machines.length > 1 ? f.meta.machine || '' : '', run: () => sendTodo({ op: 'set', id: t.id, sessionId: f.id }) })),
-      'It is offered there as the next prompt');
+    const tg = todoTag(t);
+    // the tag never changes by itself: a todo from before tags keeps the tag it showed (its old session's)
+    sheet('Attach to…', list.map((f) => ({ icon: '→', label: f.meta.name, right: machines.length > 1 ? f.meta.machine || '' : '', run: () => {
+      if (sendTodo({ op: 'set', id: t.id, sessionId: f.id, ...(tg && !t.tag ? { tag: tg } : {}) })) warnOldMacTag(keyOfSession(f.id), tg);
+    } })),
+      tg ? `It is offered there as the next prompt. The tag stays “${tg}” (change it in ⋯ → Tag).` : 'It is offered there as the next prompt');
   }
+  async function todoTagSheet(t) {
+    const v = await sheetInput('Todo tag', todoTag(t), { list: 'tag-list', placeholder: 'e.g. work, personal', note: 'The same tags as sessions. Leave empty for no tag.' });
+    if (v === null) return;
+    const tag = v.replace(/\s+/g, ' ').trim();
+    if (tag === todoTag(t) && tag === (t.tag || '')) return;
+    if (sendTodo({ op: 'set', id: t.id, tag })) warnOldMacTag(t.machineKey || 'local', tag);
+  }
+
+  // ---------------- ⚡ turbo ----------------
+  // Focus that shows only what is waiting for you (orange "needs you" first, then green "your turn", oldest first;
+  // a session back from a snooze is green again and gets ⏰). When the session on screen stops waiting (you answered,
+  // sent a prompt, marked it done, snoozed it) Turbo moves on to the next one after 1 s — never while you are typing,
+  // and a new orange never takes the screen away from one you are answering. ✋ Manual: you move on yourself.
+  // A session you open yourself stays, even when it isn't waiting. Nothing left: "All clear", over the terminals.
+  function turboIds() {
+    return shownIds().map((id) => frames.get(id)).filter(isWaiting)
+      .sort((a, b) => (a.meta.status === b.meta.status ? a.meta.since - b.meta.since : a.meta.status === 'needs' ? -1 : 1))
+      .map((f) => f.id);
+  }
+  // the strip: the queue, plus the session on screen if it isn't waiting (you answered it / opened it yourself)
+  function turboStrip() {
+    const ids = turboIds();
+    if (!turboClear && currentId && frames.has(currentId) && isVisible(currentId) && !ids.includes(currentId)) ids.unshift(currentId);
+    return ids;
+  }
+  function turboGo(id) { turboClear = false; turboLeft = null; focusFrame(id); if (isPhone()) openSession(id); }
+  function showTurboClear() {
+    if (turboClear) return;
+    turboClear = true;
+    const a = document.activeElement; // keys must not go to a terminal hidden under "All clear"
+    if (a && a.classList.contains('xterm-helper-textarea')) a.blur();
+    renderTabs(); paintTurbo(); renderShell();
+  }
+  function turboEnter() {
+    const cur = currentId && frames.get(currentId), ids = turboIds();
+    if (cur && isVisible(cur.id) && isWaiting(cur)) return paintTurbo();
+    if (ids.length) turboGo(ids[0]); else showTurboClear();
+  }
+  // after every status change (via renderAttention)
+  function turboCheck() {
+    const now = Date.now();
+    for (const f of frames.values()) {
+      const w = isWaiting(f) && isVisible(f.id);
+      if (turbo && f.turboW && !w && f.id === currentId && !turboClear) turboLeft = { id: f.id, at: now }; // just answered
+      if (!isWaiting(f) && f.meta.status !== 'done') f.reminded = false;
+      f.turboW = w;
+    }
+    if (!turbo) return;
+    const ids = turboIds(), cur = currentId && frames.get(currentId);
+    const curOk = cur && isVisible(cur.id);
+    if (curOk && isWaiting(cur)) { turboLeft = null; return paintTurbo(); }
+    if (turboClear) return ids.length ? turboGo(ids[0]) : paintTurbo(); // something new: straight in
+    if (curOk && !(turboLeft && turboLeft.id === cur.id)) return paintTurbo(); // opened by you: it stays
+    if (curOk && !turboAuto && ids.length) return paintTurbo(); // ✋ manual
+    const left = turboLeft ? turboLeft.at : 0;
+    const wait = Math.max(left + 1000 - now, lastUserInput + 2500 - now); // see it worked; and not while typing
+    clearTimeout(turboTimer);
+    if (curOk && wait > 0) { turboTimer = setTimeout(turboCheck, wait + 20); return paintTurbo(); }
+    turboLeft = null;
+    if (ids.length) turboGo(ids[0]); else showTurboClear();
+  }
+  function paintTurbo() {
+    document.body.classList.toggle('turbo', turbo);
+    const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && isWaiting(f));
+    const n = allWaiting.filter((f) => isVisible(f.id)).length, hiddenN = allWaiting.length - n;
+    const cnt = document.querySelector('#view-switch .vcount');
+    if (cnt) { cnt.textContent = n || ''; cnt.hidden = !n; cnt.classList.toggle('urgent', allWaiting.some((f) => f.meta.status === 'needs' && isVisible(f.id))); }
+    document.getElementById('home-turbo').classList.toggle('has', n > 0);
+    document.querySelector('#home-turbo .tcount').textContent = n || '';
+    document.querySelector('#home-turbo .tcount').hidden = !n;
+    turboClearEl.hidden = !(turbo && turboClear);
+    turboClearEl.querySelector('.tc-hidden').textContent = hiddenN ? `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting` : ''; // no names (screen sharing)
+    if (!turbo) return;
+    const info = document.getElementById('turbo-info');
+    info.textContent = n ? `⚡ ${n} waiting` : '⚡ All clear';
+    info.title = hiddenN ? `${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting too` : '';
+    const auto = document.getElementById('turbo-auto');
+    auto.textContent = turboAuto ? '⏩ Auto' : '✋ Manual';
+    auto.classList.toggle('on', turboAuto);
+    auto.title = turboAuto ? 'Auto: after you answer, the next session comes by itself (click for manual)' : 'Manual: you move on yourself (› or ⌘J) — click for auto';
+  }
+  function toggleTurbo() {
+    if (turbo) return setView(isPhone() ? 'focus' : viewBeforeTurbo || 'focus');
+    if (isPhone()) { atHome = false; document.body.classList.remove('at-home'); }
+    setView('turbo');
+  }
+  document.getElementById('turbo-auto').onclick = () => {
+    turboAuto = !turboAuto;
+    localStorage.setItem('cg-turbo-auto', turboAuto ? 'on' : 'off');
+    paintTurbo();
+    turboCheck();
+  };
+  turboClearEl.querySelector('[data-v=grid]').onclick = () => setView('grid');
+  turboClearEl.querySelector('[data-v=focus]').onclick = () => setView('focus');
+  document.getElementById('home-turbo').onclick = toggleTurbo;
+
+  // ---------------- ⬆ updates ----------------
+  // Mac app: electron/updater.js downloads a new release by itself and tells us; we show
+  // "⬆ 2.0.43 is ready — Restart now · Later · What's new". Later = it installs the next time you quit.
+  // Hub page: the server can't update itself from here, it asks a root helper (see /api/update in server.js).
+  const updBar = document.getElementById('update-bar');
+  const updLater = new Set(); // banners put away with "Later" on this page
+  let appUpd = null, hubUpd = null;
+  function whatsNew(title, notes, url) {
+    sheetEl.innerHTML = '<div class="sheet-title"><b></b><span></span></div><pre class="upd-notes"></pre>';
+    sheetEl.querySelector('b').textContent = title;
+    sheetEl.querySelector('.upd-notes').textContent = notes || 'No notes for this version.'; // text from GitHub: never as HTML
+    const g = document.createElement('div'); g.className = 'sheet-group';
+    if (url) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sheet-item'; b.innerHTML = '<span class="si-ic">↗</span><span class="si-l">Open on GitHub</span><span class="si-r"></span>'; b.onclick = () => { sheetEl.close(); openLink(url); }; g.appendChild(b); }
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'sheet-cancel'; x.textContent = 'Close'; x.onclick = () => sheetEl.close();
+    sheetEl.append(g, x);
+    sheetEl.dataset.opened = Date.now();
+    sheetEl.showModal();
+  }
+  function paintUpdates() {
+    updBar.innerHTML = '';
+    const row = (key, text, buttons) => {
+      if (updLater.has(key)) return;
+      const r = document.createElement('div'); r.className = 'upd-row';
+      const t = document.createElement('span'); t.className = 'upd-t'; t.textContent = text; r.appendChild(t);
+      for (const [label, fn, cls] of buttons) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls; b.onclick = fn; r.appendChild(b); }
+      updBar.appendChild(r);
+    };
+    const later = (key, msg) => () => { updLater.add(key); if (msg) toast(msg); paintUpdates(); };
+    if (appUpd && appUpd.status === 'ready') {
+      row(`app-${appUpd.version}`, `⬆ Claude Grid ${appUpd.version} is ready`, [
+        ['Restart now', () => native.update('restart'), 'primary'],
+        ['Later', later(`app-${appUpd.version}`, 'It installs by itself the next time you quit Claude Grid.')],
+        ['What’s new', () => whatsNew(`What’s new in ${appUpd.version}`, appUpd.notes, appUpd.url)],
+      ]);
+    } else if (appUpd && appUpd.status === 'available') { // automatic downloads are off
+      row(`app-${appUpd.version}`, `⬆ Claude Grid ${appUpd.version} is available`, [
+        ['Download', () => native.update('check'), 'primary'],
+        ['Later', later(`app-${appUpd.version}`)],
+        ['What’s new', () => whatsNew(`What’s new in ${appUpd.version}`, appUpd.notes, appUpd.url)],
+      ]);
+    }
+    if (hubUpd) {
+      const st = hubUpd.status || {}, lt = hubUpd.latest;
+      const running = st.state === 'running' && Date.now() - (Number(st.at) || 0) < 20 * 60e3;
+      if (running) row('hub-run', `⬆ Updating the server: ${st.message || 'working'}…`, []);
+      else if (st.state === 'failed' && Date.now() - (Number(st.at) || 0) < 3600e3) row(`hub-fail-${st.at}`, `⬆ The server update failed: ${st.message || ''}`, [['OK', later(`hub-fail-${st.at}`)]]);
+      else if (lt && lt.newer) {
+        row(`hub-${lt.version}`, `⬆ Server update ${lt.version} available`, [
+          ['Update server', updateServer, 'primary'],
+          ['Later', later(`hub-${lt.version}`)],
+          ['What’s new', () => whatsNew(`What’s new in ${lt.version}`, lt.notes, lt.url)],
+        ]);
+      }
+    }
+    updBar.hidden = !updBar.children.length;
+  }
+  async function updateServer() {
+    if (!ask('Update the server now? It restarts at the end: its sessions come back by themselves, and Claude is interrupted if it is in the middle of a task.')) return;
+    const r = await fetch('/api/update', { method: 'POST' }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) return toast(j.error || 'Could not start the update', true);
+    toast('Updating the server: this page reloads by itself when it is done.');
+    hubUpd = { ...hubUpd, status: { state: 'running', message: 'starting', at: Date.now() } };
+    paintUpdates();
+    pollHubUpdate(5000);
+  }
+  let hubUpdTimer = null;
+  async function pollHubUpdate(ms) {
+    clearTimeout(hubUpdTimer);
+    if (!isHub) return;
+    const r = await fetch('/api/update').catch(() => null);
+    if (r && r.ok) { hubUpd = await r.json().catch(() => null); paintUpdates(); }
+    const running = hubUpd?.status?.state === 'running';
+    hubUpdTimer = setTimeout(() => pollHubUpdate(running ? 5000 : 3600e3), ms || (running ? 5000 : 3600e3));
+  }
+  if (native?.onUpdate) { native.onUpdate((st) => { appUpd = st; paintUpdates(); }); native.update('state'); }
+  // an older Mac (on the hub): lacks newer features (todo tags…), and the hub says so
+  const verOlder = (a, b) => { const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); return false; };
+  function macBehind(m) { return isHub && uiVersion && (!m.version || verOlder(m.version, uiVersion)); }
 
   // ---------------- helpers ----------------
   function ask(q) { return native?.confirm ? native.confirm(q) : confirm(q); }

@@ -21,9 +21,10 @@
   <header id="topbar">
     <button id="btn-side" title="Sessions list" aria-label="Sessions list">☰</button>
     <div class="brand"><span class="logo">▦</span> Claude Grid</div>
-    <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one terminal (swipe to switch)">
+    <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one terminal (swipe to switch) · Turbo shows only what needs you, one after another">
       <button data-view="grid">▦ Grid</button>
       <button data-view="focus">▢ Focus</button>
+      <button data-view="turbo" title="⚡ Turbo: only the sessions that need you, one after another (⌘⇧J)">⚡ <span class="lbl">Turbo</span><span class="vcount" hidden></span></button>
     </div>
     <div id="attention"><span class="calm">All quiet — nothing needs you</span></div>
     <div class="seg theme-modes" id="theme-switch" title="Appearance">
@@ -54,8 +55,10 @@
 
   <nav id="tabs" hidden>
     <button class="nav" id="prev" title="Previous (Ctrl+Shift+←)">‹</button>
+    <span id="turbo-info" class="turbo-only"></span>
     <div id="tablist"></div>
     <button class="nav" id="next" title="Next (Ctrl+Shift+→)">›</button>
+    <button id="turbo-auto" class="turbo-only" type="button"></button>
   </nav>
 
   <!-- phone: the terminal screen's title bar (‹ Sessions · name/status · ⋯) -->
@@ -75,6 +78,7 @@
       <div class="home-bar">
         <button id="home-settings" class="round" aria-label="Settings" title="Settings">⚙︎</button>
         <span class="sp"></span>
+        <button id="home-turbo" class="pill" aria-label="Turbo: only what needs you" title="⚡ Turbo: only the sessions that need you, one after another">⚡ Turbo<span class="tcount" hidden></span></button>
         <button id="home-todos" class="round" aria-label="Todos" title="Todos">☑<span class="tcount" hidden></span></button>
         <button id="home-new" class="round primary" aria-label="New session" title="New session">＋</button>
       </div>
@@ -83,6 +87,8 @@
     </div>
     <div id="home-list"></div>
   </aside>
+  <!-- ⬆ "a new version is ready" (Mac app) / "server update available" (hub page) -->
+  <div id="update-bar" hidden></div>
   <div id="scrim" hidden></div>
   <dialog id="sheet" class="sheet"></dialog>
   <!-- ✍︎ Write: a floating box (not modal: the terminal stays visible and scrollable behind it) -->
@@ -104,15 +110,26 @@
       <textarea name="text" rows="1" maxlength="2000" autocomplete="off" placeholder="Add a todo…" aria-label="New todo"></textarea>
       <div class="td-row">
         <select name="sid" aria-label="Attach to a session" title="Attach it to a session: it is then offered there as the next prompt"></select>
+        <input name="tag" class="td-tag" list="tag-list" maxlength="24" autocomplete="off" spellcheck="false" placeholder="🏷 tag" aria-label="Tag" title="Tag: the same tags as sessions">
         <button type="submit" class="primary">Add</button>
       </div>
     </form>
+    <div id="todo-filter" class="td-filter" hidden></div>
     <div id="todo-list" class="td-list"></div>
   </dialog>
 
   <div id="empty" hidden>
     <p>No sessions yet.</p>
     <button class="primary" id="btn-new-empty">+ Start your first Claude session</button>
+  </div>
+
+  <!-- ⚡ Turbo with nothing waiting (moved into #grid by layout(), over the terminals) -->
+  <div id="turbo-clear" hidden>
+    <div class="tc-big">⚡</div>
+    <p class="tc-title">All clear — nothing needs you</p>
+    <p class="tc-sub">New ones show up here by themselves.</p>
+    <p class="tc-hidden"></p>
+    <div class="tc-btns"><button type="button" data-v="grid">▦ Grid</button><button type="button" data-v="focus">▢ Focus</button></div>
   </div>
 
   <div id="all-hidden" hidden>
@@ -258,6 +275,7 @@
   <footer id="keys">
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> next that needs you</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> grid ⇄ focus</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>J</kbd> ⚡ turbo</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>←</kbd><kbd>→</kbd> or two-finger swipe: switch</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd>–<kbd>9</kbd> go to frame</span>
     <span>Drag a header to move a frame · drag the gaps to resize</span>

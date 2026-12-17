@@ -43,29 +43,64 @@ Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=gri
 
 When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
 
+## Requirements
+
+**On a Mac (the app)**
+- macOS 12 Monterey or newer, Apple Silicon (M1 and later) or Intel.
+- **Claude Code**, installed and signed in: typing `claude` in Terminal must work.
+- Optional, for **🌐 Claude's Chrome**: Google Chrome, and Node.js 20 or newer (`brew install node`).
+- That's all for the downloaded app. Building it yourself from the source also needs Node.js 20+, Apple's
+  command-line tools (`xcode-select --install`) and, for `./update.sh`, git.
+
+**On a server (the hub, optional)**
+- Ubuntu 22.04 or 24.04 on an **x86 (amd64)** server, 4 GB RAM for one or two sessions, 8 GB for several with a browser.
+- Root access (ssh). A domain is optional (without one the hub uses `<ip>.sslip.io`).
+- Details: **SERVER-SETUP.md**.
+
+**iPhone / iPad**: Safari, connected to a hub. Nothing to install (it can be added to the Home Screen).
+
 ## Install (once)
 
-You need Node.js (`brew install node`) and Claude Code. Download the zip from GitHub (**Code → Download ZIP**, it's called `claude-grid-main.zip`), then run:
+1. Open the **Releases** page of this repository on GitHub and download **Claude-Grid-x.y.z.dmg** (the newest one).
+2. Open it and drag **Claude Grid** onto **Applications**.
+3. Open Claude Grid from Applications. The first time, macOS says it **can't check the app for malware**
+   (it isn't signed with a paid Apple developer account). Click **Done**, then open
+   **System Settings → Privacy & Security**, scroll down to *"Claude Grid" was blocked* and click **Open Anyway**
+   (then **Open** once more). This is needed only once: updates open without it.
+
+## Updates
+
+**The Mac app updates itself.** It checks for a new version when it starts and every 6 hours, downloads it in the
+background and shows **⬆ Claude Grid x.y.z is ready** at the bottom right:
+- **Restart now**: Claude Grid quits, the new version is put in place and opens again. Your sessions come back.
+  (If sessions are still working, it asks first, as with any quit.)
+- **Later**: it installs by itself the next time you quit Claude Grid (⌘Q).
+- **What's new**: what changed.
+
+**Claude Grid → Check for Updates…** checks right away. **Claude Grid → Download Updates Automatically** turns the
+automatic download off (it then only tells you that there is a new version).
+
+**The hub** shows **⬆ Server update x.y.z available → Update server** on its page (iPad too). It installs the new
+version, keeps your password, sessions and pairings, and restarts; the page reloads by itself. iPhones and iPads
+always use the hub's version, so they never need updating. The hub also tells you when a Mac is on an older
+version (**💻 Machines**): older Macs miss newer features, like tags on todos.
+
+Updates come only from this repository's published **Releases**, never from unfinished code.
+
+### Building from source (developers)
 
 ```bash
-unzip ~/Downloads/claude-grid-main.zip -d ~/dev/
-cd ~/dev/claude-grid-main
-./install-app.sh
+git clone <this repository> ~/dev/claude-grid && cd ~/dev/claude-grid
+./install-app.sh        # builds Claude Grid.app on this Mac and puts it in /Applications
 ```
 
-If you cloned the repository with git instead, run `./install-app.sh` in your clone's folder.
-
-This builds **Claude Grid.app** on your Mac, copies it to /Applications and opens it. You can then keep it in the Dock like any other app. Run `./install-app.sh` again whenever you get an updated version. Your sessions are kept.
-
-**Updating (git clone):** run `./update.sh` in the folder, or double-click **Update Claude Grid.command** in Finder.
-It gets the newest version (`git pull`), and if there is one, builds it, closes Claude Grid, installs it and opens it again.
-If Claude Grid asks "sessions are still working — Quit?", click **Quit**: every session comes back afterwards.
-You can run it from a terminal inside Claude Grid too: it then works in the background and shows a notification when done
-(progress: `~/Library/Logs/claude-grid-update.log`). Nothing new → it just says so. `./update.sh --force` reinstalls anyway.
+`./update.sh` (or double-click **Update Claude Grid.command**) gets the newest code with `git pull` and rebuilds.
+Run from a terminal inside Claude Grid it works in the background (progress: `~/Library/Logs/claude-grid-update.log`).
+A copy built this way still updates itself from Releases, like the downloaded one.
 
 The browser version still works if you prefer it: `./start.sh`.
 
-## Two views
+## Three views
 
 **Grid**: every session at once, as split panes.
 - Drag the **gap** between two frames to resize them. Double-click a gap to make the frames equal.
@@ -80,7 +115,20 @@ The browser version still works if you prefer it: `./start.sh`.
 - Click a tab to jump to it.
 - **Reorder tabs** like browser tabs: drag a tab, and an orange line shows where it will land. You can also press **⌘⇧←** or **⌘⇧→** to move the current tab left or right. The grid uses the same order: the frames keep their sizes, and the sessions fill them in the new order.
 
-Switch between the two views with ⌘↩. You can also click ⤢ on a frame or double-click its header.
+**⚡ Turbo**: only the sessions that **need you**, one after another.
+- It shows orange ("needs you") sessions first, then green ("your turn"), the one waiting longest first. Sessions back
+  from a 💤 snooze are in it too, marked ⏰. Working, idle, done and snoozed sessions are left out.
+- **Answer the one on screen and the next one comes by itself**, one second later. It never switches while you are
+  typing, and a new orange session never takes the screen away from the one you are answering: it waits in the strip.
+- The strip at the top lists everything waiting (click one to jump to it). **⏩ Auto / ✋ Manual**: in Manual you move on
+  yourself (›, ⌘J or a swipe).
+- Nothing left: **All clear**. New ones appear by themselves.
+- Turbo follows the tag bar: hide a tag (or ⌥-click to show only one) and Turbo shows only the rest. Hidden sessions
+  only appear as a count.
+- Open it with **⚡ Turbo** in the top bar (it shows how many are waiting) or **⌘⇧J**. On the iPhone: **⚡ Turbo** on the
+  Sessions screen; **‹ Sessions** ends it. On the iPad the sidebar then lists only what is waiting.
+
+Switch between Grid and Focus with ⌘↩. You can also click ⤢ on a frame or double-click its header.
 
 ## Shortcuts (Mac app)
 
@@ -88,6 +136,7 @@ Switch between the two views with ⌘↩. You can also click ⤢ on a frame or d
 |---|---|
 | ⌘J | Jump to the next session that needs you |
 | ⌘↩ | Grid ⇄ Focus |
+| ⌘⇧J | ⚡ Turbo on / off (only what needs you) |
 | ⌘⇧[ / ⌘⇧] | Previous / next session |
 | ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
 | ⌘1 … ⌘9 | Go to session 1–9 |
@@ -173,6 +222,11 @@ A place to write down what still has to be done, with or without a session.
 - **In the list**: tick the box when it's done, click the text to change it, **Use ▸** types it into its session,
   **⋯** attaches it to a session, moves it to another one, detaches or deletes it. Finished todos stay under
   **Done** until you delete them.
+- **Tags**: a todo can have a tag, the same tags as sessions (same colors). When you add a todo, the tag is filled in
+  with its session's tag; change it there, or later with **⋯ → Tag**. The chips at the top of the list
+  (**All · work · personal · no tag**) show only one tag's todos; opening Todos from a session picks that session's tag.
+  Moving a todo to another session keeps its tag. Hiding a tag in the tag bar hides its todos too.
+  (A Mac must run 2.0.42 or newer to keep the tags of its todos.)
 - **When a session is closed, its todos stay.** They move to **No session** and say where they came from:
   the session's name, its folder, and when it was closed.
 - **Where they are kept**: on the computer they belong to, like sessions. A todo attached to a session is kept by

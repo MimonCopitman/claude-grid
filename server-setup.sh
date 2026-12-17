@@ -361,7 +361,30 @@ EOF
 fi
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddy config is invalid: caddy validate --config /etc/caddy/Caddyfile"
 
+# ---------- updates from the hub page ----------
+# The hub's "Update server" button writes $GDATA/update-request; this path unit then runs the root helper,
+# which installs the newest published release of the repository in $APP/package.json (see server-update.sh).
+install -m 755 -o root -g root "$APP/server-update.sh" /usr/local/sbin/claude-grid-update
+mkdir -p /var/lib/claude-grid-update && chmod 755 /var/lib/claude-grid-update
+cat > /etc/systemd/system/claude-grid-update.service <<UNIT
+[Unit]
+Description=Claude Grid - update to the newest release (asked for on the hub page)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/claude-grid-update
+TimeoutStartSec=30min
+UNIT
+cat > /etc/systemd/system/claude-grid-update.path <<UNIT
+[Unit]
+Description=Claude Grid - watch for "update now" from the hub page
+[Path]
+PathExists=$GDATA/update-request
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 systemctl daemon-reload
+systemctl enable --now claude-grid-update.path >/dev/null 2>&1 || true
 systemctl enable --now cg-screen cg-wm cg-vnc claude-grid
 systemctl restart claude-grid   # the new version (sessions are saved and resume)
 systemctl restart cg-wm cg-vnc 2>/dev/null || true   # desktop + screen sharing with their current settings (Chrome keeps running)

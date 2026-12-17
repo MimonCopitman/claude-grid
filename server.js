@@ -22,6 +22,7 @@ const webPush = require('./push');
 const files = require('./files');
 const macBrowserLib = require('./macbrowser');
 const todoLib = require('./todos');
+const updates = require('./updates');
 const { execFile } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
@@ -54,7 +55,18 @@ const PUSH_VAPID_FILE = path.join(DATA_DIR, 'push-vapid.json');   // on the hub:
 const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub: devices that get pushes
 const { UPLOAD_MAX } = files;   // attachments are saved by files.js, as the session user
 const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
-const TODOS_FILE = path.join(DATA_DIR, 'todos.json');            // ☑ this machine's todos
+const TODOS_FILE = path.join(DATA_DIR, 'todos.json');
+// ⬆ hub updates (see /api/update and server-update.sh)
+const UPDATE_REQUEST = path.join(DATA_DIR, 'update-request');                 // written by the hub: "please update"
+const UPDATE_STATUS = '/var/lib/claude-grid-update/status.json';               // written by the root helper
+const UPDATE_HELPER = '/usr/local/sbin/claude-grid-update';
+let hubLatestCache = { at: 0, rel: null };
+async function hubLatest() { // the newest release, asked of GitHub at most every hour
+  if (Date.now() - hubLatestCache.at < 3600e3) return hubLatestCache.rel;
+  hubLatestCache.at = Date.now();
+  try { const r = await updates.latest(); hubLatestCache.rel = r ? { version: r.version, notes: r.notes, url: r.url, newer: updates.newer(r.version, APP_VERSION) } : null; } catch {}
+  return hubLatestCache.rel;
+}            // ☑ this machine's todos
 const HUB_TODOS_FILE = path.join(DATA_DIR, 'hub-todos.json');    // on the hub: each Mac's todos (a copy) + changes waiting for it
 // Live view of the browser Claude uses on the server (virtual screen + VNC on localhost only)
 const BROWSER = process.env.CLAUDE_GRID_BROWSER === '1';
@@ -204,10 +216,13 @@ let uiListHook = null;
 let hubGreetHook = null;
 let hubRouteHook = null; // in hub mode: sends messages for other machines' sessions to them
 const uiList = () => (uiListHook ? uiListHook() : localList());
+// on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
+const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION,
+  ...(HUB ? { versions: Object.fromEntries([...agents.values()].map((a) => [a.key, a.version || ''])) } : {}) });
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
   const local = JSON.stringify({ t: 'list', sessions: localList() });
-  const ui = JSON.stringify({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION });
+  const ui = JSON.stringify(uiListMsg());
   for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
 }
 
@@ -645,6 +660,24 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // ----- hub: ⬆ update this server (button on the hub page) -----
+  // The hub (user cgrid) can't change its own code (/opt/claude-grid is root's). It only *asks*: it writes a
+  // request file, and a root helper (server-update.sh, run by systemd's claude-grid-update.path) fetches the
+  // newest release from the repository named in the root-owned package.json. Nothing sent here chooses the code.
+  if (url.pathname === '/api/update') {
+    if (!authed || !HUB) return json(res, 403, {});
+    const status = loadJSON(UPDATE_STATUS, {});
+    const canUpdate = fs.existsSync(UPDATE_HELPER);
+    if (req.method === 'POST') {
+      try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+      if (!canUpdate) return json(res, 400, { error: 'This server has no updater yet: run server-setup.sh once more (see SERVER-SETUP.md)' });
+      if (status.state === 'running' && Date.now() - (Number(status.at) || 0) < 20 * 60e3) return json(res, 409, { error: 'An update is already running' });
+      try { fs.writeFileSync(UPDATE_REQUEST, String(Date.now()), { mode: 0o600 }); } catch (e) { return json(res, 500, { error: `Could not ask for the update: ${e.message}` }); }
+      return json(res, 202, { ok: true });
+    }
+    return json(res, 200, { version: APP_VERSION, latest: await hubLatest(), canUpdate, status });
+  }
+
   // ----- hub: open a localhost link of a server session in the server's own Chrome (🖥 Desktop) -----
   // "localhost" in a session that runs here means this server, not the iPad that tapped the link.
   if (url.pathname === '/api/browser-open') {
@@ -771,7 +804,8 @@ server.on('upgrade', (req, sock, head) => {
     agentFails.delete(ip);
     let name = '';
     try { name = decodeURIComponent(req.headers['x-claude-grid-machine'] || ''); } catch {}
-    return wss.handleUpgrade(req, sock, head, (ws) => attachAgent(ws, rec, name));
+    const ver = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(req.headers['x-claude-grid-version'] || '') ? req.headers['x-claude-grid-version'] : ''; // '' = older than 2.0.42
+    return wss.handleUpgrade(req, sock, head, (ws) => attachAgent(ws, rec, name, ver));
   }
 
   if (url.pathname !== '/ws' && url.pathname !== '/browser/ws' && url.pathname !== '/chrome/ws') return deny();
@@ -918,7 +952,7 @@ function hubTodoOp(m, ws) {
   const fromOf = (key, sid) => { const a = key !== 'local' && sid ? agents.get(key) : null, x = a && a.sessions.get(sid); return x ? { name: x.name, cwd: x.cwd } : null; };
   if (m.op === 'add') {
     const s = where(typeof m.sessionId === 'string' ? m.sessionId : '');
-    return go(s.key, { op: 'add', id: todoLib.newId(), text: m.text, sessionId: s.id, from: fromOf(s.key, s.id) });
+    return go(s.key, { op: 'add', id: todoLib.newId(), text: m.text, sessionId: s.id, from: fromOf(s.key, s.id), tag: m.tag });
   }
   if (m.op === 'del') {
     const by = new Map();
@@ -931,13 +965,15 @@ function hubTodoOp(m, ws) {
   const op = { op: 'set', id: t.id };
   if (typeof m.text === 'string') op.text = m.text;
   if (typeof m.done === 'boolean') op.done = m.done;
+  if (typeof m.tag === 'string') op.tag = m.tag;
   if ('sessionId' in m) {
     const s = typeof m.sessionId === 'string' && m.sessionId ? where(m.sessionId) : { key: t.key, id: null }; // "no session": it stays where it is
     if (s.key !== t.key) { // attached to a session on another machine: the todo moves to that machine
       const cur = (t.key === 'local' ? localTodos() : hubTodoView(t.key)).find((x) => x.id === t.id);
       if (!cur) return false;
       const text = typeof m.text === 'string' && todoLib.cleanText(m.text) ? m.text : cur.text;
-      return go(s.key, { op: 'add', id: todoLib.newId(), text, done: cur.done, created: cur.created, sessionId: s.id, from: fromOf(s.key, s.id) })
+      const tag = typeof m.tag === 'string' ? m.tag : cur.tag || ''; // the tag moves with it
+      return go(s.key, { op: 'add', id: todoLib.newId(), text, done: cur.done, created: cur.created, sessionId: s.id, from: fromOf(s.key, s.id), tag })
         && go(t.key, { op: 'del', ids: [t.id] });
     }
     op.sessionId = s.id; op.from = fromOf(s.key, s.id);
@@ -1203,15 +1239,16 @@ function removeMachine(key) {
 function machinesStatus() {
   return machinesDb().machines.map((x) => {
     const a = agents.get(x.key);
-    return { key: x.key, name: (a && a.name) || x.name, online: !!(a && a.online), sessions: a ? a.order.length : 0, created: x.created };
+    return { key: x.key, name: (a && a.name) || x.name, online: !!(a && a.online), sessions: a ? a.order.length : 0, created: x.created, version: (a && a.version) || '' };
   });
 }
 
-function attachAgent(ws, rec, nameHint) {
+function attachAgent(ws, rec, nameHint, version = '') {
   let a = agents.get(rec.key);
   if (a && a.ws && a.ws !== ws) { try { a.ws.close(4000, 'replaced'); } catch {} }
   if (!a) { a = { key: rec.key, sessions: new Map(), order: [], buffers: new Map() }; agents.set(rec.key, a); }
   a.name = String(nameHint || rec.name).slice(0, 40);
+  a.version = version;
   a.ws = ws;
   a.online = true;
   ws.isAlive = true;
@@ -1311,7 +1348,7 @@ function connectHub() {
   const wsUrl = cfg.url.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/agent';
   let ws;
   try {
-    const headers = { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME) };
+    const headers = { Authorization: `Bearer ${cfg.token}`, 'X-Claude-Grid-Machine': encodeURIComponent(cfg.name || MACHINE_NAME), 'X-Claude-Grid-Version': APP_VERSION };
     if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
     ws = new WebSocket(wsUrl, { headers, handshakeTimeout: 15000, maxPayload: 256 * 1024 * 1024 }); // videos attached on the iPad come through here
   } catch (e) { hubState = { state: 'error', url: cfg.url, error: e.message }; broadcastHubState(); return; }
@@ -1368,7 +1405,7 @@ function cbViewerLocal(ws) {
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
-  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : { t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION }));
+  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : uiListMsg()));
   ws.send(JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() }));
   for (const id of order) {
     const s = sessions.get(id);

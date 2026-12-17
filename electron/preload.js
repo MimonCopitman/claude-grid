@@ -11,4 +11,7 @@ contextBridge.exposeInMainWorld('claudeGridNative', {
   // full path of a file dragged in from Finder
   pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   onAction: (cb) => ipcRenderer.on('action', (_e, name, arg) => cb(name, arg)),
+  // ⬆ app updates: state changes come in; the banner's buttons go out ('state' | 'check' | 'restart')
+  onUpdate: (cb) => ipcRenderer.on('update', (_e, st) => cb(st)),
+  update: (what) => ipcRenderer.send('update', String(what)),
 });

@@ -37,6 +37,12 @@ macbrowser.js        🌐 Mac only: Claude's own Chrome (profile ~/.claude-grid/
 public/chrome.html   🌐 viewer of a Mac's Claude Chrome (JPEG frames over /chrome/ws; opens watch-only)
 todos.js             ☑ Todos: the list logic with no I/O (clean a todo, apply one change). Used for a machine's own
                      list and for the hub's copy of a Mac's list. Text never holds control characters.
+updates.js           ⬆ "is there a newer release?" (GitHub Releases of package.json `updates.repo`; tags only, never main).
+                     Used by electron/updater.js and by the hub (/api/update)
+electron/updater.js  ⬆ Mac app self-update: download the release's -mac.zip, unpack, swap it in at quit (swap.sh)
+server-update.sh     ⬆ hub: root helper /usr/local/sbin/claude-grid-update (run by claude-grid-update.path when the
+                     hub writes update-request); installs the newest release via its server-setup.sh
+.github/workflows/release.yml  on a pushed tag vX.Y.Z: universal app, ad-hoc signed, -mac.zip (+ .sha256) + .dmg → Release
 push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
 files.js             Folder lists, Claude projects/conversations, saving attachments. On the hub it runs
                      as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
@@ -63,14 +69,15 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - `claudeSessionId` comes from hook payloads; restarts use `claude --resume <id>`.
 
 ### WebSocket protocol (server ⇄ UI), JSON messages `{t: …}`
-- server → UI: `list` (all frames' meta; on a hub also `hub`, `machine`, `browser`),
+- server → UI: `list` (all frames' meta; on a hub also `hub`, `machine`, `browser`, `versions` = each Mac's version,
+  '' = older than 2.0.42; a Mac sends it as the `X-Claude-Grid-Version` header on `/agent`),
   `output`, `snapshot` (recent screen on connect), `status`, `size`, `closed`,
   `error`, `hubState` (Mac's link to its hub), `snooze` (`until`; `due:true` = its time ran out → remind),
   `todos` (☑ the whole list after every change; on a hub: every machine's, ids prefixed like sessions, `offline`).
 - UI → server: `input`, `resize`, `create`, `close`, `restart`, `rename`, `setTag`,
   `ack` (mark done; `all:true`), `snooze` (`ms` from now; 0 = wake), `setOrder`, `visible` (window on screen → hub sends no push),
   `todo` (☑ `op`: `add` text/sessionId · `set` id + text/done/sessionId · `del` ids),
-  plus `rpc` (hub → Mac: dirs/conversations/projects/upload). Hub → Mac `todo` carries `q`; the Mac answers `todoAck`.
+  plus `rpc` (hub → Mac: dirs/conversations/projects/upload). Todo `add`/`set` may carry `tag` ('' = none). Hub → Mac `todo` carries `q`; the Mac answers `todoAck`.
 - 🌐 `/chrome/ws?m=<machine key>` (hub: login + same origin; Mac: `m=local` + token): viewer ⇄ `{op:…}`
   (watch, state, start, tab, open, click, wheel, text, key, nav, reload, back, forward; the hub forwards only these,
   as `{t:'cb', op}` on the Mac's link). Mac → `cbState` (tabs, running) and `cbFrame` (JPEG), frames **only while
@@ -266,6 +273,24 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Test the hub page with Chromium (+ `hasTouch`/`isMobile` for the iPad).
 - Electron single-instance lock: a stale copy can make a new launch hang in tests —
   kill old instances first.
+- **☑ Todo tags**: one tag per todo, the same vocabulary/colors as sessions (`everyTag()` = session + todo tags,
+  used by the tag bar, suggestions and ⌥-click "only this tag"). `todoTag(t)` = its own tag, else (todos from before
+  tags) its session's. Hiding a tag hides its todos (`todoHidden`). Moving a todo never changes its tag. The Todos
+  panel filters by tag (`cg-todo-filter`); opened from a session it picks that session's tag. A Mac older than 2.0.42
+  drops the tag: the UI warns (`oldMacFor`) instead of losing it quietly.
+- **⚡ Turbo** is Focus (`view` stays `'focus'`) plus `turbo = true` (saved as `cg-view = 'turbo'`): the strip, ⌘⇧J
+  steps and the iPad sidebar list only `turboIds()` (orange first, then green, oldest first). `turboCheck()` runs from
+  `renderAttention`: it moves on **only** when the session on screen *stops waiting while on screen* (`f.turboW` →
+  `turboLeft`), 1 s later and not within 2.5 s of real input (`lastUserInput`); a session you opened yourself stays.
+  "All clear" (`#turbo-clear`) is moved into `#grid` over the terminals (never `display:none` a terminal) and blurs
+  the terminal so keys can't land in a hidden one. Phones: ⚡ on the home list; ‹ Sessions ends Turbo.
+- **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
+  --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
+  `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
+  node https (no quarantine flag → updates open without "Open Anyway"), checks size + .sha256 + the unpacked app's
+  version, and swaps the app only after quitting (`will-quit` → detached swap.sh; restores the old app on failure).
+  The hub can't change its own code: `/api/update` (login + same-origin) only writes `update-request`; the root
+  helper fetches the newest release of the repo named in the root-owned package.json. Keep it that way.
 
 ## Testing (do this before every delivery)
 No real Claude account is needed:
@@ -292,6 +317,9 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
 ## Shipping an update
 1. Bump `version` in `package.json` (shown in *About Claude Grid* and by `install-app.sh`).
 2. Update `README.md` (user-facing) — and `SERVER-SETUP.md` if the server changes.
+2b. Tag the commit `vX.Y.Z` (same as package.json; the workflow refuses a mismatch). When the user pushes the tag,
+   GitHub Actions builds and publishes the Release; Macs then update themselves and hubs show "Update server".
+   The release notes are the commit message (without Co-Authored-By lines): write it for the user.
 3. On the Mac, the user updates from their clone of this repo: `./update.sh` (git pull → install-app.sh,
    or double-click `Update Claude Grid.command`). install-app.sh asks the app to quit and waits for the
    Quit/Cancel answer (60 s; 180 s via update.sh); it refuses to install while the old app still runs.

@@ -218,6 +218,13 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 
 ## Maintenance
 
+**Updates:** when a new version is published, the hub page shows **⬆ Server update x.y.z available**. Tap **Update server**:
+the server downloads that release from GitHub, installs it like `server-setup.sh` does and restarts (about a minute; sessions
+come back, a task Claude is in the middle of is interrupted). The page reloads by itself. The button only *asks* a small
+root helper to update: where the code comes from is fixed in the installed app, so a page or a session can't choose it.
+A hub installed before 2.0.42 gets the button after one more manual update (below).
+
+
 | What | Command (on the server) |
 |---|---|
 | Check that everything is running | `systemctl status claude-grid` |
@@ -225,4 +232,5 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 | Restart | `systemctl restart claude-grid` |
 | Restart the server's browser | `systemctl restart cg-browser` |
 | Change the password | `cd claude-grid-main && RESET_PASSWORD=1 bash server-setup.sh` |
-| **Update** to a new version | upload the new `claude-grid-main.zip`, `unzip -o claude-grid-main.zip && cd claude-grid-main`, then `bash server-setup.sh` (password, sessions and pairings are kept) |
+| **Update** to a new version | easiest: **⬆ Update server** on the hub page (it appears when there is a new release). Or `sudo claude-grid-update` (add `--force` to reinstall). Log: `/var/log/claude-grid-update.log`. Password, sessions and pairings are kept |
+| Update by hand (no release) | upload the new `claude-grid-main.zip`, `unzip -o claude-grid-main.zip && cd claude-grid-main`, then `bash server-setup.sh` |

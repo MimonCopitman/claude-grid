@@ -26,6 +26,8 @@ const cleanText = (v) => str(v, MAX_TEXT * 4)
   .replace(/\n{3,}/g, '\n\n')
   .trim()
   .slice(0, MAX_TEXT);
+// a tag, as on sessions (server.js cleanTag): one short line; '' = no tag
+const cleanTag = (v) => String(typeof v === 'string' ? v : '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
 const cleanSession = (v) => (typeof v === 'string' && SESSION_RE.test(v) ? v : null);
 // where a todo came from: the session's name and folder (kept after that session is closed)
 function cleanFrom(v) {
@@ -46,6 +48,7 @@ function cleanTodo(x) {
     doneAt: done ? Number(x.doneAt) || Date.now() : 0,
     sessionId: cleanSession(x.sessionId),
     from: cleanFrom(x.from),
+    tag: cleanTag(x.tag),
   };
 }
 function cleanList(list) {
@@ -62,13 +65,14 @@ function cleanList(list) {
 
 // One change to a list (changed in place). Returns '' when done (also when there was nothing to do),
 // or a message for the user when it can't be done.
-//   { op:'add', id, text, sessionId?, from?, done?, created? }
-//   { op:'set', id, text?, done?, sessionId? (null = no session), from? }
+//   { op:'add', id, text, sessionId?, from?, done?, created?, tag? }
+//   { op:'set', id, text?, done?, sessionId? (null = no session), from?, tag? ('' = no tag) }
+// A todo's tag never changes by itself (not when it moves to another session).
 //   { op:'del', ids:[…] }
 function apply(list, op, now = Date.now()) {
   if (!op || typeof op !== 'object') return '';
   if (op.op === 'add') {
-    const t = cleanTodo({ id: op.id, text: op.text, done: op.done, doneAt: now, created: Number(op.created) || now, sessionId: op.sessionId, from: op.from });
+    const t = cleanTodo({ id: op.id, text: op.text, done: op.done, doneAt: now, created: Number(op.created) || now, sessionId: op.sessionId, from: op.from, tag: op.tag });
     if (!t) return cleanText(op.text) ? '' : 'A todo needs some text';
     if (list.some((x) => x.id === t.id)) return '';
     if (list.length >= MAX_TODOS) { // make room: the oldest finished one goes first
@@ -85,6 +89,7 @@ function apply(list, op, now = Date.now()) {
     if (typeof op.text === 'string') { const text = cleanText(op.text); if (text) t.text = text; }
     if (typeof op.done === 'boolean' && op.done !== t.done) { t.done = op.done; t.doneAt = op.done ? now : 0; }
     if ('sessionId' in op) { t.sessionId = cleanSession(op.sessionId); t.from = cleanFrom(op.from); }
+    if (typeof op.tag === 'string') t.tag = cleanTag(op.tag);
     return '';
   }
   if (op.op === 'del') {
@@ -102,6 +107,7 @@ function cleanOp(m) {
     const op = { op: 'add', id: ID_RE.test(String(m.id || '')) ? m.id : newId(), text: cleanText(m.text), sessionId: cleanSession(m.sessionId), from: cleanFrom(m.from) };
     if (m.done === true) op.done = true;
     if (Number(m.created) > 0) op.created = Number(m.created);
+    if (typeof m.tag === 'string' && cleanTag(m.tag)) op.tag = cleanTag(m.tag);
     return op;
   }
   if (m.op === 'set' && ID_RE.test(String(m.id || ''))) {
@@ -109,10 +115,11 @@ function cleanOp(m) {
     if (typeof m.text === 'string') op.text = cleanText(m.text);
     if (typeof m.done === 'boolean') op.done = m.done;
     if ('sessionId' in m) { op.sessionId = cleanSession(m.sessionId); op.from = cleanFrom(m.from); }
+    if (typeof m.tag === 'string') op.tag = cleanTag(m.tag);
     return op;
   }
   if (m.op === 'del') return { op: 'del', ids: (Array.isArray(m.ids) ? m.ids : []).filter((x) => ID_RE.test(String(x))).slice(0, MAX_TODOS * 2) };
   return null;
 }
 
-module.exports = { MAX_TODOS, MAX_TEXT, newId, cleanText, cleanFrom, cleanList, cleanOp, apply };
+module.exports = { MAX_TODOS, MAX_TEXT, newId, cleanText, cleanTag, cleanFrom, cleanList, cleanOp, apply };

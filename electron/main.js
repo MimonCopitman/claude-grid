@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
+const updater = require('./updater');
 
 app.setName('Claude Grid');
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -138,7 +139,20 @@ function buildMenu(themePref = 'auto') {
     label: `Session ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: () => send('goTo', i),
   }));
   const template = [
-    { role: 'appMenu' },
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { label: 'Check for Updates…', click: () => updater.check({ manual: true }) },
+        { label: 'Download Updates Automatically', type: 'checkbox', checked: updater.auto(), click: (it) => updater.setAuto(it.checked) },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     {
       label: 'Session',
       submenu: [
@@ -175,6 +189,7 @@ function buildMenu(themePref = 'auto') {
         { label: 'Grid', accelerator: 'CmdOrCtrl+G', click: () => send('grid') },
         { label: 'Focus on One Terminal', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('focus') },
         { label: 'Toggle Grid / Focus', accelerator: 'CmdOrCtrl+Enter', click: () => send('toggleView') },
+        { label: 'Turbo — Only What Needs You', accelerator: 'CmdOrCtrl+Shift+J', click: () => send('turbo') },
         { label: 'Reset Layout', click: () => send('resetSizes') },
         { label: 'Appearance', submenu: [...appearance, { type: 'separator' }, { label: 'Themes & Text Size…', accelerator: 'CmdOrCtrl+,', click: () => send('themes') }] },
         { type: 'separator' },
@@ -206,6 +221,14 @@ ipcMain.on('confirm', (e, q) => {
   e.returnValue = r === 0;
 });
 ipcMain.on('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
+// ⬆ updates (see updater.js): the page shows the banner and sends the buttons back
+let reopenAfterUpdate = false;
+const sendUpdate = (st) => { if (win && !win.isDestroyed()) win.webContents.send('update', st); };
+ipcMain.on('update', (_e, what) => {
+  if (what === 'state') sendUpdate(updater.state());
+  else if (what === 'check') updater.check({ manual: true });
+  else if (what === 'restart' && updater.isReady()) { reopenAfterUpdate = true; app.quit(); }
+});
 
 app.on('second-instance', showWindow);
 app.on('activate', showWindow); // click on the Dock icon
@@ -224,14 +247,18 @@ app.on('before-quit', (e) => {
         message: `${busy.length} session${busy.length > 1 ? 's are' : ' is'} still working`,
         detail: `${busy.map((s) => s.name).join(', ')}\n\nQuitting stops them. Next time you open Claude Grid every session comes back and resumes its conversation.`,
       });
-      if (r === 1) { e.preventDefault(); return; }
+      if (r === 1) { e.preventDefault(); reopenAfterUpdate = false; return; }
     }
     grid.shutdown();
   }
   quitting = true;
 });
 
+// quitting for real (not cancelled): a downloaded update is swapped in now ("Later" = at the next quit)
+app.on('will-quit', () => { try { updater.installOnQuit({ reopen: reopenAfterUpdate }); } catch (e) { console.error('update:', e.message); } });
+
 app.whenReady().then(() => {
+  updater.start(sendUpdate);
   if (process.platform === 'darwin' && app.dock) {
     try { app.dock.setIcon(path.join(__dirname, '..', 'build', 'icon.png')); } catch {}
   }
