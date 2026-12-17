@@ -317,8 +317,9 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
 ## Shipping an update
 1. Bump `version` in `package.json` (shown in *About Claude Grid* and by `install-app.sh`).
 2. Update `README.md` (user-facing) — and `SERVER-SETUP.md` if the server changes.
-2b. Tag the commit `vX.Y.Z` (same as package.json; the workflow refuses a mismatch). When the user pushes the tag,
-   GitHub Actions builds and publishes the Release; Macs then update themselves and hubs show "Update server".
+2b. Tag the commit `vX.Y.Z` (same as package.json; the workflow refuses a mismatch) and push main + the tag
+   (the user asked the agent to do this). GitHub Actions builds and publishes the Release (`gh run watch`, then check
+   its assets); Macs then update themselves and hubs show "Update server".
    The release notes are the commit message (without Co-Authored-By lines): write it for the user.
 3. On the Mac, the user updates from their clone of this repo: `./update.sh` (git pull → install-app.sh,
    or double-click `Update Claude Grid.command`). install-app.sh asks the app to quit and waits for the
@@ -327,7 +328,7 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
    app would kill it halfway; log in `~/Library/Logs/claude-grid-update.log`.
 4. Server update: upload the new code → `bash server-setup.sh` (keeps password,
    sessions, pairings; `RESET_PASSWORD=1` to change the password).
-5. Commit with a clear message. The user pushes; the repository is public (MIT): never commit secrets, server addresses or personal data.
+5. Commit with a clear message and push (the user's standing OK). The repository is public (MIT): never commit secrets, server addresses or personal data.
 
 ## Do / Don't
 **Do**
