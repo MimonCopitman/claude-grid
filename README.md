@@ -20,7 +20,7 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
 - shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
 - works from the **iPad** and **iPhone** in Safari, and can be added to the Home Screen, where it feels like an app:
   - **iPhone:** the home screen lists your sessions, with what needs you on top. Tap one to open it full screen. **‹ Sessions** takes you back (or swipe in from the left edge), and swiping left or right switches sessions. **⋯** has rename, tag, hide, restart and close. ⚙︎ holds themes, notifications, machines and the browser.
-  - **iPad:** in Focus mode a **sessions sidebar** sits next to the terminal (☰ shows or hides it; in portrait it slides over).
+  - **iPad:** in Focus mode a **sessions sidebar** sits next to the terminal (☰ shows or hides it; in portrait it slides over), grouped like the Mac's Sessions list.
   - Both have a touch key bar (Esc, Tab, arrows, ↩ …), finger scrolling, and sheets instead of small pop-ups.
   - **📄 Text** (or long-press a terminal) shows its text to select and copy, and its links to tap.
   - **🌐 Chrome** shows, live, the Chrome that Claude uses on each Mac: tap 🌐 (or ⋯ on a session → "Claude's Chrome on …").
@@ -126,9 +126,23 @@ The browser version still works if you prefer it: `./start.sh`.
 - Turbo follows the tag bar: hide a tag (or ⌥-click to show only one) and Turbo shows only the rest. Hidden sessions
   only appear as a count.
 - Open it with **⚡ Turbo** in the top bar (it shows how many are waiting) or **⌘⇧J**. On the iPhone: **⚡ Turbo** on the
-  Sessions screen; **‹ Sessions** ends it. On the iPad the sidebar then lists only what is waiting.
+  Sessions screen; **‹ Sessions** ends it. With the Sessions list, Turbo's queue is at its top.
 
 Switch between Grid and Focus with ⌘↩. You can also click ⤢ on a frame or double-click its header.
+
+**☰ Sessions list**: every session down the left side, grouped as **Needs you**, **Your turn**, **Working** (with how
+long it has been working), **💤 Snoozed** and **Quiet**. Click one to open it.
+- On by default in Focus and ⚡ Turbo (it replaces the tabs). In Grid it's off until you turn it on there. **☰** in the
+  top bar or **⌘\\** shows or hides it; each view remembers its choice on each device.
+- In **⚡ Turbo** the list starts with **⚡ Up next** (the queue, with the ⏩ Auto / ✋ Manual switch), then Working and
+  Quiet. Open a session that isn't waiting and Turbo stays on it: a small bar says so, and **⚡ Back to queue** takes
+  you to the next one waiting.
+- A narrow window drops the list; it comes back when the window is wide again.
+
+**⌕ Open any session (⌘K)**: type part of a name, folder, tag or machine and press ↵. It works in every view,
+Turbo too. Sessions waiting for you come first. Below them it finds **past Claude conversations** in folders whose name
+matches what you typed: pick one to resume it in a new session. Hidden sessions are never listed by name, only as a
+count that opens the hidden list. Also at the top of the Sessions list (and on the iPhone's Sessions screen).
 
 ## Shortcuts (Mac app)
 
@@ -137,6 +151,8 @@ Switch between Grid and Focus with ⌘↩. You can also click ⤢ on a frame or 
 | ⌘J | Jump to the next session that needs you |
 | ⌘↩ | Grid ⇄ Focus |
 | ⌘⇧J | ⚡ Turbo on / off (only what needs you) |
+| ⌘K | Open any session by typing (also resumes past conversations) |
+| ⌘\\ | Show / hide the Sessions list |
 | ⌘⇧[ / ⌘⇧] | Previous / next session |
 | ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
 | ⌘1 … ⌘9 | Go to session 1–9 |

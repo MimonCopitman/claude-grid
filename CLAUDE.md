@@ -284,6 +284,15 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `turboLeft`), 1 s later and not within 2.5 s of real input (`lastUserInput`); a session you opened yourself stays.
   "All clear" (`#turbo-clear`) is moved into `#grid` over the terminals (never `display:none` a terminal) and blurs
   the terminal so keys can't land in a hidden one. Phones: ⚡ on the home list; ‹ Sessions ends Turbo.
+- **☰ Sessions list** (`renderHome`, the iPad sidebar's code) is also docked on the Mac/browser (`body.side`, not touch):
+  on in Focus/Turbo (`cg-side`), off in Grid unless turned on there (`cg-side-grid`), dropped below 700 px. Groups: Needs
+  you · Your turn · Working · 💤 Snoozed · Quiet; in ⚡ Turbo the queue (`turboStrip`, + ⏩ Auto switch) comes first. It
+  replaces the tabs, so Turbo's Auto switch lives in the list too. `renderShell()` repaints it on every status change.
+  `#turbo-look`: in Turbo, a session on screen that isn't waiting gets "⚡ Back to queue" (Turbo never leaves it by itself).
+  The Mac app's traffic lights sit over the list (`body.native.side`). **⌕ Quick open** (`openQuick`, ⌘K / Ctrl+Shift+K):
+  visible sessions + past conversations of folders whose *name* matches (`projects` → `conversations`, newest 3 folders);
+  hidden sessions only as a count (rule 5). `type=text`, not `search`: Esc in a search field only clears it, and the next
+  ⌘K then typed into the terminal.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

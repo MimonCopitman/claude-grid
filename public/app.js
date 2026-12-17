@@ -109,6 +109,11 @@
   let turboAuto = localStorage.getItem('cg-turbo-auto') !== 'off';
   let turboClear = false, turboLeft = null, turboTimer = null, viewBeforeTurbo = 'focus';
   const turboClearEl = document.getElementById('turbo-clear');
+  const turboLookEl = document.getElementById('turbo-look'); // ⚡ "you're looking at one that isn't waiting"
+  // ☰ the Sessions list beside the terminals. iPad: in Focus. Mac/browser: on in Focus and ⚡ Turbo, off in Grid
+  // unless you turn it on there (each remembered on this device). Declared early: layout() reads them.
+  let sidePref = localStorage.getItem('cg-side') !== 'off';
+  let sideGridPref = localStorage.getItem('cg-side-grid') === 'on';
   const sessionTodos = (id) => todos.filter((t) => t.sessionId === id && !t.done);
   let focusedId = null;   // terminal with keyboard focus
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
@@ -1176,6 +1181,7 @@
     reconcileRows();
     renderRows();
     grid.appendChild(turboClearEl); // ⚡ "All clear" lies over the terminals (they keep their size)
+    grid.appendChild(turboLookEl);
     for (const f of frames.values()) f.el.classList.toggle('current', f.id === currentId);
     shown.forEach((id, i) => { frames.get(id).el.querySelector('.num').textContent = i < 9 ? String(i + 1) : ''; });
     renderTabs();
@@ -1234,6 +1240,7 @@
     requestAnimationFrame(() => { refit(f); if (isTouch) claimSize(f); f.term.refresh(0, f.term.rows - 1); });
     if (view === 'grid') f.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (changed) renderTabs();
+    if (turbo) paintTurbo();
     renderShell();
   }
 
@@ -1484,7 +1491,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1493,6 +1500,8 @@
     if (!isShortcut(e)) return false;
     if (e.code === 'Space') nextNeeding();
     else if (e.code === 'KeyJ') toggleTurbo();
+    else if (e.code === 'KeyK') openQuick();
+    else if (e.code === 'Backslash') toggleSide();
     else if (e.code === 'KeyF' || e.code === 'KeyM') toggleView();
     else if (e.code === 'KeyN') openNew();
     else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
@@ -1879,7 +1888,7 @@
   // menu actions from the Mac app
   native?.onAction((name, arg) => {
     const actions = {
-      new: openNew, next: () => step(1), prev: () => step(-1), needing: nextNeeding, turbo: toggleTurbo,
+      new: openNew, next: () => step(1), prev: () => step(-1), needing: nextNeeding, turbo: toggleTurbo, quick: openQuick, side: toggleSide,
       grid: () => setView('grid'), focus: () => { if (focusedId) currentId = focusedId; setView('focus'); },
       toggleView, goTo: () => goTo(arg), resetSizes: resetSizes,
       done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
@@ -2069,6 +2078,113 @@
   document.getElementById('btn-new-empty').onclick = openNew;
 
 
+  // ---------------- ⌕ open any session (⌘K / Ctrl+Shift+K, or the search line on top of the list) ----------------
+  // Type part of a name, folder, tag or machine: open sessions (waiting ones first), then past Claude conversations
+  // in folders whose name matches (they start a new session that resumes it). Hidden sessions are never listed by
+  // name (screen sharing): only a count that opens the hidden list.
+  const quickDlg = document.getElementById('quick'), quickIn = document.getElementById('quick-in'), quickList = document.getElementById('quick-list');
+  let quickItems = [], quickSel = 0, quickProj = null, quickConvs = [], quickSeq = 0, quickTimer;
+  const quickRank = (f) => (f.meta.status === 'needs' && isWaiting(f) ? 0 : f.meta.status === 'done' && isWaiting(f) ? 1 : f.meta.status === 'working' ? 2 : 3);
+  function quickMachines() {
+    const ms = machines.filter(([k]) => !order.some((id) => frames.get(id)?.meta.machineKey === k && frames.get(id)?.meta.offline));
+    if (isHub && !ms.some(([k]) => k === 'local')) ms.unshift(['local', hubName || 'Server']);
+    return ms.length ? ms : [['local', '']];
+  }
+  function openQuick() {
+    if (quickDlg.open) return quickDlg.close();
+    sheetEl.open && sheetEl.close();
+    quickIn.value = ''; quickSel = 0; quickConvs = []; quickProj = null;
+    renderQuick();
+    quickDlg.showModal();
+    quickIn.focus();
+    const seq = ++quickSeq, out = [], ms = quickMachines();
+    Promise.all(ms.map(([k, n]) => api('projects', { machine: k }).catch(() => ({})).then(({ projects = [] }) => {
+      for (const p of projects) out.push({ machine: k, mname: ms.length > 1 ? n : '', cwd: p.cwd, mtime: p.mtime });
+    }))).then(() => { if (seq === quickSeq) { quickProj = out.sort((a, b) => b.mtime - a.mtime); findQuickConvs(); } });
+  }
+  const quickQ = () => quickIn.value.trim().toLowerCase();
+  const quickHit = (q, ...xs) => !q || xs.some((x) => (x || '').toLowerCase().includes(q));
+  // past conversations: only in folders whose own name matches what you typed (2+ letters), newest 3 folders
+  function findQuickConvs() {
+    clearTimeout(quickTimer);
+    const q = quickQ(), seq = quickSeq;
+    if (q.length < 2 || !quickProj) { quickConvs = []; return renderQuick(); }
+    quickTimer = setTimeout(async () => {
+      const ps = quickProj.filter((p) => base(p.cwd).toLowerCase().includes(q)).slice(0, 3);
+      const res = await Promise.all(ps.map((p) => api('conversations', { path: p.cwd, machine: p.machine }).catch(() => ({}))
+        .then(({ conversations = [] }) => conversations.filter((c) => !c.open).slice(0, 3).map((c) => ({ ...c, cwd: p.cwd, machine: p.machine, mname: p.mname })))));
+      if (seq !== quickSeq || q !== quickQ()) return;
+      quickConvs = res.flat().sort((a, b) => b.mtime - a.mtime).slice(0, 6);
+      renderQuick();
+    }, 250);
+  }
+  function renderQuick() {
+    const q = quickQ();
+    const sess = shownIds().map((id) => frames.get(id))
+      .filter((f) => quickHit(q, f.meta.name, f.meta.cwd && base(f.meta.cwd), f.meta.tag, f.meta.machine))
+      .sort((a, b) => quickRank(a) - quickRank(b));
+    const hiddenN = order.length - shownIds().length;
+    quickItems = [...sess.map((f) => ({ k: 's', f })), ...(hiddenN ? [{ k: 'h', n: hiddenN }] : []), ...quickConvs.map((c) => ({ k: 'c', c }))];
+    quickSel = Math.min(quickSel, Math.max(0, quickItems.length - 1));
+    quickList.innerHTML = '';
+    let sec = '';
+    quickItems.forEach((it, i) => {
+      const s = it.k === 'c' ? 'Past conversations' : 'Sessions';
+      if (s !== sec) { sec = s; const h = document.createElement('div'); h.className = 'qsec'; h.textContent = s; quickList.appendChild(h); }
+      const r = document.createElement('div');
+      r.className = `qrow${i === quickSel ? ' sel' : ''}`;
+      r.innerHTML = '<span class="dot"></span><b></b><span class="m"></span><span class="r"></span>';
+      if (it.k === 's') {
+        const f = it.f;
+        r.classList.add(`s-${shownStatus(f)}`);
+        r.querySelector('b').textContent = f.meta.name;
+        r.querySelector('.m').textContent = [(snoozed(f) ? '💤 ' : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || ''), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · ');
+        r.querySelector('.r').textContent = f.id === currentId ? 'on screen' : '↵ open';
+      } else if (it.k === 'h') {
+        r.classList.add('s-hidden');
+        r.querySelector('b').textContent = `🙈 ${it.n} hidden session${it.n === 1 ? '' : 's'}`;
+        r.querySelector('.r').textContent = 'show the list';
+      } else {
+        const c = it.c;
+        r.classList.add('s-past');
+        r.querySelector('b').textContent = base(c.cwd);
+        r.querySelector('.m').textContent = [`“${c.title}”`, ago(c.mtime), c.mname].filter(Boolean).join(' · ');
+        r.querySelector('.r').textContent = 'resume';
+      }
+      r.onmousemove = () => { if (quickSel !== i) { quickSel = i; paintQuickSel(); } };
+      r.onclick = () => { quickSel = i; runQuick(); };
+      quickList.appendChild(r);
+    });
+    if (!quickItems.length) quickList.innerHTML = `<p class="qempty">${q ? 'Nothing matches' : 'No sessions yet'}</p>`;
+  }
+  function paintQuickSel() {
+    quickList.querySelectorAll('.qrow').forEach((r, i) => r.classList.toggle('sel', i === quickSel));
+    quickList.querySelectorAll('.qrow')[quickSel]?.scrollIntoView({ block: 'nearest' });
+  }
+  function runQuick() {
+    const it = quickItems[quickSel];
+    if (!it) return;
+    quickDlg.close();
+    if (it.k === 's') openSession(it.f.id);
+    else if (it.k === 'h') openHiddenSheet();
+    else {
+      pendingFocusNew = true;
+      send({ t: 'create', cwd: it.c.cwd, name: '', mode: 'claude', tag: '', machine: it.c.machine, resumeId: it.c.id });
+    }
+  }
+  quickIn.addEventListener('input', () => { quickSel = 0; renderQuick(); findQuickConvs(); });
+  quickIn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (quickItems.length) { quickSel = (quickSel + (e.key === 'ArrowDown' ? 1 : -1) + quickItems.length) % quickItems.length; paintQuickSel(); }
+    } else if (e.key === 'Enter') { e.preventDefault(); runQuick(); }
+    else if (e.key === 'Escape') { e.preventDefault(); quickDlg.close(); } // one Esc always closes it
+  });
+  quickDlg.addEventListener('click', (e) => { if (e.target === quickDlg) quickDlg.close(); }); // click outside
+  quickDlg.addEventListener('close', () => { quickSeq++; clearTimeout(quickTimer); });
+  document.getElementById('home-search').onclick = openQuick;
+  document.getElementById('home-search-key').textContent = native ? '⌘K' : 'Ctrl⇧K';
+
   // ---------------- phone & iPad app shell ----------------
   // Phone: two screens like a native app. Home = the list of sessions (#home); tap one → its
   // terminal full screen with a title bar (‹ Sessions · name/status · ⋯). The home screen is an
@@ -2076,13 +2192,16 @@
   // iPad (Focus): the same list as a sidebar next to the terminal (docked when the screen is wide,
   // otherwise it slides over with ☰). Actions open as sheets instead of tiny buttons.
   let atHome = isPhone();
-  let sidePref = localStorage.getItem('cg-side') !== 'off';
   const homeList = document.getElementById('home-list');
   const sheetEl = document.getElementById('sheet');
   const scrim = document.getElementById('scrim');
   const sideWide = () => window.innerWidth >= 1000;
   function applyShell() {
-    if (!isTouch || isPhone()) return;
+    if (isPhone()) return;
+    if (!isTouch) { // Mac app / browser: docked list (never over the terminals); Grid has its own on/off
+      document.body.classList.toggle('side', window.innerWidth >= 700 && (view === 'focus' ? sidePref : sideGridPref));
+      return;
+    }
     const canSide = view === 'focus';
     document.body.classList.toggle('side', canSide && sideWide() && sidePref);
     if (!canSide || sideWide()) setOverlay(false);
@@ -2092,10 +2211,24 @@
     scrim.hidden = !on;
     if (on) renderHome();
   }
-  document.getElementById('btn-side').onclick = () => {
+  function toggleSide() {
+    if (isPhone()) return;
+    if (!isTouch) {
+      if (view === 'focus') { sidePref = !sidePref; localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); }
+      else { sideGridPref = !sideGridPref; localStorage.setItem('cg-side-grid', sideGridPref ? 'on' : 'off'); }
+      return layout();
+    }
     if (sideWide()) { sidePref = !sidePref; localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); layout(); }
     else setOverlay(!document.body.classList.contains('side-over'));
-  };
+  }
+  document.getElementById('btn-side').onclick = toggleSide;
+  // Mac/browser: a window made narrow drops the list (and gets it back when wide again)
+  window.addEventListener('resize', () => {
+    if (isTouch) return;
+    const was = document.body.classList.contains('side');
+    applyShell();
+    if (was !== document.body.classList.contains('side')) layout();
+  });
   scrim.onclick = () => setOverlay(false);
 
   function goHome() {
@@ -2116,7 +2249,7 @@
     requestAnimationFrame(() => { const f = frames.get(id); if (f) refit(f); });
   }
 
-  function renderShell() { if (isTouch) { renderHome(); renderNav(); scheduleChoices(); } }
+  function renderShell() { renderHome(); if (isTouch) { renderNav(); scheduleChoices(); } }
   function renderNav() {
     if (!isPhone()) return;
     const f = frames.get(currentId);
@@ -2138,7 +2271,8 @@
 
   function card(f) {
     const c = document.createElement('div');
-    c.className = `card s-${shownStatus(f)}${f.id === currentId && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
+    const cur = view === 'grid' ? (focusedId || currentId) : currentId;
+    c.className = `card s-${shownStatus(f)}${f.id === cur && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
     c.dataset.id = f.id;
     const tg = f.meta.tag || '';
     c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b><span class="cage"></span></div>
@@ -2151,7 +2285,7 @@
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
     const nTodo = sessionTodos(f.id).length;
-    meta.appendChild(document.createTextNode([nTodo ? `☑ ${nTodo}` : '', f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
+    meta.appendChild(document.createTextNode([nTodo ? `☑ ${nTodo}` : '', isHub && f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
     c.onclick = (e) => {
       if (e.target.closest('.cack')) return markDone(f.id);
       if (e.target.closest('.cmore')) return sessionActions(f.id);
@@ -2159,36 +2293,56 @@
     };
     return c;
   }
+  // The list: what needs you, your turn, what's working, snoozed, the rest. ⚡ Turbo: its queue first.
   function renderHome() {
-    if (!isTouch) return;
-    if (!isPhone() && !document.body.classList.contains('side') && !document.body.classList.contains('side-over')) return;
+    const side = document.body.classList.contains('side') || document.body.classList.contains('side-over');
+    if (!isPhone() && !side) return;
+    const homeList = document.getElementById('home-list');
     const vis = shownIds().map((id) => frames.get(id));
     const needs = vis.filter((f) => f.meta.status === 'needs' && isWaiting(f)), done = vis.filter((f) => f.meta.status === 'done' && isWaiting(f));
     const asleep = vis.filter(snoozed);
+    const working = vis.filter((f) => f.meta.status === 'working' && !snoozed(f));
     const sum = document.getElementById('home-sum');
     sum.innerHTML = '';
     const part = (n, cls, txt) => { if (!n) return; const s = document.createElement('span'); s.className = cls; s.textContent = txt; sum.appendChild(s); };
     part(needs.length, 'needs', `${needs.length} need${needs.length === 1 ? 's' : ''} you`);
     part(done.length, 'done', `${done.length} your turn`);
-    if (!needs.length && !done.length) part(1, 'calm', vis.length ? 'All quiet — nothing needs you' : '');
+    part(working.length, 'working', `${working.length} working`);
+    if (!needs.length && !done.length && !working.length) part(1, 'calm', vis.length ? 'All quiet — nothing needs you' : '');
     homeList.innerHTML = '';
-    const group = (title, list) => {
+    const group = (title, list, cls) => {
       if (!list.length) return;
-      if (title) { const h = document.createElement('div'); h.className = 'hsec'; h.textContent = title; homeList.appendChild(h); }
-      const g = document.createElement('div'); g.className = 'hgroup';
-      list.forEach((f) => g.appendChild(card(f)));
-      homeList.appendChild(g);
+      let h = null;
+      if (title) { h = document.createElement('div'); h.className = `hsec ${cls || ''}`; h.textContent = title; homeList.appendChild(h); }
+      homeList.appendChild(groupOf(list));
+      return h;
     };
-    if (isPhone()) { // phone: what needs you first
+    const groupOf = (list) => { const g = document.createElement('div'); g.className = 'hgroup'; list.forEach((f) => g.appendChild(card(f))); return g; };
+    const count = (h, n) => { const c = document.createElement('span'); c.className = 'n'; c.textContent = n; h.appendChild(c); };
+    if (turbo && !isPhone()) { // ⚡ Turbo: the queue first, then the rest to look at without leaving Turbo
+      const q = turboStrip().map((id) => frames.get(id)).filter(isWaiting);
+      const h = document.createElement('div'); h.className = 'hsec turbo';
+      h.textContent = '⚡ Up next'; if (q.length) count(h, q.length);
+      const auto = document.createElement('button'); auto.type = 'button'; auto.className = 'hs-auto';
+      auto.textContent = turboAuto ? '⏩ Auto' : '✋ Manual';
+      auto.title = turboAuto ? 'Auto: after you answer, the next one comes by itself (click for manual)' : 'Manual: you move on yourself — click for auto';
+      auto.onclick = toggleTurboAuto;
+      h.appendChild(auto);
+      homeList.appendChild(h);
+      if (q.length) homeList.appendChild(groupOf(q));
+      else homeList.insertAdjacentHTML('beforeend', '<p class="home-calm">⚡ All clear — nothing needs you</p>');
+      const wk = group('Working', working, 'working'); if (wk) count(wk, working.length);
+      group('💤 Snoozed', asleep);
+      group('Quiet', vis.filter((f) => !isWaiting(f) && !snoozed(f) && f.meta.status !== 'working'));
+    } else {
+      const rest = vis.filter((f) => !isWaiting(f) && !snoozed(f) && f.meta.status !== 'working');
+      const many = needs.length || done.length || working.length || asleep.length;
       group('Needs you', needs);
       group('Your turn', done);
+      const wk = group('Working', working, 'working'); if (wk) count(wk, working.length);
       group('💤 Snoozed', asleep);
-      group(needs.length || done.length || asleep.length ? 'Other sessions' : '', vis.filter((f) => !isWaiting(f) && !snoozed(f)));
-    } else if (turbo) { // iPad sidebar in ⚡ Turbo: only what waits for you, in the queue's order
-      const q = turboStrip().map((id) => frames.get(id));
-      group('', q);
-      if (!q.length) homeList.insertAdjacentHTML('beforeend', '<p class="home-calm">⚡ All clear — nothing needs you</p>');
-    } else group('', vis); // iPad sidebar: stable order, like the tabs
+      group(many ? 'Quiet' : '', rest);
+    }
     const hiddenN = order.length - vis.length;
     if (hiddenN) {
       const h = document.createElement('button'); h.className = 'hidden-row';
@@ -2714,7 +2868,7 @@
     document.querySelector('#home-turbo .tcount').hidden = !n;
     turboClearEl.hidden = !(turbo && turboClear);
     turboClearEl.querySelector('.tc-hidden').textContent = hiddenN ? `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting` : ''; // no names (screen sharing)
-    if (!turbo) return;
+    if (!turbo) { turboLookEl.hidden = true; return; }
     const info = document.getElementById('turbo-info');
     info.textContent = n ? `⚡ ${n} waiting` : '⚡ All clear';
     info.title = hiddenN ? `${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting too` : '';
@@ -2722,18 +2876,30 @@
     auto.textContent = turboAuto ? '⏩ Auto' : '✋ Manual';
     auto.classList.toggle('on', turboAuto);
     auto.title = turboAuto ? 'Auto: after you answer, the next session comes by itself (click for manual)' : 'Manual: you move on yourself (› or ⌘J) — click for auto';
+    // 👀 a session you opened that isn't waiting (from the list, ⌘K or a click): Turbo stays on it until you go back.
+    // Not while Auto is about to move on from one you just answered.
+    const cur = currentId && frames.get(currentId);
+    const look = !turboClear && cur && isVisible(cur.id) && !isWaiting(cur) && !(turboAuto && turboLeft && turboLeft.id === cur.id);
+    turboLookEl.hidden = !look;
+    if (look) {
+      turboLookEl.querySelector('.tl-t').textContent = `👀 ${cur.meta.name} isn't waiting for you — Turbo stays here`;
+      turboLookEl.querySelector('button').textContent = n ? `⚡ Back to queue · ${n}` : '⚡ Back to queue';
+    }
   }
   function toggleTurbo() {
     if (turbo) return setView(isPhone() ? 'focus' : viewBeforeTurbo || 'focus');
     if (isPhone()) { atHome = false; document.body.classList.remove('at-home'); }
     setView('turbo');
   }
-  document.getElementById('turbo-auto').onclick = () => {
+  function toggleTurboAuto() {
     turboAuto = !turboAuto;
     localStorage.setItem('cg-turbo-auto', turboAuto ? 'on' : 'off');
     paintTurbo();
     turboCheck();
-  };
+    renderShell();
+  }
+  document.getElementById('turbo-auto').onclick = toggleTurboAuto;
+  turboLookEl.querySelector('button').onclick = () => { const ids = turboIds(); if (ids.length) turboGo(ids[0]); else showTurboClear(); };
   turboClearEl.querySelector('[data-v=grid]').onclick = () => setView('grid');
   turboClearEl.querySelector('[data-v=focus]').onclick = () => setView('focus');
   document.getElementById('home-turbo').onclick = toggleTurbo;

@@ -190,6 +190,8 @@ function buildMenu(themePref = 'auto') {
         { label: 'Focus on One Terminal', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('focus') },
         { label: 'Toggle Grid / Focus', accelerator: 'CmdOrCtrl+Enter', click: () => send('toggleView') },
         { label: 'Turbo — Only What Needs You', accelerator: 'CmdOrCtrl+Shift+J', click: () => send('turbo') },
+        { label: 'Open Session…', accelerator: 'CmdOrCtrl+K', click: () => send('quick') },
+        { label: 'Show / Hide Sessions List', accelerator: 'CmdOrCtrl+\\', click: () => send('side') },
         { label: 'Reset Layout', click: () => send('resetSizes') },
         { label: 'Appearance', submenu: [...appearance, { type: 'separator' }, { label: 'Themes & Text Size…', accelerator: 'CmdOrCtrl+,', click: () => send('themes') }] },
         { type: 'separator' },

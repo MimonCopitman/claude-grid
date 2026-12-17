@@ -83,6 +83,7 @@
         <button id="home-new" class="round primary" aria-label="New session" title="New session">＋</button>
       </div>
       <h1>Sessions</h1>
+      <button id="home-search" type="button" title="Open any session by typing part of its name">⌕ <span>Open any session…</span><kbd id="home-search-key"></kbd></button>
       <p id="home-sum"></p>
     </div>
     <div id="home-list"></div>
@@ -131,6 +132,15 @@
     <p class="tc-hidden"></p>
     <div class="tc-btns"><button type="button" data-v="grid">▦ Grid</button><button type="button" data-v="focus">▢ Focus</button></div>
   </div>
+  <!-- ⚡ Turbo: you opened a session that isn't waiting for you -->
+  <div id="turbo-look" hidden><span class="tl-t"></span><button type="button">⚡ Back to queue</button></div>
+
+  <!-- ⌕ open any session (⌘K) -->
+  <dialog id="quick" aria-label="Open a session">
+    <input id="quick-in" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Open a session: type a name, folder or tag">
+    <div id="quick-list"></div>
+    <div class="quick-foot"><span>↑↓ choose</span><span>↵ open</span><span>esc close</span></div>
+  </dialog>
 
   <div id="all-hidden" hidden>
     <p>🙈 All terminals are hidden.</p>
@@ -276,6 +286,7 @@
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> next that needs you</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> grid ⇄ focus</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>J</kbd> ⚡ turbo</span>
+    <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd> open any session · <kbd>\</kbd> sessions list</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>←</kbd><kbd>→</kbd> or two-finger swipe: switch</span>
     <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd>–<kbd>9</kbd> go to frame</span>
     <span>Drag a header to move a frame · drag the gaps to resize</span>
