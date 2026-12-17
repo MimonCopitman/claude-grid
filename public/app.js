@@ -2938,6 +2938,11 @@
         ['Later', later(`app-${appUpd.version}`, 'It installs by itself the next time you quit Claude Grid.')],
         ['What’s new', () => whatsNew(`What’s new in ${appUpd.version}`, appUpd.notes, appUpd.url)],
       ]);
+    } else if (appUpd && appUpd.manual && (appUpd.status === 'checking' || appUpd.status === 'downloading')) { // you clicked Check for Updates
+      row('app-busy', appUpd.status === 'checking' ? '⬆ Checking for updates…'
+        : appUpd.unpacking ? `⬆ Getting Claude Grid ${appUpd.version} ready…` : `⬆ Downloading Claude Grid ${appUpd.version}… ${Math.round((appUpd.progress || 0) * 100)}%`, []);
+    } else if (appUpd && appUpd.manual && appUpd.status === 'error' && appUpd.error) {
+      row(`app-err-${appUpd.error}`, `⬆ Could not update: ${appUpd.error}`, [['OK', later(`app-err-${appUpd.error}`)]]);
     } else if (appUpd && appUpd.status === 'available') { // automatic downloads are off
       row(`app-${appUpd.version}`, `⬆ Claude Grid ${appUpd.version} is available`, [
         ['Download', () => native.update('check'), 'primary'],

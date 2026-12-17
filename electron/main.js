@@ -260,7 +260,7 @@ app.on('before-quit', (e) => {
 app.on('will-quit', () => { try { updater.installOnQuit({ reopen: reopenAfterUpdate }); } catch (e) { console.error('update:', e.message); } });
 
 app.whenReady().then(() => {
-  updater.start(sendUpdate);
+  updater.start(sendUpdate, () => { reopenAfterUpdate = true; app.quit(); });
   if (process.platform === 'darwin' && app.dock) {
     try { app.dock.setIcon(path.join(__dirname, '..', 'build', 'icon.png')); } catch {}
   }

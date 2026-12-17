@@ -77,7 +77,7 @@ background and shows **⬆ Claude Grid x.y.z is ready** at the bottom right:
 - **Later**: it installs by itself the next time you quit Claude Grid (⌘Q).
 - **What's new**: what changed.
 
-**Claude Grid → Check for Updates…** checks right away. **Claude Grid → Download Updates Automatically** turns the
+**Claude Grid → Check for Updates…** checks right away and shows how the download is going (about 230 MB, a minute or two); when it's done it asks whether to restart now. **Claude Grid → Download Updates Automatically** turns the
 automatic download off (it then only tells you that there is a new version).
 
 **The hub** shows **⬆ Server update x.y.z available → Update server** on its page (iPad too). It installs the new
