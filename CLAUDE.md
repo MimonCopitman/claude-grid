@@ -293,6 +293,16 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   visible sessions + past conversations of folders whose *name* matches (`projects` → `conversations`, newest 3 folders);
   hidden sessions only as a count (rule 5). `type=text`, not `search`: Esc in a search field only clears it, and the next
   ⌘K then typed into the terminal.
+- **Status shapes + four words (2.0.45)**: every status dot carries a mark (`style.css` "Status shapes": ! needs, ✓ your
+  turn, spinning ring working/starting, empty ring quiet/seen/idle/shell, dashed offline) so it reads without color. The
+  words are only **Needs you · Your turn · Working · Quiet** (`STATUS_LABEL`); `msgOf()` maps the old messages an older Mac
+  still sends ("Ready", "Marked as done", "Finished — your turn"…). Use "session" in the UI, not frame/terminal.
+- **Say what happens by itself**: `toast(msg, error, {label, run})` gives a note one button (Turbo's Auto move: "Moved on to
+  X … Back to Y"; never a hidden session's name: those aren't in `turboIds()`). `#conn` shows only after 1.5 s offline and
+  is calm (blue); `.err` is the red one (sign-in needed, missing token). `cg-updating` (set when a hub update starts)
+  makes it say "installing an update"; `cg-updated-to` (sessionStorage, set before the version reload) gives "updated to X".
+- **⚡ All clear** (`playAllClear`): `.go` replays a CSS animation (no JS timers), a saying from `SAYINGS` (built in, never
+  the same twice in a row: `cg-saying`) and "N still working" (visible sessions only). Still under prefers-reduced-motion.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

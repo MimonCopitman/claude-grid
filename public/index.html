@@ -21,7 +21,7 @@
   <header id="topbar">
     <button id="btn-side" title="Sessions list" aria-label="Sessions list">☰</button>
     <div class="brand"><span class="logo">▦</span> Claude Grid</div>
-    <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one terminal (swipe to switch) · Turbo shows only what needs you, one after another">
+    <div class="seg" id="view-switch" title="Grid shows everything · Focus shows one session (swipe to switch) · Turbo shows only what needs you, one after another">
       <button data-view="grid">▦ Grid</button>
       <button data-view="focus">▢ Focus</button>
       <button data-view="turbo" title="⚡ Turbo: only the sessions that need you, one after another (⌘⇧J)">⚡ <span class="lbl">Turbo</span><span class="vcount" hidden></span></button>
@@ -49,8 +49,8 @@
     <span class="lbl">Tags</span>
     <div id="taglist"></div>
     <span class="hint">click a tag to hide/show · ⌥-click to show only it</span>
-    <button id="btn-group" hidden title="Put each tag's terminals next to each other">⇅ Group by tag</button>
-    <button id="btn-hidden" hidden title="See and bring back hidden terminals"></button>
+    <button id="btn-group" hidden title="Put each tag's sessions next to each other">⇅ Group by tag</button>
+    <button id="btn-hidden" hidden title="See and bring back hidden sessions"></button>
   </nav>
 
   <nav id="tabs" hidden>
@@ -126,10 +126,17 @@
 
   <!-- ⚡ Turbo with nothing waiting (moved into #grid by layout(), over the terminals) -->
   <div id="turbo-clear" hidden>
-    <div class="tc-big">⚡</div>
-    <p class="tc-title">All clear — nothing needs you</p>
-    <p class="tc-sub">New ones show up here by themselves.</p>
-    <p class="tc-hidden"></p>
+    <div class="tc-ring" aria-hidden="true">
+      <span class="tc-orb" style="--a:0deg;--r:120px;--from:var(--needs)"></span><span class="tc-orb" style="--a:72deg;--r:140px;--from:var(--done)"></span>
+      <span class="tc-orb" style="--a:144deg;--r:125px;--from:var(--needs)"></span><span class="tc-orb" style="--a:216deg;--r:145px;--from:var(--done)"></span>
+      <span class="tc-orb" style="--a:288deg;--r:130px;--from:var(--done)"></span><span class="tc-rip"></span><span class="tc-rip r2"></span>
+      <svg viewBox="0 0 112 112"><circle class="c" cx="56" cy="56" r="48"/><path class="k" d="M34 57 l15 15 l29 -31"/></svg>
+    </div>
+    <p class="tc-title tc-f">All clear</p>
+    <p class="tc-sub tc-f">Nothing needs you right now. New ones show up here by themselves.</p>
+    <p class="tc-work tc-f f2"></p>
+    <p class="tc-hidden tc-f f2"></p>
+    <p class="tc-say tc-f f3"></p>
     <div class="tc-btns"><button type="button" data-v="grid">▦ Grid</button><button type="button" data-v="focus">▢ Focus</button></div>
   </div>
   <!-- ⚡ Turbo: you opened a session that isn't waiting for you -->
@@ -143,7 +150,7 @@
   </dialog>
 
   <div id="all-hidden" hidden>
-    <p>🙈 All terminals are hidden.</p>
+    <p>🙈 All sessions are hidden.</p>
     <button class="primary" id="btn-show-all">Show all</button>
   </div>
   <div id="stash" aria-hidden="true"></div>

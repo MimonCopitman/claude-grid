@@ -130,7 +130,11 @@
   if (isPhone()) { view = 'focus'; turbo = false; document.body.classList.add('phone', 'at-home'); } // a phone opens on its list
   let soundOn = localStorage.getItem('cg-sound') !== 'off';
 
-  const STATUS_LABEL = { starting: 'Starting', idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Done', shell: 'Shell', exited: 'Closed', offline: 'Offline' };
+  // Four words for Claude's state, the same everywhere: Needs you · Your turn · Working · Quiet.
+  const STATUS_LABEL = { starting: 'Working', idle: 'Quiet', working: 'Working', needs: 'Needs you', done: 'Your turn', seen: 'Quiet', shell: 'Quiet', exited: 'Closed', offline: 'Offline' };
+  // A Mac on an older version (and sessions saved before 2.0.45) still sends the old words.
+  const OLD_WORDS = { 'Ready': 'Quiet', 'Marked as done': 'Quiet', 'Finished — your turn': 'Your turn', 'Waiting for your next message': 'Your turn', 'Working…': 'Working' };
+  const msgOf = (m) => OLD_WORDS[m.message] || m.message || STATUS_LABEL[m.status] || m.status || '';
 
   // 💤 Snoozed (meta.snoozeUntil, kept by the machine that runs the session): not highlighted and silent
   // until that time; then the server ends it and sends the reminder ({t:'snooze', due:true}).
@@ -147,15 +151,24 @@
   }
 
   // ---------------- websocket ----------------
+  let connTimer = null;
+  try { // this page was reloaded because the server got a new version: say so once
+    const v = sessionStorage.getItem('cg-updated-to');
+    if (v) { sessionStorage.removeItem('cg-updated-to'); localStorage.removeItem('cg-updating'); setTimeout(() => toast(`⬆ Claude Grid is updated to ${v}.`), 800); }
+  } catch {}
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`);
     let opened = false;
     const conn = document.getElementById('conn');
     const CONN_TEXT = conn.dataset.text || (conn.dataset.text = conn.textContent); // the normal "Reconnecting…" text
-    ws.onopen = () => { opened = true; conn.hidden = true; conn.textContent = CONN_TEXT; sendVisible(); };
+    ws.onopen = () => { opened = true; clearTimeout(connTimer); conn.hidden = true; conn.classList.remove('err'); conn.textContent = CONN_TEXT; sendVisible(); };
     ws.onclose = async () => {
-      document.getElementById('conn').hidden = false;
+      // Lost the link (Wi-Fi, sleep, the server restarting for an update): say so calmly, unless it's back within 1.5 s.
+      clearTimeout(connTimer);
+      let upd = 0; try { upd = +localStorage.getItem('cg-updating') || 0; } catch {}
+      conn.textContent = Date.now() - upd < 10 * 60e3 ? 'Claude Grid is installing an update. Reconnecting… your sessions keep running.' : CONN_TEXT;
+      connTimer = setTimeout(() => { conn.hidden = false; }, opened ? 1500 : 0);
       if (!opened) { // could not connect: hub login expired, or a local page opened without its link
         try {
           // redirect:'manual' — a gate in front of the hub (e.g. Cloudflare Access) answers with a
@@ -170,13 +183,13 @@
               try { sessionStorage.setItem('cg-gate-reload', String(Date.now())); } catch {}
               location.reload(); return;
             }
-            document.getElementById('conn').textContent = 'Sign-in needed: reload this page to sign in again.';
+            clearTimeout(connTimer); conn.hidden = false; conn.classList.add('err'); conn.textContent = 'Sign-in needed: reload this page to sign in again.';
             setTimeout(connect, 5000); return; // keep trying quietly; it reconnects once signed in
           }
           if (r.status === 401) { location.href = '/login'; return; }
           // only the Mac's own page (127.0.0.1) needs the token link; on the hub just keep retrying
           // (a dropped connection on the iPad used to show this and then stop reconnecting)
-          if (!TOKEN && isLocalPage && !isHub) { document.getElementById('conn').textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
+          if (!TOKEN && isLocalPage && !isHub) { clearTimeout(connTimer); conn.hidden = false; conn.classList.add('err'); conn.textContent = 'Open the link printed by Claude Grid (it contains your access token).'; return; }
         } catch {}
       }
       setTimeout(connect, 1500);
@@ -188,7 +201,7 @@
         // the old page instead of reloading it): load the new version once.
         if (m.version) {
           if (!uiVersion) uiVersion = m.version;
-          else if (m.version !== uiVersion) { location.reload(); return; }
+          else if (m.version !== uiVersion) { try { sessionStorage.setItem('cg-updated-to', m.version); } catch {} location.reload(); return; }
         }
         if (m.versions) macVersions = m.versions;
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
@@ -273,7 +286,7 @@
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">✓ Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">💤</button>
           <button data-act="rename" title="Rename (or double-click the name)">✎</button>
-          <button data-act="hide" title="Hide this terminal — for screen sharing (⌘⇧H)">🙈</button>
+          <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">🙈</button>
           <button data-act="view" title="Focus on this terminal / back to grid (Ctrl+Shift+F)">⤢</button>
           <button data-act="restart" title="Restart (resumes the same Claude conversation)">↻</button>
           <button data-act="close" title="Close session">✕</button>
@@ -920,7 +933,7 @@
         c.className = 'tagchip machine' + (hiddenMachines.has(key) ? ' off' : '') + (offline ? ' is-offline' : '');
         c.innerHTML = `<span></span><em>${n}</em>`;
         c.querySelector('span').textContent = `💻 ${name || 'This Mac'}${offline ? ' (offline)' : ''}`;
-        c.title = hiddenMachines.has(key) ? 'Hidden — click to show' : 'Click to hide this machine’s terminals';
+        c.title = hiddenMachines.has(key) ? 'Hidden — click to show' : 'Click to hide this machine’s sessions';
         c.onclick = () => toggleMachine(key);
         list.appendChild(c);
       }
@@ -958,7 +971,7 @@
     if (!hidden.length) return;
     const m = document.createElement('div');
     m.id = 'hidden-menu';
-    m.innerHTML = '<div class="hm-title">Hidden terminals</div>';
+    m.innerHTML = '<div class="hm-title">Hidden sessions</div>';
     for (const id of hidden) {
       const f = frames.get(id);
       const row = document.createElement('div');
@@ -1065,12 +1078,20 @@
     renderMachines();
   }
 
-  function toast(msg, error) {
+  // act = { label, run }: one button (e.g. "Back to billing"); the note then stays a little longer.
+  function toast(msg, error, act) {
     const t = document.createElement('div');
     t.className = 'toast' + (error ? ' error' : '');
-    t.textContent = msg;
+    const span = document.createElement('span'); span.textContent = msg; t.appendChild(span);
+    if (act) {
+      document.querySelectorAll('.toast.has-act').forEach((o) => o.remove()); // one action note at a time
+      t.classList.add('has-act');
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = act.label;
+      b.onclick = () => { t.remove(); act.run(); };
+      t.appendChild(b);
+    }
     document.body.appendChild(t);
-    setTimeout(() => t.remove(), 4000);
+    setTimeout(() => t.remove(), act ? 7000 : 4000);
   }
 
   // open web links in your normal browser (only http/https, never local files or apps)
@@ -1279,7 +1300,7 @@
       t.querySelector('.nm').textContent = f.meta.name;
       t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
       t.querySelector('.tack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(id); });
-      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? '💤 snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${f.meta.message || STATUS_LABEL[f.meta.status] || ''}`;
+      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? '💤 snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${msgOf(f.meta)}`;
       t.onclick = () => focusFrame(id);
       if (!turbo) makeTabDraggable(t, id);
       tablist.appendChild(t);
@@ -1337,8 +1358,7 @@
   }
 
   function renderMsg(f) {
-    const label = STATUS_LABEL[f.meta.status] || f.meta.status;
-    const parts = [f.meta.message || label];
+    const parts = [msgOf(f.meta)];
     if (snoozed(f)) parts.unshift(`💤 until ${clock(f.meta.snoozeUntil)}`);
     if (f.title && f.meta.status !== 'needs') parts.push(f.title);
     const el = f.el.querySelector('.fmsg');
@@ -1381,7 +1401,7 @@
       const h = document.createElement('span');
       h.className = 'chip hidden-waiting';
       h.textContent = `🙈 ${hiddenWaiting} hidden waiting`;
-      h.title = 'Hidden terminals waiting for you — click to see the hidden list';
+      h.title = 'Hidden sessions waiting for you — click to see the hidden list';
       h.onclick = openHiddenMenu;
       attention.appendChild(h);
     }
@@ -2138,7 +2158,7 @@
         const f = it.f;
         r.classList.add(`s-${shownStatus(f)}`);
         r.querySelector('b').textContent = f.meta.name;
-        r.querySelector('.m').textContent = [(snoozed(f) ? '💤 ' : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || ''), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · ');
+        r.querySelector('.m').textContent = [(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · ');
         r.querySelector('.r').textContent = f.id === currentId ? 'on screen' : '↵ open';
       } else if (it.k === 'h') {
         r.classList.add('s-hidden');
@@ -2258,7 +2278,7 @@
     document.getElementById('nav-name').textContent = turbo && turboClear ? '⚡ All clear' : f ? `${turbo ? '⚡ ' : ''}${f.meta.name}` : '';
     const vis = turbo ? turboStrip() : shownIds();
     const pos = f && vis.length > 1 && vis.includes(f.id) ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
-    document.getElementById('nav-status').textContent = f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status) + pos : '';
+    document.getElementById('nav-status').textContent = f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta) + pos : '';
     document.getElementById('nav-done').hidden = st !== 'done';
     document.getElementById('nav-snooze').hidden = !f || !(isWaiting(f) || snoozed(f));
     document.getElementById('nav-snooze').classList.toggle('on', !!f && snoozed(f));
@@ -2281,7 +2301,7 @@
       '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';
     c.querySelector('.cname').textContent = f.meta.name;
     c.querySelector('.cage').textContent = isWaiting(f) || f.meta.status === 'working' ? age(f.meta.since) : '';
-    c.querySelector('.cmsg').textContent = (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + (f.meta.message || STATUS_LABEL[f.meta.status] || f.meta.status);
+    c.querySelector('.cmsg').textContent = (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta);
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
     const nTodo = sessionTodos(f.id).length;
@@ -2644,6 +2664,8 @@
     if (!text) return ta.focus();
     const sid = todoForm.elements.sid.value || null, tag = todoForm.elements.tag.value.replace(/\s+/g, ' ').trim();
     if (!sendTodo({ op: 'add', text, sessionId: sid, tag })) return;
+    const sf = sid && frames.get(sid); // on the hub, for a Mac that's asleep: it's kept here until that Mac is back
+    if (isHub && sf && sf.meta.status === 'offline' && sf.meta.machine) toast(`☑ Todo saved. It reaches ${sf.meta.machine} when that Mac is back online.`);
     warnOldMacTag(sid ? keyOfSession(sid) : 'local', tag);
     ta.value = ''; growTodoInput();
     if (!isTouch) ta.focus();
@@ -2825,9 +2847,50 @@
   function showTurboClear() {
     if (turboClear) return;
     turboClear = true;
+    playAllClear();
     const a = document.activeElement; // keys must not go to a terminal hidden under "All clear"
     if (a && a.classList.contains('xterm-helper-textarea')) a.blur();
     renderTabs(); paintTurbo(); renderShell();
+  }
+  // ⚡ All clear: a short animation, a saying (never the same twice in a row) and what's still working.
+  const SAYINGS = [
+    ['Well begun is half done.', 'Proverb'], ['Rest is not idleness.', 'Proverb'], ['Slow and steady wins the race.', 'Aesop'],
+    ['A journey of a thousand miles begins with a single step.', 'Lao Tzu'], ['Fall seven times, stand up eight.', 'Japanese proverb'],
+    ['Little by little, one travels far.', 'Spanish proverb'], ['A smooth sea never made a skilled sailor.', 'Proverb'],
+    ['The best time to plant a tree was twenty years ago. The second best time is now.', 'Proverb'],
+    ['Many hands make light work.', 'Proverb'], ['Patience is bitter, but its fruit is sweet.', 'Proverb'],
+    ['He who is not satisfied with a little is satisfied with nothing.', 'Epicurus'], ['Well done is better than well said.', 'Benjamin Franklin'],
+    ['Energy and persistence conquer all things.', 'Benjamin Franklin'], ['Lost time is never found again.', 'Benjamin Franklin'],
+    ['It does not matter how slowly you go as long as you do not stop.', 'Confucius'], ['Knowing is not enough; we must apply.', 'Goethe'],
+    ['Nothing is particularly hard if you divide it into small jobs.', 'Henry Ford'], ['Simplicity is the ultimate sophistication.', 'Saying'],
+    ['Done is better than perfect.', 'Saying'], ['Measure twice, cut once.', 'Proverb'], ['Even a mountain is climbed one step at a time.', 'Proverb'],
+    ['The early bird gets the worm.', 'Proverb'], ['Every expert was once a beginner.', 'Saying'], ['Great things are done by a series of small things brought together.', 'Vincent van Gogh'],
+    ['Quality is not an act, it is a habit.', 'Saying'], ['Where there is a will, there is a way.', 'Proverb'], ['Do what you can, with what you have, where you are.', 'Theodore Roosevelt'],
+    ['Happiness depends upon ourselves.', 'Aristotle'], ['We are what we repeatedly do.', 'Will Durant'], ['The secret of getting ahead is getting started.', 'Saying'],
+    ['Make hay while the sun shines.', 'Proverb'], ['Calm seas are a good time to mend the sails.', 'Saying'], ['A goal without a plan is just a wish.', 'Saying'],
+    ['When the going gets tough, the tough take a break and come back.', 'Claude Grid'], ['An empty queue is a full mind.', 'Claude Grid'],
+    ['Simple things should be simple.', 'Alan Kay'], ['First, solve the problem. Then, write the code.', 'John Johnson'],
+    ['Programs must be written for people to read.', 'Harold Abelson'], ['Talk is cheap. Show me the code.', 'Linus Torvalds'],
+    ['Premature optimization is the root of all evil.', 'Donald Knuth'], ['Make it work, make it right, make it fast.', 'Kent Beck'],
+    ['Weeks of coding can save you hours of planning.', 'Saying'], ['There is no place like 127.0.0.1.', 'Saying'],
+    ['It works on my machine.', 'Every developer'], ['Every session answered. Water break?', 'Claude Grid'],
+    ['The robots are busy. You have earned a coffee.', 'Claude Grid'], ['Stand up, stretch, look out of a window.', 'Claude Grid'],
+    ['Inbox zero, mind zero.', 'Claude Grid'], ['Nothing to approve. Enjoy the quiet.', 'Claude Grid'], ['You are faster than the queue.', 'Claude Grid'],
+    ['Breathe in, breathe out, ship it.', 'Claude Grid'], ['All quiet on the terminal front.', 'Claude Grid'],
+    ['Small steps every day.', 'Saying'], ['What stands in the way becomes the way.', 'Marcus Aurelius'], ['Waste no more time arguing what a good person should be. Be one.', 'Marcus Aurelius'],
+    ['He who has a why can bear almost any how.', 'Nietzsche'], ['Luck is what happens when preparation meets opportunity.', 'Saying'],
+    ['While we are postponing, life speeds by.', 'Seneca'], ['No man ever steps in the same river twice.', 'Heraclitus'],
+    ['The more you know, the more you know you don\'t know.', 'Saying'],
+  ];
+  function playAllClear() {
+    let last = -1; try { last = +localStorage.getItem('cg-saying'); } catch {}
+    let i = Math.floor(Math.random() * SAYINGS.length);
+    if (i === last) i = (i + 1) % SAYINGS.length;
+    try { localStorage.setItem('cg-saying', String(i)); } catch {}
+    const say = turboClearEl.querySelector('.tc-say');
+    say.textContent = `“${SAYINGS[i][0]}”`;
+    const by = document.createElement('small'); by.textContent = SAYINGS[i][1]; say.appendChild(by);
+    turboClearEl.classList.remove('go'); void turboClearEl.offsetWidth; turboClearEl.classList.add('go'); // replay the animation
   }
   function turboEnter() {
     const cur = currentId && frames.get(currentId), ids = turboIds();
@@ -2854,8 +2917,14 @@
     const wait = Math.max(left + 1000 - now, lastUserInput + 2500 - now); // see it worked; and not while typing
     clearTimeout(turboTimer);
     if (curOk && wait > 0) { turboTimer = setTimeout(turboCheck, wait + 20); return paintTurbo(); }
+    const from = curOk && turboLeft && turboLeft.id === cur.id ? cur : null;
     turboLeft = null;
-    if (ids.length) turboGo(ids[0]); else showTurboClear();
+    if (!ids.length) return showTurboClear();
+    turboGo(ids[0]);
+    // Auto switch moved you: say where and why, with a way back (never names of hidden sessions: they aren't in ids)
+    const to = frames.get(ids[0]);
+    if (from && to && !isPhone()) toast(`⚡ Moved on to ${to.meta.name}: ${to.meta.status === 'needs' ? 'it needs you' : 'Claude finished there'}.`, false,
+      { label: `Back to ${from.meta.name}`, run: () => frames.has(from.id) && turboGo(from.id) });
   }
   function paintTurbo() {
     document.body.classList.toggle('turbo', turbo);
@@ -2867,6 +2936,8 @@
     document.querySelector('#home-turbo .tcount').textContent = n || '';
     document.querySelector('#home-turbo .tcount').hidden = !n;
     turboClearEl.hidden = !(turbo && turboClear);
+    const working = order.map((id) => frames.get(id)).filter((f) => f && isVisible(f.id) && (f.meta.status === 'working' || f.meta.status === 'starting') && !snoozed(f));
+    turboClearEl.querySelector('.tc-work').textContent = working.length ? `${working.length} still working: ${working.slice(0, 4).map((f) => f.meta.name).join(', ')}${working.length > 4 ? '…' : ''}` : '';
     turboClearEl.querySelector('.tc-hidden').textContent = hiddenN ? `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting` : ''; // no names (screen sharing)
     if (!turbo) { turboLookEl.hidden = true; return; }
     const info = document.getElementById('turbo-info');
@@ -2971,6 +3042,7 @@
     const j = r ? await r.json().catch(() => ({})) : {};
     if (!r || !r.ok) return toast(j.error || 'Could not start the update', true);
     toast('Updating the server: this page reloads by itself when it is done.');
+    try { localStorage.setItem('cg-updating', String(Date.now())); } catch {}
     hubUpd = { ...hubUpd, status: { state: 'running', message: 'starting', at: Date.now() } };
     paintUpdates();
     pollHubUpdate(5000);
@@ -2982,6 +3054,7 @@
     const r = await fetch('/api/update').catch(() => null);
     if (r && r.ok) { hubUpd = await r.json().catch(() => null); paintUpdates(); }
     const running = hubUpd?.status?.state === 'running';
+    if (running) try { localStorage.setItem('cg-updating', String(Date.now())); } catch {} // the coming disconnect is the update
     hubUpdTimer = setTimeout(() => pollHubUpdate(running ? 5000 : 3600e3), ms || (running ? 5000 : 3600e3));
   }
   if (native?.onUpdate) { native.onUpdate((st) => { appUpd = st; paintUpdates(); }); native.update('state'); }

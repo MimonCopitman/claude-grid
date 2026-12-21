@@ -334,7 +334,7 @@ const cleanTag = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 24)
 function restoredStatus(status, message, since) {
   const at = since || Date.now();
   if (status === 'done') return { status: 'done', message: 'Your turn (from before Claude Grid closed)', since: at };
-  if (status === 'seen') return { status: 'seen', message: 'Marked as done', since: at };
+  if (status === 'seen') return { status: 'seen', message: 'Quiet', since: at };
   if (status === 'needs') {
     if (/when Claude Grid closed/.test(message || '')) return { status: 'needs', message, since: at }; // already noted
     return { status: 'needs', message: `Was waiting for you when Claude Grid closed — ${message || 'check it'}`.slice(0, 160), since: at };
@@ -413,13 +413,13 @@ function handleHook(id, ev, payload) {
         s.since = r.since; // keep the original time ("waiting 2h")
         broadcast({ t: 'status', id: s.id, status: r.status, message: r.message, since: s.since });
       } else {
-        setStatus(s, 'idle', 'Ready');
+        setStatus(s, 'idle', 'Quiet');
       }
       break;
     case 'UserPromptSubmit':
     case 'PostToolUse':
       s.restoreStatus = null;
-      setStatus(s, 'working', 'Working…');
+      setStatus(s, 'working', 'Working');
       break;
     case 'PermissionRequest': {
       const tool = (payload && payload.tool_name) || 'a tool';
@@ -430,14 +430,14 @@ function handleHook(id, ev, payload) {
       const type = (payload && payload.notification_type) || '';
       const msg = (payload && payload.message) || 'Needs your attention';
       if (type === 'idle_prompt' || /waiting for your input/i.test(msg)) {
-        if (s.status !== 'needs' && s.status !== 'seen') setStatus(s, 'done', 'Waiting for your next message');
+        if (s.status !== 'needs' && s.status !== 'seen') setStatus(s, 'done', 'Your turn');
       } else if (!type || /permission|elicitation|needs_input/.test(type)) {
         setStatus(s, 'needs', msg);
       } // other types (auth_success, quota…, agent_completed) are informational
       break;
     }
     case 'Stop':
-      setStatus(s, 'done', 'Finished — your turn');
+      setStatus(s, 'done', 'Your turn');
       break;
     case 'SessionEnd':
       setStatus(s, 'shell', 'Claude exited');
@@ -1473,7 +1473,7 @@ function handleClientMessage(m, ws) {
         const list = m.all ? [...sessions.values()] : s ? [s] : [];
         for (const x of list) {
           if (m.all && isSnoozed(x)) continue; // "All done" is about what's highlighted now; a snoozed one still reminds
-          if (x.status === 'done' || (m.force && x.status === 'needs')) { setStatus(x, 'seen', 'Marked as done'); setSnooze(x, 0); }
+          if (x.status === 'done' || (m.force && x.status === 'needs')) { setStatus(x, 'seen', 'Quiet'); setSnooze(x, 0); }
         }
         break;
       }

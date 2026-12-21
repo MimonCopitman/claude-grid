@@ -2,16 +2,23 @@
 
 A Mac app with all your Claude Code terminals in one window. Each terminal lights up when its session needs you.
 
-| Color | Meaning |
-|---|---|
-| 🟠 Orange, pulsing | **Needs you**: a permission prompt or a question from Claude |
-| 🟢 Green | **Your turn**: Claude finished |
-| 🔵 Blue, blinking dot | Working |
-| ⚪ Grey | Ready / idle |
+| Color | Mark | Meaning |
+|---|---|---|
+| 🟠 Orange, pulsing | **!** | **Needs you**: a permission prompt or a question from Claude |
+| 🟢 Green | **✓** | **Your turn**: Claude finished |
+| 🔵 Blue | spinning ring | **Working** |
+| ⚪ Grey | empty ring | **Quiet**: nothing going on (you already saw it, or it's waiting for a first message) |
+
+The mark inside each dot means you can tell them apart without the colors too (color blindness, or a theme where
+orange and green look close). These four words are used everywhere: Mac, iPad, iPhone and notifications.
 
 The Dock icon shows a badge with how many sessions need you. It also bounces when one needs you while you're in another app.
 
 Every frame is a real terminal (your zsh, with your `.zshrc`). Everything works the same way: `cd`, `git`, slash commands, `!` bash mode, Esc, Shift+Tab, `/resume`.
+
+**Things that happen by themselves say so**: a calm "Reconnecting…" note when the link drops for more than a moment
+("Claude Grid is installing an update…" while your hub updates), "Claude Grid is updated to 2.0.x" after an update,
+and on the hub "Todo saved. It reaches MacBook Pro when that Mac is back online."
 
 ## All your machines + iPad + a cloud server (Hub)
 
@@ -122,7 +129,10 @@ The browser version still works if you prefer it: `./start.sh`.
   typing, and a new orange session never takes the screen away from the one you are answering: it waits in the strip.
 - The strip at the top lists everything waiting (click one to jump to it). **⏩ Auto / ✋ Manual**: in Manual you move on
   yourself (›, ⌘J or a swipe).
-- Nothing left: **All clear**. New ones appear by themselves.
+- Nothing left: **All clear**, with a short animation and a saying (a different one each time). It also lists what's
+  still working. New ones appear by themselves.
+- When **Auto** moves you on, a note says where and why ("Moved on to api-server: Claude finished there"), with a
+  **Back to …** button.
 - Turbo follows the tag bar: hide a tag (or ⌥-click to show only one) and Turbo shows only the rest. Hidden sessions
   only appear as a count.
 - Open it with **⚡ Turbo** in the top bar (it shows how many are waiting) or **⌘⇧J**. On the iPhone: **⚡ Turbo** on the
@@ -205,7 +215,7 @@ Drag files from Finder onto a terminal, and their paths are typed in, escaped li
 ## Renaming and "mark as done"
 
 - **Rename**: double-click a name (on a frame or a Focus tab), click ✎, or press ⌘R. Type the new name and press Enter. Esc cancels.
-- **Mark as done**: when a session is green ("your turn") but you don't want to reply now, click **✓ Done** on the frame, click ✓ on its tab or top-bar chip, or press ⌘D. The highlight stops and the session leaves the top bar. A hollow green dot stays, so you still know it's waiting. **✓ All done** in the top bar clears every green session at once.
+- **Mark as done**: when a session is green ("your turn") but you don't want to reply now, click **✓ Done** on the frame, click ✓ on its tab or top-bar chip, or press ⌘D. The highlight stops, the session leaves the top bar and becomes **Quiet** (an empty ring). **✓ All done** in the top bar clears every green session at once.
 - As soon as you send that session a new message, it goes back to normal tracking.
 
 ## Snooze: "remind me later" (💤)
