@@ -304,7 +304,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - **⚡ All clear** (`playAllClear`): `.go` replays a CSS animation (no JS timers), a saying from `SAYINGS` (built in, never
   the same twice in a row: `cg-saying`) and "N still working" (visible sessions only). Still under prefers-reduced-motion.
 - **Line icons + Settings (2.0.46)**: icons are `<symbol id="i-…">` in index.html, drawn with `ic(name)` (stroke =
-  currentColor, so every theme works); sheets still pass the old emoji and `EMOJI_IC` maps them. **Settings** (`#settings`,
+  currentColor, so every theme works); sheets still pass the old emoji and `EMOJI_IC` maps them. Any other text that
+  may carry an emoji goes in with `el.innerHTML = icx(text)` (escapes first, then emoji → icon), never textContent: a
+  color emoji left on screen (🙈 💤 💻 ⏱ …) is a bug (2.0.49). Keyboard signs (⌘ ⇧ ↩ ← →) are fine. **Settings** (`#settings`,
   `openSettings(section)`, `ST.<section>` builders) replaced the top bar's theme switch, 🎨, 🔔, ↺ Layout and the phone's
   settings sheet. It is redrawn from scratch on every change (`renderSettings`); put user/remote text in with textContent.
   Its state (`stDlg`, `stSection`) is declared near the top of app.js: status, hub and update changes repaint it early.

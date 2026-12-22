@@ -37,7 +37,7 @@
 </head>
 <body>
   <div id="bar">
-    <b id="title">🌐</b>
+    <b id="title">Claude's Chrome</b>
     <span id="state">Connecting…</span>
     <select id="tabs" title="Tabs in Claude's Chrome"></select>
     <button id="back" title="Back">←</button>
@@ -45,13 +45,13 @@
     <button id="reload" title="Reload">↻</button>
     <input id="url" type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Address">
     <span id="keys">
-      <button id="btn-kbd" title="Type into the page">⌨︎</button>
+      <button id="btn-kbd" title="Type into the page">Keyboard</button>
       <button data-key="Escape">Esc</button>
       <button data-key="Tab">Tab</button>
       <button data-key="Enter">↩</button>
       <button data-key="Backspace">⌫</button>
     </span>
-    <button id="ctl" title="Watch only, or click and type in Claude's Chrome">👁 Watching</button>
+    <button id="ctl" title="Watch only, or click and type in Claude's Chrome">Watching</button>
   </div>
   <div id="screen">
     <img id="img" alt="" draggable="false">
@@ -66,7 +66,7 @@
   const key = qs.get('m') || 'local', macName = qs.get('name') || 'this Mac';
   const $ = (id) => document.getElementById(id);
   const img = $('img'), screenEl = $('screen'), stateEl = $('state'), msg = $('msg'), tabsEl = $('tabs'), urlEl = $('url'), kb = $('kb');
-  $('title').textContent = `🌐 ${macName}`;
+  $('title').textContent = `Claude's Chrome on ${macName}`;
   document.title = `Claude's Chrome on ${macName} — Claude Grid`;
   let openUrl = /^https?:\/\//i.test(qs.get('open') || '') ? qs.get('open') : '';
   let ws = null, st = null, meta = { w: 0, h: 0 }, control = false, gotState = false, retry = 0, quietT = 0;
@@ -130,7 +130,7 @@
     control = on;
     document.body.classList.toggle('control', on);
     $('ctl').classList.toggle('on', on);
-    $('ctl').textContent = on ? '✋ Controlling' : '👁 Watching';
+    $('ctl').textContent = on ? 'Controlling' : 'Watching';
     urlEl.disabled = !on; tabsEl.disabled = false;
     for (const id of ['back', 'fwd', 'reload']) $(id).disabled = !on;
     if (!on) kb.blur();

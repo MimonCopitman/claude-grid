@@ -9,7 +9,13 @@
   const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
   // menus and sheets still name their icons with the old emoji: drawn as the matching line icon
   const EMOJI_IC = { '💤': 'moon', '☑': 'todo', '✎': 'pencil', '🏷': 'tag', '🙈': 'eye-off', '↻': 'restart', '✕': 'x', '✓': 'check',
-    '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt' };
+    '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt',
+    '🌆': 'sunset', '🌅': 'sun', '📅': 'calendar', '🗓': 'clock', '🔗': 'link', '📎': 'clip', '📁': 'folder', '🏠': 'home', '✋': 'hand',
+    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard' };
+  // text that may start with one of those emoji → escaped HTML with the line icon instead (safe for names: escaped first)
+  const EMOJI_RE = new RegExp(`(${Object.keys(EMOJI_IC).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})[\uFE0E\uFE0F]?`, 'gu');
+  const icx = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    .replace(EMOJI_RE, (m, k) => ic(EMOJI_IC[k]));
   const isLocalPage = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(location.host);
   let isHub = false, hubName = '';
   let uiVersion = '';             // server version this page was loaded with (see 'list')
@@ -20,7 +26,7 @@
     document.getElementById('keys').innerHTML = [
       '<span><kbd>⌘</kbd><kbd>J</kbd> next that needs you</span>',
       '<span><kbd>⌘</kbd><kbd>↩</kbd> grid ⇄ focus</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>J</kbd> ⚡ turbo</span>',
+      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>J</kbd> turbo</span>',
       '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>[</kbd><kbd>]</kbd> or two-finger swipe: switch</span>',
       '<span><kbd>⌘</kbd><kbd>1</kbd>–<kbd>9</kbd> go to session</span>',
       '<span><kbd>⌘</kbd><kbd>D</kbd> mark done</span>',
@@ -275,7 +281,7 @@
       f.el.querySelector('.fcwd').title = s.cwd;
       paintTag(f);
       const mEl = f.el.querySelector('.fmach');
-      mEl.textContent = s.machine ? `💻 ${s.machine}` : '';
+      mEl.innerHTML = s.machine ? icx(`💻 ${s.machine}`) : '';
       f.el.classList.toggle('offline', !!s.offline);
       updateStatus(s.id, s.status, s.message, s.since, true);
     }
@@ -317,7 +323,7 @@
         </span>
       </div>
       <div class="fterm"></div>
-      <div class="fprop" hidden><button type="button" class="fp-use"><span class="fp-l">☑ Next</span><span class="fp-t"></span></button><button type="button" class="fp-more" title="All todos for this session"></button><button type="button" class="fp-x" title="Not now" aria-label="Not now">✕</button></div>
+      <div class="fprop" hidden><button type="button" class="fp-use"><span class="fp-l">${ic('todo')} Next</span><span class="fp-t"></span></button><button type="button" class="fp-more" title="All todos for this session"></button><button type="button" class="fp-x" title="Not now" aria-label="Not now">✕</button></div>
       <div class="drop-hint"></div>`;
     grid.appendChild(el);
 
@@ -956,7 +962,7 @@
         const c = document.createElement('button');
         c.className = 'tagchip machine' + (hiddenMachines.has(key) ? ' off' : '') + (offline ? ' is-offline' : '');
         c.innerHTML = `<span></span><em>${n}</em>`;
-        c.querySelector('span').textContent = `💻 ${name || 'This Mac'}${offline ? ' (offline)' : ''}`;
+        c.querySelector('span').innerHTML = icx(`💻 ${name || 'This Mac'}${offline ? ' (offline)' : ''}`);
         c.title = hiddenMachines.has(key) ? 'Hidden — click to show' : 'Click to hide this machine’s sessions';
         c.onclick = () => toggleMachine(key);
         list.appendChild(c);
@@ -972,7 +978,7 @@
       const c = document.createElement('button');
       c.className = 'tagchip' + (hiddenTags.has(key) ? ' off' : '');
       c.style.setProperty('--tagc', key === NO_TAG ? 'var(--muted)' : tagColor(label));
-      c.innerHTML = `<i></i><span></span><em>${n || !nTodo ? n : `☑ ${nTodo}`}</em>`; // a tag used only on todos: count those
+      c.innerHTML = `<i></i><span></span><em>${n || !nTodo ? n : `${ic('todo')}${nTodo}`}</em>`; // a tag used only on todos: count those
       c.querySelector('span').textContent = label;
       c.title = hiddenTags.has(key)
         ? `"${label}" is hidden — click to show`
@@ -984,7 +990,7 @@
     g.hidden = tags.length < 2;
     const h = document.getElementById('btn-hidden');
     h.hidden = hiddenCount === 0;
-    h.textContent = `🙈 ${hiddenCount} hidden`;
+    h.innerHTML = icx(`🙈 ${hiddenCount} hidden`);
     requestAnimationFrame(() => frames.forEach(refit));
   }
 
@@ -1078,14 +1084,14 @@
   async function renderMachines() {
     const { machines: list = [], hub = '' } = await api('machines', {});
     const box = document.getElementById('machines-list');
-    box.innerHTML = `<div class="mrow"><b>💻 ${esc(hub || 'Server')}</b><span class="ok">this server</span></div>` + (list.length ? '' : '<p class="note">No Macs paired yet.</p>');
+    box.innerHTML = `<div class="mrow"><b>${ic('laptop')} ${esc(hub || 'Server')}</b><span class="ok">this server</span></div>` + (list.length ? '' : '<p class="note">No Macs paired yet.</p>');
     for (const m of list) {
       const row = document.createElement('div');
       row.className = 'mrow';
       row.innerHTML = `<b></b><span class="${m.online ? 'ok' : 'off'}">${m.online ? `online · ${m.sessions} sessions` : 'offline'}</span><span class="mver"></span><button>Remove</button>`;
-      row.querySelector('b').textContent = `💻 ${m.name}`;
+      row.querySelector('b').innerHTML = icx(`💻 ${m.name}`);
       const mv = row.querySelector('.mver');
-      if (m.online && macBehind(m)) { mv.textContent = `⬆ on ${m.version || 'an older version'} — update it`; mv.title = 'Open Claude Grid on that Mac: Claude Grid → Check for Updates…'; mv.classList.add('behind'); }
+      if (m.online && macBehind(m)) { mv.innerHTML = icx(`⬆ on ${m.version || 'an older version'} — update it`); mv.title = 'Open Claude Grid on that Mac: Claude Grid → Check for Updates…'; mv.classList.add('behind'); }
       else mv.textContent = m.version ? `v${m.version}` : '';
       row.querySelector('button').onclick = async () => {
         if (!ask(`Remove "${m.name}"? It will be disconnected and its pairing code stops working.`)) return;
@@ -1110,7 +1116,7 @@
   function toast(msg, error, act) {
     const t = document.createElement('div');
     t.className = 'toast' + (error ? ' error' : '');
-    const span = document.createElement('span'); span.textContent = msg; t.appendChild(span);
+    const span = document.createElement('span'); span.innerHTML = icx(msg); t.appendChild(span);
     if (act) {
       document.querySelectorAll('.toast.has-act').forEach((o) => o.remove()); // one action note at a time
       t.classList.add('has-act');
@@ -1323,12 +1329,12 @@
       t.className = `tab s-${shownStatus(f)}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
       if (tg) t.style.setProperty('--tagc', tagColor(tg));
       t.draggable = !turbo; // the queue's order is by urgency, not yours
-      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? '<span class="zz">💤</span>' : ''}${f.reminded && isWaiting(f) ? '<span class="zz" title="Back from a snooze">⏰</span>' : ''}<span class="nm"></span>` +
+      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? `<span class="zz">${ic('moon')}</span>` : ''}${f.reminded && isWaiting(f) ? `<span class="zz" title="Back from a snooze">${ic('clock')}</span>` : ''}<span class="nm"></span>` +
         (f.meta.status === 'done' && !snoozed(f) ? '<span class="tack" title="Mark as done">✓</span>' : '');
       t.querySelector('.nm').textContent = f.meta.name;
       t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
       t.querySelector('.tack')?.addEventListener('click', (e) => { e.stopPropagation(); markDone(id); });
-      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? '💤 snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${msgOf(f.meta)}`;
+      t.title = `${tg ? '[' + tg + '] ' : ''}${f.meta.cwd}\n${snoozed(f) ? 'Snoozed until ' + clock(f.meta.snoozeUntil) + ' · ' : ''}${msgOf(f.meta)}`;
       t.onclick = () => focusFrame(id);
       if (!turbo) makeTabDraggable(t, id);
       tablist.appendChild(t);
@@ -1390,7 +1396,7 @@
     if (snoozed(f)) parts.unshift(`💤 until ${clock(f.meta.snoozeUntil)}`);
     if (f.title && f.meta.status !== 'needs') parts.push(f.title);
     const el = f.el.querySelector('.fmsg');
-    el.textContent = parts.join(' · ');
+    el.innerHTML = icx(parts.join(' · '));
     el.title = el.textContent;
   }
 
@@ -1406,7 +1412,7 @@
       chip.className = `chip ${f.meta.status}`;
       chip.innerHTML = `<b></b><span class="txt"></span><span class="age"></span>` +
         (f.meta.status === 'done' ? '<span class="cack" title="Mark as done">✓</span>' : '') +
-        '<span class="csnz" title="Snooze — remind me later">💤</span>';
+        `<span class="csnz" title="Snooze — remind me later">${ic('moon')}</span>`;
       chip.querySelector('b').textContent = f.meta.name;
       chip.querySelector('.txt').textContent = f.meta.status === 'needs' ? (f.meta.message || 'needs you') : 'your turn';
       chip.querySelector('.age').textContent = age(f.meta.since);
@@ -1420,7 +1426,7 @@
     if (asleep) {
       const z = document.createElement('span');
       z.className = 'chip snoozed';
-      z.textContent = `💤 ${asleep} snoozed`;
+      z.innerHTML = icx(`💤 ${asleep} snoozed`);
       z.title = 'Snoozed sessions: quiet until their time, then you get a reminder — click to see or wake them';
       z.onclick = snoozedSheet;
       attention.appendChild(z);
@@ -1428,7 +1434,7 @@
     if (hiddenWaiting) { // no names — safe while sharing your screen
       const h = document.createElement('span');
       h.className = 'chip hidden-waiting';
-      h.textContent = `🙈 ${hiddenWaiting} hidden waiting`;
+      h.innerHTML = icx(`🙈 ${hiddenWaiting} hidden waiting`);
       h.title = 'Hidden sessions waiting for you — click to see the hidden list';
       h.onclick = openHiddenMenu;
       attention.appendChild(h);
@@ -1436,7 +1442,7 @@
     if (waiting.filter((f) => f.meta.status === 'done').length > 1) {
       const all = document.createElement('span');
       all.className = 'chip clear';
-      all.textContent = '✓ All done';
+      all.innerHTML = icx('✓ All done');
       all.title = 'Mark every "your turn" session as done (⌘⇧D)';
       all.onclick = markAllDone;
       attention.appendChild(all);
@@ -1768,7 +1774,7 @@
     await new Promise((ok) => { r.mr.onstop = ok; r.mr.stop(); });
     r.stream.getTracks().forEach((t) => t.stop()); // release the microphone
     const blob = new Blob(r.chunks, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
-    if (Date.now() - r.started < 600 || !blob.size) return toast('Too short. Tap 🎤, speak, then tap ■.', true);
+    if (Date.now() - r.started < 600 || !blob.size) return toast('Too short. Tap the microphone, speak, then tap ■.', true);
     toast('Turning your voice into text…');
     try {
       const res = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
@@ -1866,7 +1872,7 @@
     if (writeEl.open && writeF === f) { if (!byPen) writeTa.focus(); return; }
     if (writeEl.open && writeF) writeF.draft = writeTa.value; // switching to another session's box
     writeF = f;
-    writeEl.querySelector('.wb-title').textContent = `✍︎ To ${isVisible(f.id) ? f.meta.name : 'a hidden session'}`; // never a hidden one's name
+    writeEl.querySelector('.wb-title').innerHTML = icx(`✍︎ To ${isVisible(f.id) ? f.meta.name : 'a hidden session'}`); // never a hidden one's name
     writeTa.value = f.draft || '';
     writeGeom(writeSaved());
     if (!writeEl.open) writeEl.show();
@@ -1977,7 +1983,7 @@
   const bPanel = document.getElementById('browser-panel'), bFrame = document.getElementById('browser-frame');
   const bHead = bPanel.querySelector('.bp-head');
   function showPanel(src, title, hint) {
-    bHead.querySelector('b').textContent = title; bHead.querySelector('.hint').textContent = hint; bHead.querySelector('a').href = src;
+    bHead.querySelector('b').innerHTML = icx(title); bHead.querySelector('.hint').textContent = hint; bHead.querySelector('a').href = src;
     bPanel.hidden = false;
     if (bFrame.getAttribute('src') !== src) bFrame.src = src;
   }
@@ -1990,7 +1996,7 @@
   }
   function openChrome(key, name, open) {
     showPanel(`/chrome.html?m=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}${open ? `&open=${encodeURIComponent(open)}` : ''}`,
-      `🌐 Claude's Chrome on ${name}`, 'Only that Chrome window, live. 👁 Watching: tap ✋ to click and type');
+      `🌐 Claude's Chrome on ${name}`, 'Only that Chrome window, live. It opens watch-only: tap Control to click and type');
   }
   function pickChrome() {
     const list = chromeMachines();
@@ -2059,7 +2065,7 @@
   let browseSeq = 0;
   const ltr = (t) => `\u200E${t}\u200E`; // paths are cut from the left (rtl trick); keep the slashes where they belong
   function dirButtons(list, label) {
-    return list.map((d) => `<button type="button" data-dir="${esc(d)}">📁 ${esc(label ? label(d) : base(d))}<span class="p">${esc(ltr(shortPath(d)))}</span></button>`).join('');
+    return list.map((d) => `<button type="button" data-dir="${esc(d)}">${ic('folder')} ${esc(label ? label(d) : base(d))}<span class="p">${esc(ltr(shortPath(d)))}</span></button>`).join('');
   }
   async function showStart() {
     const seq = ++browseSeq;
@@ -2072,7 +2078,7 @@
     dirItems.innerHTML =
       (recent.length ? `<div class="sec">Open now</div>${dirButtons(recent)}` : '') +
       (proj.length ? `<div class="sec">Projects with Claude conversations</div>${dirButtons(proj)}` : '') +
-      `<div class="sec">Browse</div><button type="button" data-dir="${esc(home || '~')}">🏠 Home folder<span class="p">${esc(ltr(shortPath(home || '~')))}</span></button>`;
+      `<div class="sec">Browse</div><button type="button" data-dir="${esc(home || '~')}">${ic('home')} Home folder<span class="p">${esc(ltr(shortPath(home || '~')))}</span></button>`;
   }
   async function browse(dir) {
     const seq = ++browseSeq;
@@ -2212,11 +2218,11 @@
         const f = it.f;
         r.classList.add(`s-${shownStatus(f)}`);
         r.querySelector('b').textContent = f.meta.name;
-        r.querySelector('.m').textContent = [(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · ');
+        r.querySelector('.m').innerHTML = icx([(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
         r.querySelector('.r').textContent = f.id === currentId ? 'on screen' : '↵ open';
       } else if (it.k === 'h') {
         r.classList.add('s-hidden');
-        r.querySelector('b').textContent = `🙈 ${it.n} hidden session${it.n === 1 ? '' : 's'}`;
+        r.querySelector('b').innerHTML = icx(`🙈 ${it.n} hidden session${it.n === 1 ? '' : 's'}`);
         r.querySelector('.r').textContent = 'show the list';
       } else {
         const c = it.c;
@@ -2329,10 +2335,10 @@
     const f = frames.get(currentId);
     const st = f ? shownStatus(f) : '';
     document.getElementById('navbar').className = (st ? `s-${st}` : '') + (turbo ? ' turbo' : '');
-    document.getElementById('nav-name').textContent = turbo && turboClear ? '⚡ All clear' : f ? `${turbo ? '⚡ ' : ''}${f.meta.name}` : '';
+    document.getElementById('nav-name').innerHTML = icx(turbo && turboClear ? '⚡ All clear' : f ? `${turbo ? '⚡ ' : ''}${f.meta.name}` : '');
     const vis = turbo ? turboStrip() : shownIds();
     const pos = f && vis.length > 1 && vis.includes(f.id) ? `  ·  ${vis.indexOf(f.id) + 1}/${vis.length}` : '';
-    document.getElementById('nav-status').textContent = f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta) + pos : '';
+    document.getElementById('nav-status').innerHTML = icx(f ? (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta) + pos : '');
     document.getElementById('nav-done').hidden = st !== 'done';
     document.getElementById('nav-snooze').hidden = !f || !(isWaiting(f) || snoozed(f));
     document.getElementById('nav-snooze').classList.toggle('on', !!f && snoozed(f));
@@ -2355,11 +2361,11 @@
       '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';
     c.querySelector('.cname').textContent = f.meta.name;
     c.querySelector('.cage').textContent = isWaiting(f) || f.meta.status === 'working' ? age(f.meta.since) : '';
-    c.querySelector('.cmsg').textContent = (snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta);
+    c.querySelector('.cmsg').innerHTML = icx((snoozed(f) ? `💤 until ${clock(f.meta.snoozeUntil)} · ` : '') + msgOf(f.meta));
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
     const nTodo = sessionTodos(f.id).length;
-    meta.appendChild(document.createTextNode([nTodo ? `☑ ${nTodo}` : '', isHub && f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
+    meta.insertAdjacentHTML('beforeend', icx([nTodo ? `☑ ${nTodo}` : '', isHub && f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
     c.onclick = (e) => {
       if (e.target.closest('.cack')) return markDone(f.id);
       if (e.target.closest('.cmore')) return sessionActions(f.id);
@@ -2387,7 +2393,7 @@
     const group = (title, list, cls) => {
       if (!list.length) return;
       let h = null;
-      if (title) { h = document.createElement('div'); h.className = `hsec ${cls || ''}`; h.textContent = title; homeList.appendChild(h); }
+      if (title) { h = document.createElement('div'); h.className = `hsec ${cls || ''}`; h.innerHTML = icx(title); homeList.appendChild(h); }
       homeList.appendChild(groupOf(list));
       return h;
     };
@@ -2396,15 +2402,15 @@
     if (turbo && !isPhone()) { // ⚡ Turbo: the queue first, then the rest to look at without leaving Turbo
       const q = turboStrip().map((id) => frames.get(id)).filter(isWaiting);
       const h = document.createElement('div'); h.className = 'hsec turbo';
-      h.textContent = '⚡ Up next'; if (q.length) count(h, q.length);
+      h.innerHTML = icx('⚡ Up next'); if (q.length) count(h, q.length);
       const auto = document.createElement('button'); auto.type = 'button'; auto.className = 'hs-auto';
-      auto.textContent = turboAuto ? '⏩ Auto' : '✋ Manual';
+      auto.innerHTML = icx(turboAuto ? '⏩ Auto' : '✋ Manual');
       auto.title = turboAuto ? 'Auto: after you answer, the next one comes by itself (click for manual)' : 'Manual: you move on yourself — click for auto';
       auto.onclick = toggleTurboAuto;
       h.appendChild(auto);
       homeList.appendChild(h);
       if (q.length) homeList.appendChild(groupOf(q));
-      else homeList.insertAdjacentHTML('beforeend', '<p class="home-calm">⚡ All clear — nothing needs you</p>');
+      else homeList.insertAdjacentHTML('beforeend', `<p class="home-calm">${ic('bolt')} All clear — nothing needs you</p>`);
       const wk = group('Working', working, 'working'); if (wk) count(wk, working.length);
       group('💤 Snoozed', asleep);
       group('Quiet', vis.filter((f) => !isWaiting(f) && !snoozed(f) && f.meta.status !== 'working'));
@@ -2420,7 +2426,7 @@
     const hiddenN = order.length - vis.length;
     if (hiddenN) {
       const h = document.createElement('button'); h.className = 'hidden-row';
-      h.textContent = `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'}`;
+      h.innerHTML = icx(`🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'}`);
       h.onclick = openHiddenSheet; homeList.appendChild(h);
     }
     if (!order.length) {
@@ -2432,7 +2438,7 @@
   // ---- sheets: a list of actions sliding up from the bottom (phone), a small panel on the iPad ----
   function sheet(title, items, sub) {
     sheetEl.innerHTML = '';
-    if (title) { const h = document.createElement('div'); h.className = 'sheet-title'; h.innerHTML = '<b></b><span></span>'; h.querySelector('b').textContent = title; h.querySelector('span').textContent = sub || ''; sheetEl.appendChild(h); }
+    if (title) { const h = document.createElement('div'); h.className = 'sheet-title'; h.innerHTML = '<b></b><span></span>'; h.querySelector('b').innerHTML = icx(title); h.querySelector('span').innerHTML = icx(sub || ''); sheetEl.appendChild(h); }
     const g = document.createElement('div'); g.className = 'sheet-group';
     for (const it of items) {
       if (!it) continue;
@@ -2511,7 +2517,7 @@
     const f = frames.get(id);
     if (!f) return;
     if (!('snoozeUntil' in f.meta)) return toast(`Snooze needs the newest Claude Grid on ${f.meta.machine || 'that computer'}: quit it there and run ./install-app.sh`, true);
-    const go = (until) => { send({ t: 'snooze', id, ms: Math.max(1000, until - Date.now()) }); toast(`💤 Snoozed · reminder ${clock(until)}`); };
+    const go = (until) => { send({ t: 'snooze', id, ms: Math.max(1000, until - Date.now()) }); toast(`Snoozed · reminder ${clock(until)}`); };
     const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
     const inMin = (label, min) => ({ icon: '⏱', label, right: clock(Date.now() + min * 60e3), run: () => go(Date.now() + min * 60e3) });
     const toMonday = (8 - new Date().getDay()) % 7 || 7;
@@ -2673,7 +2679,7 @@
     if (!todoDlg.open) todoDlg.showModal();
     if (!isTouch) todoForm.elements.text.focus(); // touch: no surprise keyboard
   }
-  const sessionLabel = (f) => `${f.meta.name}${machines.length > 1 && f.meta.machine ? ` · 💻 ${f.meta.machine}` : ''}`;
+  const sessionLabel = (f) => `${f.meta.name}${machines.length > 1 && f.meta.machine ? ` · on ${f.meta.machine}` : ''}`;
   function fillTodoSessions(want) {
     const sel = todoForm.elements.sid, was = want === undefined ? sel.value : want;
     sel.innerHTML = '';
@@ -2701,7 +2707,7 @@
     const sid = todoForm.elements.sid.value || null, tag = todoForm.elements.tag.value.replace(/\s+/g, ' ').trim();
     if (!sendTodo({ op: 'add', text, sessionId: sid, tag })) return;
     const sf = sid && frames.get(sid); // on the hub, for a Mac that's asleep: it's kept here until that Mac is back
-    if (isHub && sf && sf.meta.status === 'offline' && sf.meta.machine) toast(`☑ Todo saved. It reaches ${sf.meta.machine} when that Mac is back online.`);
+    if (isHub && sf && sf.meta.status === 'offline' && sf.meta.machine) toast(`Todo saved. It reaches ${sf.meta.machine} when that Mac is back online.`);
     warnOldMacTag(sid ? keyOfSession(sid) : 'local', tag);
     ta.value = ''; growTodoInput();
     if (!isTouch) ta.focus();
@@ -2719,11 +2725,11 @@
     const open = shown.filter((t) => !t.done), done = shown.filter((t) => t.done).sort((a, b) => b.doneAt - a.doneAt);
     const hiddenN = todos.filter((t) => !t.done).length - visible.filter((t) => !t.done).length;
     const filteredOut = visible.filter((t) => !t.done).length - open.length;
-    const note = (cls, txt) => { const p = document.createElement('p'); p.className = cls; p.textContent = txt; todoBox.appendChild(p); return p; };
+    const note = (cls, txt) => { const p = document.createElement('p'); p.className = cls; p.innerHTML = icx(txt); todoBox.appendChild(p); return p; };
     const group = (title, list, go, emptyText) => {
       if (!list.length && !emptyText) return;
       const h = document.createElement(go ? 'button' : 'div');
-      h.className = 'tsec'; h.textContent = title;
+      h.className = 'tsec'; h.innerHTML = icx(title);
       if (go) { h.type = 'button'; h.title = 'Go to this session'; h.onclick = go; }
       todoBox.appendChild(h);
       if (!list.length) return note('tnote', emptyText);
@@ -2740,7 +2746,7 @@
     for (const id of order) if (frames.has(id)) group(sessionLabel(frames.get(id)), take((t) => t.sessionId === id), goTo(id));
     // attached to a session of a computer that is not connected right now
     const away = new Map();
-    for (const t of rest) { const k = `${t.from?.name || 'A session'} · 💻 ${t.machine || 'another computer'}`; if (!away.has(k)) away.set(k, []); away.get(k).push(t); }
+    for (const t of rest) { const k = `${t.from?.name || 'A session'} · on ${t.machine || 'another computer'}`; if (!away.has(k)) away.set(k, []); away.get(k).push(t); }
     for (const [k, l] of away) group(`${k} (not connected right now)`, l);
     if (!open.length && !ctx && !filteredOut) note('tnote tempty', 'Nothing to remember yet. Write a todo above. Attach it to a session and it is offered there as the next prompt.');
     if (filteredOut) note('tnote', `${filteredOut} more with other tags · tap “All” to see them`);
@@ -2800,7 +2806,7 @@
     const from = [];
     if (!t.sessionId && t.from) from.push(`from ${t.from.name || 'a session'}`, shortPath(t.from.cwd), t.from.closed ? `session closed ${ago(t.from.closed)}` : '');
     if (t.done && f) from.push(`in ${f.meta.name}`);
-    if (!f && (t.machineKey || 'local') !== 'local') from.push(`💻 ${t.machine || 'another computer'}${t.offline ? ' (offline: changes reach it when it is back)' : ''}`);
+    if (!f && (t.machineKey || 'local') !== 'local') from.push(`on ${t.machine || 'another computer'}${t.offline ? ' (offline: changes reach it when it is back)' : ''}`);
     const fr = r.querySelector('.tfrom'), tg = todoTag(t), tt = r.querySelector('.ttag');
     fr.querySelector('.tfrom-t').textContent = from.filter(Boolean).join(' · ');
     if (tg) { tt.textContent = tg; tt.style.setProperty('--tagc', tagColor(tg)); tt.title = 'Tag — click to change'; tt.onclick = () => todoTagSheet(t); } else tt.remove();
@@ -2959,7 +2965,7 @@
     turboGo(ids[0]);
     // Auto switch moved you: say where and why, with a way back (never names of hidden sessions: they aren't in ids)
     const to = frames.get(ids[0]);
-    if (from && to && !isPhone()) toast(`⚡ Moved on to ${to.meta.name}: ${to.meta.status === 'needs' ? 'it needs you' : 'Claude finished there'}.`, false,
+    if (from && to && !isPhone()) toast(`Moved on to ${to.meta.name}: ${to.meta.status === 'needs' ? 'it needs you' : 'Claude finished there'}.`, false,
       { label: `Back to ${from.meta.name}`, run: () => frames.has(from.id) && turboGo(from.id) });
   }
   function paintTurbo() {
@@ -2974,13 +2980,13 @@
     turboClearEl.hidden = !(turbo && turboClear);
     const working = order.map((id) => frames.get(id)).filter((f) => f && isVisible(f.id) && (f.meta.status === 'working' || f.meta.status === 'starting') && !snoozed(f));
     turboClearEl.querySelector('.tc-work').textContent = working.length ? `${working.length} still working: ${working.slice(0, 4).map((f) => f.meta.name).join(', ')}${working.length > 4 ? '…' : ''}` : '';
-    turboClearEl.querySelector('.tc-hidden').textContent = hiddenN ? `🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting` : ''; // no names (screen sharing)
+    turboClearEl.querySelector('.tc-hidden').innerHTML = hiddenN ? icx(`🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting`) : ''; // no names (screen sharing)
     if (!turbo) { turboLookEl.hidden = true; return; }
     const info = document.getElementById('turbo-info');
-    info.textContent = n ? `⚡ ${n} waiting` : '⚡ All clear';
+    info.innerHTML = icx(n ? `⚡ ${n} waiting` : '⚡ All clear');
     info.title = hiddenN ? `${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting too` : '';
     const auto = document.getElementById('turbo-auto');
-    auto.textContent = turboAuto ? '⏩ Auto' : '✋ Manual';
+    auto.innerHTML = icx(turboAuto ? '⏩ Auto' : '✋ Manual');
     auto.classList.toggle('on', turboAuto);
     auto.title = turboAuto ? 'Auto: after you answer, the next session comes by itself (click for manual)' : 'Manual: you move on yourself (› or ⌘J) — click for auto';
     // 👀 a session you opened that isn't waiting (from the list, ⌘K or a click): Turbo stays on it until you go back.
@@ -2989,8 +2995,8 @@
     const look = !turboClear && cur && isVisible(cur.id) && !isWaiting(cur) && !(turboAuto && turboLeft && turboLeft.id === cur.id);
     turboLookEl.hidden = !look;
     if (look) {
-      turboLookEl.querySelector('.tl-t').textContent = `👀 ${cur.meta.name} isn't waiting for you — Turbo stays here`;
-      turboLookEl.querySelector('button').textContent = n ? `⚡ Back to queue · ${n}` : '⚡ Back to queue';
+      turboLookEl.querySelector('.tl-t').innerHTML = icx(`👀 ${cur.meta.name} isn't waiting for you — Turbo stays here`);
+      turboLookEl.querySelector('button').innerHTML = icx(n ? `⚡ Back to queue · ${n}` : '⚡ Back to queue');
     }
   }
   function toggleTurbo() {
@@ -3034,7 +3040,7 @@
     const row = (key, text, buttons) => {
       if (updLater.has(key)) return;
       const r = document.createElement('div'); r.className = 'upd-row';
-      const t = document.createElement('span'); t.className = 'upd-t'; t.textContent = text; r.appendChild(t);
+      const t = document.createElement('span'); t.className = 'upd-t'; t.innerHTML = icx(text); r.appendChild(t);
       for (const [label, fn, cls] of buttons) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls; b.onclick = fn; r.appendChild(b); }
       updBar.appendChild(r);
     };
