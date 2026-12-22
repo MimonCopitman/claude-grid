@@ -255,7 +255,7 @@ function create({ dataDir, port, emit, busy }) {
     } catch {}
   }
 
-  return { installed, mcpPath: installed ? mcpPath : '', op, setWatching, state };
+  return { installed, mcpPath: installed ? mcpPath : '', scriptPath: installed ? scriptPath : '', op, setWatching, state };
 }
 
 module.exports = { create };

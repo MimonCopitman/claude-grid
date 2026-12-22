@@ -19,6 +19,62 @@ const UPLOAD_MAX = 95 * 1024 * 1024;   // videos; Cloudflare's upload limit is 1
 const IMAGE_MAX = 20 * 1024 * 1024;
 const expandHome = (p) => (p && p.startsWith('~') ? path.join(HOME, p.slice(1)) : p);
 
+// ---------- Codex conversations (2.0.56), read-only ----------
+// ~/.codex/sessions/YYYY/MM/DD/rollout-…-<id>.jsonl: the first line ("session_meta") holds the id and folder, a later
+// "user_message" what you asked; ~/.codex/session_index.jsonl holds titles. One-off `codex exec` runs are left out:
+// there is no conversation to go back to. Conversations of the Codex desktop app live in its database, not here.
+const CODEX_HOME = process.env.CODEX_HOME || path.join(HOME, '.codex');
+const CODEX_SESSIONS = path.join(CODEX_HOME, 'sessions');
+function codexFiles(limit = 400) {
+  const nums = (d) => { try { return fs.readdirSync(d).filter((x) => /^\d+$/.test(x)).sort().reverse(); } catch { return []; } };
+  const out = [];
+  for (const y of nums(CODEX_SESSIONS)) for (const m of nums(path.join(CODEX_SESSIONS, y))) for (const d of nums(path.join(CODEX_SESSIONS, y, m))) {
+    const dir = path.join(CODEX_SESSIONS, y, m, d);
+    let names = []; try { names = fs.readdirSync(dir).filter((f) => f.startsWith('rollout-') && f.endsWith('.jsonl')); } catch {}
+    for (const f of names) { const full = path.join(dir, f); try { out.push({ full, mtime: fs.statSync(full).mtimeMs }); } catch {} }
+    if (out.length >= limit) return out.sort((a, b) => b.mtime - a.mtime);
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+function codexTitles() {
+  const t = new Map();
+  try {
+    for (const line of fs.readFileSync(path.join(CODEX_HOME, 'session_index.jsonl'), 'utf8').split('\n')) {
+      try { const j = JSON.parse(line); if (j.id && j.thread_name) t.set(j.id, j.thread_name); } catch {}
+    }
+  } catch {}
+  return t;
+}
+const codexBuf = Buffer.alloc(262144); // the first line carries Codex's long instructions
+function codexMeta(full) {
+  let id = '', cwd = '', first = '', exec = false;
+  try {
+    const fd = fs.openSync(full, 'r'); const n = fs.readSync(fd, codexBuf, 0, codexBuf.length, 0); fs.closeSync(fd);
+    for (const line of codexBuf.toString('utf8', 0, n).split('\n')) {
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      const p = j.payload || {};
+      if (j.type === 'session_meta') { id = p.id || p.session_id || ''; cwd = p.cwd || ''; exec = p.source === 'exec' || p.originator === 'codex_exec'; }
+      else if (j.type === 'event_msg' && p.type === 'user_message' && typeof p.message === 'string' && !first) {
+        const t = p.message.trim(); if (t && !t.startsWith('<')) first = t;
+      }
+      if (id && first) break;
+    }
+  } catch {}
+  return { id, cwd, first, exec };
+}
+function codexConversations({ cwd = '', query = '', limit = 20 } = {}) {
+  const titles = codexTitles(), out = [];
+  for (const f of codexFiles()) {
+    const c = codexMeta(f.full);
+    if (!c.id || c.exec || !/^[\w-]{6,80}$/.test(c.id) || (cwd && c.cwd !== cwd)) continue;
+    const title = (titles.get(c.id) || c.first || '(no messages)').replace(/\s+/g, ' ');
+    if (query && !`${title} ${c.first}`.toLowerCase().includes(query)) continue;
+    out.push({ id: c.id, mtime: f.mtime, cwd: c.cwd, title: title.slice(0, 90), kind: 'codex' });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 function listDirs(input) {
   const p = expandHome(input || '~/');
   let base = p, prefix = '';
@@ -51,11 +107,19 @@ function listProjects() {
       if (cwd && fs.existsSync(cwd) && (!found.has(cwd) || found.get(cwd) < files[0].m)) found.set(cwd, files[0].m);
     } catch {}
   }
+  for (const c of codexConversations({ limit: 200 })) {
+    if (c.cwd && fs.existsSync(c.cwd) && (!found.has(c.cwd) || found.get(c.cwd) < c.mtime)) found.set(c.cwd, c.mtime);
+  }
   return [...found].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([cwd, mtime]) => ({ cwd, mtime }));
 }
 
 // Past Claude Code conversations for a folder (from ~/.claude/projects). The caller marks open ones.
 function listConversations(cwd) {
+  const claude = listClaudeConversations(cwd);
+  const codex = codexConversations({ cwd: expandHome(cwd || '').replace(/\/+$/, ''), limit: 20 }).map(({ cwd: _c, ...c }) => c);
+  return [...claude, ...codex].sort((a, b) => b.mtime - a.mtime).slice(0, 25);
+}
+function listClaudeConversations(cwd) {
   const dir = expandHome(cwd || '');
   const slug = dir.replace(/[^a-zA-Z0-9]/g, '-');
   const base = path.join(HOME, '.claude', 'projects', slug);
@@ -82,7 +146,7 @@ function listConversations(cwd) {
           }
         }
       } catch {}
-      return { id, mtime, title: (title || '(no messages)').replace(/\s+/g, ' ').slice(0, 90) };
+      return { id, mtime, title: (title || '(no messages)').replace(/\s+/g, ' ').slice(0, 90), kind: 'claude' };
     });
 }
 
@@ -125,10 +189,11 @@ function searchConversations(query) {
     const shown = (first && first.replace(/\s+/g, ' ').toLowerCase().includes(q) ? first : summary || first).replace(/\s+/g, ' ');
     const at = shown.toLowerCase().indexOf(q);
     const title = at > 50 ? '…' + shown.slice(at - 30, at + 60) : shown.slice(0, 90);
-    out.push({ id: c.id, mtime: c.mtime, cwd, title });
+    out.push({ id: c.id, mtime: c.mtime, cwd, title, kind: 'claude' });
     if (out.length >= 12) break;
   }
-  return out;
+  for (const c of codexConversations({ query: q, limit: 6 })) if (fs.existsSync(c.cwd)) out.push(c);
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, 12);
 }
 
 // ---------- attached images and videos (📎 on the iPad, paste/drop in a browser) ----------

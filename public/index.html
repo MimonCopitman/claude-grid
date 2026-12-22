@@ -250,6 +250,9 @@
       <label id="machine-row" hidden>Machine
         <select name="machine"></select>
       </label>
+      <div class="agent-row" id="agent-row" hidden><span>Agent</span>
+        <span class="agent-seg" role="radiogroup" aria-label="Agent"><label><input type="radio" name="agent" value="claude" checked><span>Claude</span></label><label><input type="radio" name="agent" value="codex"><span>Codex</span></label></span>
+      </div>
       <label>Project folder <span class="hint">(pick below, or type a path)</span>
         <input name="cwd" list="dir-list" required autocomplete="off" spellcheck="false" placeholder="~/dev/my-project">
       </label>
@@ -271,7 +274,7 @@
       <label>Name <span class="hint">(optional)</span>
         <input name="name" autocomplete="off" placeholder="defaults to the folder name">
       </label>
-      <label class="row"><input type="checkbox" name="shell"> Plain terminal (don't start Claude)</label>
+      <label class="row"><input type="checkbox" name="shell"> Plain terminal (don't start Claude or Codex)</label>
       </details>
       <p class="warn" id="conv-warn" hidden>This conversation is already open in another frame.</p>
       <menu>

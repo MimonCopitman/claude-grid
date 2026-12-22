@@ -42,6 +42,11 @@ const SETTINGS_FILE = path.join(SHARED_DIR, 'hooks-settings.json');
 const TOKEN_FILE = path.join(DATA_DIR, 'token');
 const SCROLLBACK_CHARS = 500_000;
 const CLAUDE_CMD = process.env.CLAUDE_GRID_CMD || 'claude';
+// Codex (OpenAI's coding agent, 2.0.56): a session can run `codex` instead of `claude`. Same terminal, same hooks.
+const CODEX_CMD = process.env.CLAUDE_GRID_CODEX_CMD || 'codex';
+const AGENT_NAME = { claude: 'Claude', codex: 'Codex' };
+const isAgent = (s) => s.mode === 'claude' || s.mode === 'codex';
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const PUBLIC = path.join(__dirname, 'public');
 // Hub mode: this server (usually a cloud VPS) also shows sessions from other
 // machines. Each Mac connects OUT to the hub, so nothing is opened on the Macs.
@@ -99,6 +104,26 @@ for (const ev of HOOK_EVENTS) {
 fs.mkdirSync(SHARED_DIR, { recursive: true, mode: SESSION_USER ? 0o755 : 0o700 });
 fs.writeFileSync(SETTINGS_FILE, JSON.stringify(hookSettings, null, 2), { mode: 0o644 });
 
+// Codex reads the same kind of hooks (same event names and JSON on stdin), passed with -c on its command line, so
+// your ~/.codex/config.toml is never changed. Codex asks you once to approve new hooks ("hooks need review"); it
+// remembers that by the command's text, which is why the script's path is fixed. We don't use
+// --dangerously-bypass-hook-trust: it would also run hooks that a downloaded project brings in its own .codex folder.
+// The script only reports to this machine (like Claude's hooks), prints nothing (Codex reads hook output) and
+// always succeeds (a failing hook must never block Codex). On a hub the hooks come from the root-owned Codex policy.
+const CODEX_HOOK = path.join(SHARED_DIR, 'codex-hook.sh');
+const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'];
+fs.writeFileSync(CODEX_HOOK, '#!/bin/sh\n# Claude Grid: tells Claude Grid what this Codex session is doing (only inside Claude Grid)\n' +
+  'case "$1" in *[!A-Za-z]*|"") exit 0;; esac\n[ -n "$CLAUDE_GRID_ID" ] && [ -n "$CLAUDE_GRID_PORT" ] || { cat >/dev/null; exit 0; }\n' +
+  'curl -s -m 2 -X POST -H \'Content-Type: application/json\' --data-binary @- ' +
+  '"http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/$1?token=$CLAUDE_GRID_TOKEN" >/dev/null 2>&1\nexit 0\n', { mode: 0o755 });
+try { fs.chmodSync(CODEX_HOOK, 0o755); } catch {}
+const tomlStr = (v) => JSON.stringify(String(v)); // a TOML basic string (same escapes as JSON for our text)
+const codexArgs = (mcpScript) => [
+  ...(SESSION_USER ? [] : CODEX_EVENTS.flatMap((ev) => ['-c', `hooks.${ev}=[{${ev === 'PostToolUse' || ev === 'PermissionRequest' ? 'matcher="*",' : ''}hooks=[{type="command",command=${tomlStr(`${shq(CODEX_HOOK)} ${ev}`)},timeout=3}]}]`])),
+  // 🌐 the Mac's Claude Chrome, the same browser tool Claude gets
+  ...(mcpScript ? ['-c', 'mcp_servers.claude-grid-chrome.command="/bin/bash"', '-c', `mcp_servers.claude-grid-chrome.args=[${tomlStr(mcpScript)}]`] : []),
+];
+
 // ---------- zsh startup wrapper ----------
 // Frames use ZDOTDIR=~/.claude-grid/zsh. Each file there loads your real one,
 // then .zshrc adds a `claude` function that always passes the grid hooks, so you
@@ -115,6 +140,10 @@ fs.writeFileSync(path.join(ZDOT, '.zshrc'), proxy('.zshrc') +
   // 🌐 on a Mac, Claude also gets its own Chrome (--mcp-config). It goes *before* --settings: the option takes
   // several values, and the next option ends the list, so it can never swallow your own words.
   `claude() { local -a __cg_mcp; [ -n "$CLAUDE_GRID_MCP" ] && __cg_mcp=(--mcp-config "$CLAUDE_GRID_MCP"); command ${'$'}{=~__cg_bin} "${'$'}{__cg_mcp[@]}" --settings "$CLAUDE_GRID_SETTINGS" "$@"; }\n` +
+  // Codex: the same idea, so plain `codex` typed in a session reports its status too
+  `__cg_cx="${'$'}{CLAUDE_GRID_CODEX_CMD:-codex}"; [ "$__cg_cx" = codex ] && [ -n "${'$'}{aliases[codex]}" ] && __cg_cx="${'$'}{aliases[codex]}"\n` +
+  `unalias codex 2>/dev/null\n` +
+  `codex() { local -a __cg_a; __cg_a=(${codexArgs('').map(shq).join(' ')}); [ -n "$CLAUDE_GRID_CODEX_MCP" ] && __cg_a+=(-c 'mcp_servers.claude-grid-chrome.command="/bin/bash"' -c "mcp_servers.claude-grid-chrome.args=[\\"$CLAUDE_GRID_CODEX_MCP\\"]"); command ${'$'}{=~__cg_cx} "${'$'}{__cg_a[@]}" "$@"; }\n` +
   // restore normal ZDOTDIR so nested shells behave as usual
   `export ZDOTDIR="$CLAUDE_GRID_ORIG_ZDOTDIR"\n`);
 fs.writeFileSync(path.join(ZDOT, '.zlogin'), `[ -f "$CLAUDE_GRID_ORIG_ZDOTDIR/.zlogin" ] && source "$CLAUDE_GRID_ORIG_ZDOTDIR/.zlogin"\n`);
@@ -126,7 +155,6 @@ const sessions = new Map(); // id -> session
 let order = [];
 const clients = new Set();
 
-const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const expandHome = (p) => (p && p.startsWith('~') ? path.join(SESSION_HOME, p.slice(1)) : p);
 // Each session gets its own hook token: it can only report *its own* status (POST /hook/<id>/…),
 // never read terminals, type into them or reach other machines like the full access token can.
@@ -220,10 +248,12 @@ const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
 const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION,
   canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
+  // which agents each machine can start ('local' = this one); a Mac older than 2.0.56 sends none: Claude only
+  kinds: { local: KINDS(), ...(HUB ? Object.fromEntries([...agents.values()].map((a) => [a.key, a.kinds || ['claude']])) : {}) },
   ...(HUB ? { versions: Object.fromEntries([...agents.values()].map((a) => [a.key, a.version || ''])) } : {}) });
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
-  const local = JSON.stringify({ t: 'list', sessions: localList() });
+  const local = JSON.stringify({ t: 'list', sessions: localList(), kinds: KINDS() });
   const ui = JSON.stringify(uiListMsg());
   for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
 }
@@ -240,6 +270,24 @@ function setStatus(s, status, message = '', { restored = false } = {}) {
   if (prev !== status && !restored && !isSnoozed(s)) pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, status, message);
 }
 
+// ---------- Codex: what its hooks don't tell (2.0.56) ----------
+// Codex sends no hook while it starts up, nor for its own questions (trust this folder?, approve hooks?, a question
+// asked mid-task). So, for Codex sessions only, the screen is read for its main screen ("OpenAI Codex" banner →
+// quiet) and for a menu footer ("Press enter to confirm/continue" → needs you). Approvals already come as a hook.
+// The text is only checked here (last 300 characters) and never stored or logged.
+function watchCodex(s, d) {
+  if (s.status !== 'starting' && s.status !== 'working' && !(s.status === 'needs' && s.cxAsk)) { s.cxText = ''; return; }
+  s.cxText = ((s.cxText || '') + d.replace(ANSI, '')).slice(-300);
+  if (/Press enter to (confirm|continue)/i.test(s.cxText)) {
+    if (s.status !== 'needs') { s.cxAsk = true; setStatus(s, 'needs', 'Codex is asking a question'); }
+    s.cxText = '';
+  } else if (s.cxAsk && /OpenAI Codex|esc to interrupt|Working \(/i.test(s.cxText)) { // answered: it goes on
+    s.cxAsk = false; s.cxText = ''; setStatus(s, s.cxBooted ? 'working' : 'idle', s.cxBooted ? 'Working' : 'Quiet');
+  } else if (s.status === 'starting' && /OpenAI Codex/.test(s.cxText)) {
+    s.cxText = ''; setStatus(s, 'idle', 'Quiet');
+  }
+}
+
 // ---------- ⏹ you interrupted Claude (Esc / Ctrl+C) ----------
 // Claude Code sends no hook when you stop it, so a stopped session stayed "working" (blue) for hours. After Esc or
 // Ctrl+C on a working (or asking) session we read the next few seconds of its output: Claude Code prints
@@ -253,10 +301,27 @@ function noteInterruptKey(s, data) {
 function watchInterrupt(s, d) {
   if (Date.now() - s.intAt > INTERRUPT_WINDOW) { s.intAt = 0; s.intText = ''; return; }
   s.intText = (s.intText + d.replace(ANSI, '')).slice(-400); // a chunk may cut the word in two
-  if (!/Interrupted/.test(s.intText)) return;
+  if (!/interrupted/i.test(s.intText)) return; // Claude: "Interrupted ·"; Codex: "Conversation interrupted"
   s.intAt = 0; s.intText = '';
-  if (s.status === 'working' || s.status === 'needs') setStatus(s, 'idle', 'Stopped: you interrupted Claude');
+  if (s.status === 'working' || s.status === 'needs') setStatus(s, 'idle', `Stopped: you interrupted ${AGENT_NAME[s.mode] || 'Claude'}`);
 }
+
+// ---------- is Codex installed? (looked up in the session user's own shell, where nvm/Homebrew paths are set) ----------
+let hasCodex = !!process.env.CLAUDE_GRID_CODEX_CMD;
+const HAS_CODEX = () => hasCodex;
+const KINDS = () => (hasCodex ? ['claude', 'codex'] : ['claude']);
+function detectCodex() {
+  if (process.env.CLAUDE_GRID_CODEX_CMD) return;
+  const look = 'command -v codex';
+  const [cmd, args] = SESSION_USER ? ['sudo', ['-n', '-u', SESSION_USER, '-H', '--', SESSION_SHELL, '-lic', look]] : [USER_SHELL, ['-lic', look]];
+  const child = execFile(cmd, args, { timeout: 20000, env: { ...process.env, ZDOTDIR: process.env.ZDOTDIR || os.homedir() } }, (err, out) => {
+    const has = !err && /\/codex\s*$/m.test(String(out));
+    if (has !== hasCodex) { hasCodex = has; sendList(); }
+  });
+  child.stdin && child.stdin.end();
+}
+setTimeout(detectCodex, 1500);
+setInterval(detectCodex, 10 * 60e3).unref();
 
 // ---------- 💤 snooze: stay quiet about a session until a time, then remind ----------
 // Lives on the machine that runs the session (saved in sessions.json), so it works in the Mac app alone and
@@ -296,7 +361,8 @@ function startPty(s, { resume = false } = {}) {
     CLAUDE_GRID_TOKEN: hookToken(s.id), // only good for reporting this session's status
     CLAUDE_GRID_SETTINGS: SETTINGS_FILE,
     CLAUDE_GRID_CMD: CLAUDE_CMD,
-    ...(macBrowser && macBrowser.mcpPath ? { CLAUDE_GRID_MCP: macBrowser.mcpPath } : {}), // 🌐 Claude's Chrome (Mac only)
+    ...(macBrowser && macBrowser.mcpPath ? { CLAUDE_GRID_MCP: macBrowser.mcpPath, CLAUDE_GRID_CODEX_MCP: macBrowser.scriptPath } : {}), // 🌐 Claude's Chrome (Mac only)
+    ...(process.env.CLAUDE_GRID_CODEX_CMD ? { CLAUDE_GRID_CODEX_CMD: CODEX_CMD } : {}),
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     LANG: process.env.LANG || 'en_US.UTF-8', // apps opened from the Dock get no LANG
@@ -310,7 +376,7 @@ function startPty(s, { resume = false } = {}) {
     // server's environment), then the shell changes into the project folder.
     const pass = { TERM: env.TERM, COLORTERM: env.COLORTERM, LANG: env.LANG, CLAUDE_GRID_ID: env.CLAUDE_GRID_ID,
       CLAUDE_GRID_PORT: env.CLAUDE_GRID_PORT, CLAUDE_GRID_TOKEN: env.CLAUDE_GRID_TOKEN, CLAUDE_GRID_SETTINGS: env.CLAUDE_GRID_SETTINGS,
-      CLAUDE_GRID_CMD: env.CLAUDE_GRID_CMD, CLAUDE_GRID_CWD: s.cwd, ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}) };
+      CLAUDE_GRID_CMD: env.CLAUDE_GRID_CMD, CLAUDE_GRID_CWD: s.cwd, ...(env.CLAUDE_GRID_CODEX_CMD ? { CLAUDE_GRID_CODEX_CMD: env.CLAUDE_GRID_CODEX_CMD } : {}), ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}) };
     p = pty.spawn('sudo', ['-n', '-u', SESSION_USER, '-H', '--', '/usr/bin/env', ...Object.entries(pass).map(([k, v]) => `${k}=${v}`),
       SESSION_SHELL, '-c', `cd -- "$CLAUDE_GRID_CWD" 2>/dev/null || cd; exec ${SESSION_SHELL} -l`], {
       name: 'xterm-256color', cols: s.cols || 120, rows: s.rows || 32, cwd: '/', env: { PATH: process.env.PATH || '/usr/bin:/bin', LANG: env.LANG },
@@ -330,6 +396,7 @@ function startPty(s, { resume = false } = {}) {
     s.buffer += d;
     if (s.buffer.length > SCROLLBACK_CHARS) s.buffer = s.buffer.slice(-SCROLLBACK_CHARS);
     if (s.intAt) watchInterrupt(s, d);
+    if (s.mode === 'codex') watchCodex(s, d);
     broadcast({ t: 'output', id: s.id, data: d });
   });
   p.onExit(() => {
@@ -344,6 +411,12 @@ function startPty(s, { resume = false } = {}) {
     if (resume && s.claudeSessionId) cmd += ` --resume ${shq(s.claudeSessionId)}`;
     setTimeout(() => { if (s.pty === p) p.write(cmd + '\r'); }, 250);
     setStatus(s, 'starting', 'Starting Claude…');
+  } else if (s.mode === 'codex') {
+    // zsh on a Mac: the codex() wrapper adds the hooks (and the browser); otherwise the full command
+    let cmd = IS_ZSH && !SESSION_USER ? 'codex' : [CODEX_CMD, ...codexArgs(env.CLAUDE_GRID_CODEX_MCP || '')].map((x, i) => (i ? shq(x) : x)).join(' ');
+    if (resume && s.claudeSessionId) cmd += ` resume ${shq(s.claudeSessionId)}`;
+    setTimeout(() => { if (s.pty === p) p.write(cmd + '\r'); }, 250);
+    setStatus(s, 'starting', 'Starting Codex…');
   } else {
     setStatus(s, 'shell', '');
   }
@@ -352,7 +425,7 @@ function startPty(s, { resume = false } = {}) {
 const cleanTag = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 24);
 
 // What a session should show after Claude Grid reopens, based on how it was left.
-function restoredStatus(status, message, since) {
+function restoredStatus(status, message, since, mode = 'claude') {
   const at = since || Date.now();
   if (status === 'done') return { status: 'done', message: 'Your turn (from before Claude Grid closed)', since: at };
   if (status === 'seen') return { status: 'seen', message: 'Quiet', since: at };
@@ -360,7 +433,7 @@ function restoredStatus(status, message, since) {
     if (/when Claude Grid closed/.test(message || '')) return { status: 'needs', message, since: at }; // already noted
     return { status: 'needs', message: `Was waiting for you when Claude Grid closed — ${message || 'check it'}`.slice(0, 160), since: at };
   }
-  if (status === 'working') return { status: 'needs', message: 'Interrupted when Claude Grid closed — tell Claude to continue', since: at };
+  if (status === 'working') return { status: 'needs', message: `Interrupted when Claude Grid closed — tell ${AGENT_NAME[mode] || 'Claude'} to continue`, since: at };
   return null;
 }
 
@@ -374,7 +447,7 @@ function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null,
     cwd: dir, mode, claudeSessionId, layout, tag: cleanTag(tag),
     status: 'starting', message: '', since: Date.now(),
     pty: null, buffer: '', cols: 120, rows: 32, snoozeUntil: Number(snoozeUntil) || 0,
-    restoreStatus: resume && mode === 'claude' ? restoredStatus(status, message, since) : null,
+    restoreStatus: resume && (mode === 'claude' || mode === 'codex') ? restoredStatus(status, message, since, mode) : null,
   };
   sessions.set(s.id, s);
   order.push(s.id);
@@ -425,6 +498,7 @@ function handleHook(id, ev, payload) {
     saveState();
     sendList();
   }
+  if (s.mode === 'codex') { s.cxAsk = false; if (ev === 'UserPromptSubmit') s.cxBooted = true; }
   switch (ev) {
     case 'SessionStart':
       if (s.restoreStatus) {
@@ -461,7 +535,7 @@ function handleHook(id, ev, payload) {
       setStatus(s, 'done', 'Your turn');
       break;
     case 'SessionEnd':
-      setStatus(s, 'shell', 'Claude exited');
+      setStatus(s, 'shell', `${AGENT_NAME[s.mode] || 'Claude'} exited`);
       break;
   }
 }
@@ -1130,6 +1204,7 @@ function onAgentMessage(a, m) {
     case 'list': {
       const seen = new Set();
       a.order = (m.sessions || []).map((x) => x.id);
+      if (Array.isArray(m.kinds)) a.kinds = m.kinds.filter((k) => k === 'claude' || k === 'codex');
       for (const x of m.sessions || []) { a.sessions.set(x.id, x); seen.add(x.id); }
       for (const lid of [...a.sessions.keys()]) {
         if (!seen.has(lid)) { a.sessions.delete(lid); a.buffers.delete(lid); toUI({ t: 'closed', id: remoteId(a.key, lid) }); }
@@ -1464,7 +1539,7 @@ function cbViewerLocal(ws) {
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
-  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList() } : uiListMsg()));
+  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList(), kinds: KINDS() } : uiListMsg()));
   ws.send(JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() }));
   for (const id of order) {
     const s = sessions.get(id);
@@ -1523,7 +1598,9 @@ function handleClientMessage(m, ws) {
         break;
       case 'create': {
         const sid = typeof m.resumeId === 'string' && /^[\w-]{6,80}$/.test(m.resumeId.trim()) ? m.resumeId.trim() : null;
-        createSession({ name: m.name, cwd: m.cwd, mode: m.mode === 'shell' ? 'shell' : 'claude', claudeSessionId: sid, resume: !!sid, tag: m.tag });
+        // Codex only where it is installed (an old page or another machine's list may still offer it)
+        const mode = m.mode === 'shell' ? 'shell' : m.mode === 'codex' && HAS_CODEX() ? 'codex' : 'claude';
+        createSession({ name: m.name, cwd: m.cwd, mode, claudeSessionId: sid, resume: !!sid, tag: m.tag });
         break;
       }
       case 'close': closeSession(m.id); break;

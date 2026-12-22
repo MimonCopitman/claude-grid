@@ -22,6 +22,7 @@ set -euo pipefail
 say()  { printf '\n\033[1;36m▶ %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m✓ %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 
 [ "$(id -u)" -eq 0 ] || die "Run as root: sudo bash server-setup.sh"
 [ -f /etc/os-release ] && . /etc/os-release
@@ -222,6 +223,56 @@ python3 -m json.tool /etc/claude-code/managed-settings.json.new >/dev/null || di
 mv /etc/claude-code/managed-settings.json.new /etc/claude-code/managed-settings.json
 chown -R root:root /etc/claude-code && chmod 755 /etc/claude-code && chmod 644 /etc/claude-code/managed-settings.json
 ok "Claude Code: sandbox on, ask-before-acting locked, hub files off-limits"
+
+# ---------- Codex (OpenAI's coding agent, 2.0.56): same separation as Claude ----------
+# Installed by root (the claude user can run it, not change it) and updated with every hub update. Codex runs as
+# $U like Claude. Its rules live in /etc/codex (root-owned; Codex reads them as admin rules it can't override):
+# only its sandboxed modes (write inside the project folder, no network, ask before anything else), never "full
+# access"; only these admin hooks run (a downloaded project can't bring hooks that would run outside the sandbox).
+# You sign Codex in once from its first session (a code to enter on your phone); the sign-in stays in $U's home.
+say "Installing Codex and locking it down (sandbox + rules)"
+npm install -g @openai/codex@latest --no-audit --no-fund >/dev/null 2>&1 || warn "Codex could not be installed (Claude still works)"
+if command -v codex >/dev/null; then
+  mkdir -p /usr/local/lib/claude-grid /etc/codex
+  cat > /usr/local/lib/claude-grid/codex-hook.sh <<'HOOK'
+#!/bin/sh
+# Claude Grid: tells the hub what a Codex session is doing (only inside Claude Grid sessions)
+case "$1" in *[!A-Za-z]*|"") exit 0;; esac
+[ -n "$CLAUDE_GRID_ID" ] && [ -n "$CLAUDE_GRID_PORT" ] || { cat >/dev/null; exit 0; }
+curl -s -m 2 -X POST -H "Content-Type: application/json" --data-binary @- "http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/$1?token=$CLAUDE_GRID_TOKEN" >/dev/null 2>&1
+exit 0
+HOOK
+  {
+    echo '# Claude Grid: rules for Codex on this server (root-owned; Codex cannot change or override them)'
+    echo 'allowed_sandbox_modes = ["read-only", "workspace-write"]'
+    echo 'allowed_approval_policies = ["untrusted", "on-request"]'
+    echo 'allow_managed_hooks_only = true'
+    for e in SessionStart UserPromptSubmit PermissionRequest PostToolUse Stop SessionEnd; do
+      echo; echo "[[hooks.$e]]"
+      case $e in PostToolUse|PermissionRequest) echo 'matcher = "*"';; esac
+      echo "[[hooks.$e.hooks]]"; echo 'type = "command"'
+      echo "command = \"/usr/local/lib/claude-grid/codex-hook.sh $e\""; echo 'timeout = 3'
+    done
+  } > /etc/codex/requirements.toml.new
+  cat > /etc/codex/config.toml.new <<'CODEXCFG'
+# Claude Grid: defaults for Codex on this server (root-owned)
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
+check_for_update_on_startup = false   # updated by the hub ("Update server"), not by Codex itself
+
+# the browser on the server's screen (the same Chrome Claude uses, watch it in Claude Grid)
+[mcp_servers.playwright]
+command = "npx"
+args = ["-y", "@playwright/mcp@latest", "--cdp-endpoint", "http://127.0.0.1:9222"]
+CODEXCFG
+  mv /etc/codex/requirements.toml.new /etc/codex/requirements.toml
+  mv /etc/codex/config.toml.new /etc/codex/config.toml
+  chown -R root:root /etc/codex /usr/local/lib/claude-grid
+  chmod 755 /etc/codex /usr/local/lib/claude-grid /usr/local/lib/claude-grid/codex-hook.sh
+  chmod 644 /etc/codex/requirements.toml /etc/codex/config.toml
+  runuser -u $U -- bash -lc 'cd ~ && codex features list >/dev/null 2>&1' || warn "Codex did not accept its rules"
+  ok "Codex $(codex --version 2>/dev/null | awk '{print $NF}'): sandbox on, full access off, only Claude Grid's hooks"
+fi
 
 # ---------- services ----------
 say "Setting up services (start automatically, restart if they crash)"

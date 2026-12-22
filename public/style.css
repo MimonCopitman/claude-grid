@@ -1076,3 +1076,16 @@ button.danger:not(:disabled) { color: #fff; background: var(--exited); border-co
 body.touch .aprow { padding: 10px 6px; }
 body.touch .aprow input[type=checkbox] { width: 22px; height: 22px; }
 body.touch .aprow button, body.touch .ap-tools button { padding: 8px 12px; font-size: 14px; }
+
+/* Codex sessions (2.0.56): a small label wherever a session is named, and Claude | Codex in New session */
+.fkind, .kind { flex: none; font-size: 10px; font-weight: 600; letter-spacing: .02em; padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--line); color: var(--muted); margin: 0 4px; line-height: 1.4; }
+.fkind[hidden] { display: none; }
+.agent-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.agent-row[hidden] { display: none; }
+.agent-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.agent-seg label { display: block; margin: 0; cursor: pointer; }
+.agent-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.agent-seg label span { display: block; padding: 5px 14px; color: var(--muted); }
+.agent-seg input:checked + span { background: var(--seg-on); color: var(--text); font-weight: 600; }
+.agent-seg input:focus-visible + span { outline: 2px solid var(--accent, #c96442); outline-offset: -2px; }

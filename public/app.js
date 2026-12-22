@@ -132,6 +132,7 @@
   // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
   const apDlg = document.getElementById('all-dialog');
   let canProcs = false, apData = null, apTimer = 0;
+  let kindsMap = {}; // which agents each machine can start: { local: ['claude','codex'], <machine>: [...] } (2.0.56)
   const apSel = new Set();
   // ☀ Keep the screen awake: the Mac's server runs `caffeinate -d` while on; it tells every window of this Mac
   let awakeOn = false, awakeAsked = false;
@@ -236,6 +237,7 @@
         }
         if (m.versions) macVersions = m.versions;
         if ('canProcs' in m) canProcs = !!m.canProcs;
+        if (m.kinds) kindsMap = m.kinds;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
@@ -283,6 +285,7 @@
       if (!f) { f = createFrame(s); created = s.id; }
       f.meta = { ...f.meta, ...s };
       f.el.querySelector('.fname').textContent = s.name;
+      f.el.querySelector('.fkind').hidden = s.mode !== 'codex';
       f.el.querySelector('.fcwd').textContent = shortPath(s.cwd);
       f.el.querySelector('.fcwd').title = s.cwd;
       paintTag(f);
@@ -315,7 +318,7 @@
     el.dataset.id = s.id;
     el.innerHTML = `
       <div class="fhead" draggable="true">
-        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fname"></span><span class="fcwd"></span>
+        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="fname"></span><span class="fcwd"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
           <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
@@ -324,7 +327,7 @@
           <button data-act="rename" title="Rename (or double-click the name)">${ic('pencil')}</button>
           <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">${ic('eye-off')}</button>
           <button data-act="view" title="Focus on this session / back to grid (Ctrl+Shift+F)">${ic('expand')}</button>
-          <button data-act="restart" title="Restart (resumes the same Claude conversation)">${ic('restart')}</button>
+          <button data-act="restart" title="Restart (resumes the same conversation)">${ic('restart')}</button>
           <button data-act="close" title="Close session">${ic('x')}</button>
         </span>
       </div>
@@ -1390,7 +1393,7 @@
       t.className = `tab s-${shownStatus(f)}${id === currentId ? ' current' : ''}${tg ? ' has-tag' : ''}`;
       if (tg) t.style.setProperty('--tagc', tagColor(tg));
       t.draggable = !turbo; // the queue's order is by urgency, not yours
-      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? `<span class="zz">${ic('moon')}</span>` : ''}${f.reminded && isWaiting(f) ? `<span class="zz" title="Back from a snooze">${ic('clock')}</span>` : ''}<span class="nm"></span>` +
+      t.innerHTML = `<span class="dot"></span><span class="num">${i < 9 ? i + 1 : ''}</span>${snoozed(f) ? `<span class="zz">${ic('moon')}</span>` : ''}${f.reminded && isWaiting(f) ? `<span class="zz" title="Back from a snooze">${ic('clock')}</span>` : ''}<span class="nm"></span>${f.meta.mode === 'codex' ? '<span class="kind">Codex</span>' : ''}` +
         (f.meta.status === 'done' && !snoozed(f) ? '<span class="tack" title="Mark as done">✓</span>' : '');
       t.querySelector('.nm').textContent = f.meta.name;
       t.querySelector('.nm').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
@@ -1750,12 +1753,13 @@
     let last = lines.length - 1;
     while (last > 0 && !lines[last].trim()) last--;
     let foot = -1;
-    for (let i = last; i >= Math.max(0, last - 6); i--) if (/Esc to cancel/.test(lines[i])) { foot = i; break; }
+    // Claude: "… Esc to cancel"; Codex (2.0.56): "Press enter to confirm or esc to cancel" / "Press enter to continue"
+    for (let i = last; i >= Math.max(0, last - 6); i--) if (/Esc to cancel|Press enter to (confirm|continue)/i.test(lines[i])) { foot = i; break; }
     if (foot < 0) return null;
     const opts = []; let first = -1, tabs = null;
     for (let i = foot - 1; i >= Math.max(0, foot - 40); i--) {
       const l = lines[i];
-      const m = l.match(/^\s*(❯\s*)?(\d{1,2})\.\s+(.*)$/);
+      const m = l.match(/^\s*([❯›]\s*)?(\d{1,2})\.\s+(.*)$/); // ❯ Claude's cursor, › Codex's
       if (m) { opts.unshift({ n: +m[2], label: m[3].trim(), cur: !!m[1] }); first = i; continue; }
       if (/^\s*←.*→\s*$/.test(l)) { tabs = l.replace(/[←→]/g, '').trim().replace(/\s{2,}/g, ' · '); break; }
       // the question itself (starts at column 0–1; options' extra lines are indented further) ends the menu
@@ -1768,6 +1772,16 @@
       if (/^←.*→$/.test(t)) { tabs = t.replace(/[←→]/g, '').trim().replace(/\s{2,}/g, ' · '); break; } // several questions
       if (t && !title && !/^[─╌━]+$/.test(t)) title = t;
     }
+    // Codex puts details (folder, reason, the command) between its question and the options: use the question
+    let asked = false;
+    for (let i = first - 1; i >= Math.max(0, first - 8); i--) { const t = lines[i].trim(); if (/\?$/.test(t)) { title = t; asked = true; break; } }
+    if (!asked && f.meta.mode === 'codex') { // no question: Codex's heading, the top line of the block above the options
+      let i = first - 1;
+      while (i > 0 && !lines[i].trim()) i--;
+      while (i > 0 && lines[i - 1].trim() && first - i < 8) i--;
+      if (lines[i] && lines[i].trim()) title = lines[i].trim().replace(/^[✨⚠•■]\s*/u, '');
+    }
+    for (const o of opts) o.label = o.label.replace(/\s+\((y|n|p|a|esc)\)$/i, ''); // Codex's key hints
     for (const o of opts) { const c = o.label.match(/^\[([ ✔✓xX])\]\s*(.*)$/); if (c) { o.box = true; o.on = c[1] !== ' '; o.label = c[2]; } }
     return { title, opts, tabs, multi: opts.some((o) => o.box) };
   }
@@ -1782,7 +1796,7 @@
     choicesEl.innerHTML = '';
     const head = document.createElement('div'); head.className = 'ch-head';
     head.innerHTML = '<b></b><button type="button" class="ch-hide" title="Hide (show the terminal)">⌄</button>';
-    head.querySelector('b').textContent = menu.title || 'Claude is asking';
+    head.querySelector('b').textContent = menu.title || `${f.meta.mode === 'codex' ? 'Codex' : 'Claude'} is asking`;
     head.querySelector('.ch-hide').onclick = () => { choicesHiddenSig = sig; renderChoices(); };
     choicesEl.appendChild(head);
     if (menu.tabs) { const t = document.createElement('div'); t.className = 'ch-tabs'; t.textContent = menu.tabs; choicesEl.appendChild(t); }
@@ -2116,6 +2130,7 @@
     const lastM = localStorage.getItem('cg-last-machine');
     if (lastM && [...msel.options].some((o) => o.value === lastM)) msel.value = lastM;
     document.getElementById('machine-row').hidden = msel.options.length < 2;
+    paintAgent(localStorage.getItem('cg-last-agent') || 'claude');
     form.tag.value = localStorage.getItem('cg-last-tag') || '';
     convWarn.hidden = true;
     form.conv.innerHTML = '<option value="">Start a new conversation</option>';
@@ -2166,14 +2181,21 @@
     if (!up || up === '~') return showStart();
     browse(up);
   });
-  form.machine.addEventListener('change', () => { form.cwd.value = ''; form.conv.innerHTML = '<option value="">Start a new conversation</option>'; showStart(); });
+  form.machine.addEventListener('change', () => { form.cwd.value = ''; form.conv.innerHTML = '<option value="">Start a new conversation</option>'; paintAgent(form.agent.value); showStart(); });
+  // Claude | Codex (2.0.56): only where that machine has Codex installed
+  const agentsOf = () => kindsMap[machineOf()] || ['claude'];
+  function paintAgent(want) {
+    const ks = agentsOf();
+    document.getElementById('agent-row').hidden = ks.length < 2;
+    form.agent.value = ks.includes(want) ? want : 'claude';
+  }
   async function loadConversations() {
     const cwd = form.cwd.value.trim().replace(/\/+$/, '');
     if (!cwd) return;
     const { conversations = [] } = await api('conversations', { path: cwd, machine: form.machine.value || 'local' });
     convData = conversations;
     form.conv.innerHTML = '<option value="">Start a new conversation</option>' + conversations.map((c) =>
-      `<option value="${esc(c.id)}">${c.open ? '● ' : ''}${esc(ago(c.mtime))} — ${esc(c.title)}</option>`).join('');
+      `<option value="${esc(c.id)}">${c.open ? '● ' : ''}${c.kind === 'codex' ? 'Codex · ' : ''}${esc(ago(c.mtime))} — ${esc(c.title)}</option>`).join('');
   }
   form.cwd.addEventListener('input', () => {
     clearTimeout(dirTimer);
@@ -2189,6 +2211,7 @@
     const c = convData.find((x) => x.id === form.conv.value);
     convWarn.hidden = !(c && c.open);
     if (form.conv.value) form.sid.value = '';
+    if (c) paintAgent(c.kind === 'codex' ? 'codex' : 'claude'); // a past conversation picks its own agent
   });
   form.sid.addEventListener('input', () => { if (form.sid.value) form.conv.value = ''; convWarn.hidden = true; });
   // ↩ in a field = Start. On its own the browser presses the form's *first* button, which is Cancel.
@@ -2204,11 +2227,14 @@
     pendingFocusNew = true;
     localStorage.setItem('cg-last-machine', form.machine.value || 'local');
     if (form.tag.value.trim()) localStorage.setItem('cg-last-tag', form.tag.value.trim()); else localStorage.removeItem('cg-last-tag');
+    const conv = convData.find((x) => x.id === form.conv.value);
+    const agent = conv ? (conv.kind === 'codex' ? 'codex' : 'claude') : form.agent.value || 'claude';
+    if (!conv && !document.getElementById('agent-row').hidden) localStorage.setItem('cg-last-agent', agent);
     send({
       t: 'create',
       cwd: form.cwd.value.trim().replace(/\/+$/, '') || '~',
       name: form.name.value.trim(),
-      mode: form.shell.checked ? 'shell' : 'claude',
+      mode: form.shell.checked ? 'shell' : agent,
       tag: form.tag.value.trim(),
       machine: form.machine.value || 'local',
       resumeId: form.sid.value.trim() || form.conv.value || '',
@@ -2297,7 +2323,7 @@
         const c = it.c;
         r.classList.add('s-past');
         r.querySelector('b').textContent = base(c.cwd);
-        r.querySelector('.m').textContent = [`“${c.title}”`, ago(c.mtime), c.mname].filter(Boolean).join(' · ');
+        r.querySelector('.m').textContent = [c.kind === 'codex' ? 'Codex' : '', `“${c.title}”`, ago(c.mtime), c.mname].filter(Boolean).join(' · ');
         r.querySelector('.r').textContent = 'resume';
       }
       r.onmousemove = () => { if (quickSel !== i) { quickSel = i; paintQuickSel(); } };
@@ -2318,7 +2344,7 @@
     else if (it.k === 'h') openHiddenSheet();
     else {
       pendingFocusNew = true;
-      send({ t: 'create', cwd: it.c.cwd, name: '', mode: 'claude', tag: '', machine: it.c.machine, resumeId: it.c.id });
+      send({ t: 'create', cwd: it.c.cwd, name: '', mode: it.c.kind === 'codex' ? 'codex' : 'claude', tag: '', machine: it.c.machine, resumeId: it.c.id });
     }
   }
   quickIn.addEventListener('input', () => { quickSel = 0; renderQuick(); findQuickConvs(); });
@@ -2424,7 +2450,7 @@
     c.className = `card s-${shownStatus(f)}${f.id === cur && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
     c.dataset.id = f.id;
     const tg = f.meta.tag || '';
-    c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b><span class="cage"></span></div>
+    c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b>${f.meta.mode === 'codex' ? '<span class="kind">Codex</span>' : ''}<span class="cage"></span></div>
       <div class="cmsg"></div><div class="cmeta"></div></div>` +
       (f.meta.status === 'done' && !snoozed(f) ? '<button class="cack" aria-label="Mark as done" title="Mark as done">✓</button>' : '') +
       '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';
