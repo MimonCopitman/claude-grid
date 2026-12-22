@@ -316,7 +316,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`cg-welcomed`); tests that open a fresh page on an empty server must set `cg-welcomed` or the dialog catches clicks.
   `public/tour.mp4` (+ `tour.jpg` poster) is recorded from the real app with a demo `claude` stand-in and a neutral
   prompt: start the demo server with `env -u ZDOTDIR` and a HOME under /Users/<x> (paths show as ~), or the real
-  username/hostname and dotfiles end up in the video. `serveFile` answers byte ranges for .mp4 (Safari needs them).
+  username/hostname and dotfiles end up in the video. The demo HOME also needs its own `.zshrc` with a plain
+  `PROMPT='%1~ %# '` (macOS's default prompt shows user@host). Voice-over (2.0.51): the user's own ElevenLabs voice clone,
+  plain explanatory wording (the user asked: inform, don't sell), original music only (never a copyrighted song). `serveFile` answers byte ranges for .mp4 (Safari needs them).
   Pairing is still the code (no new unauthenticated endpoint on the hub): **Copy for the Mac** copies "address code" and
   the Mac's Hub dialog splits a pasted pair. ⌘K's `search` (files.js `searchConversations`, also a hub→Mac rpc method)
   reads only the start of the newest 400 conversation files.
