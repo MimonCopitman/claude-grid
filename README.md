@@ -171,7 +171,8 @@ The browser version still works if you prefer it: `./start.sh`.
 - The strip at the top lists everything waiting (click one to jump to it). **⏩ Auto / ✋ Manual**: in Manual you move on
   yourself (›, ⌘J or a swipe).
 - Nothing left: **All clear**, with a short animation and a saying (a different one each time). It also lists what's
-  still working. New ones appear by themselves.
+  still working. It stays on screen when a session starts waiting (so you can finish reading): a **Go to …** button
+  appears instead (with "+N more"), one click and you're there.
 - When **Auto** moves you on, a note says where and why ("Moved on to api-server: Claude finished there"), with a
   **Back to …** button.
 - Turbo follows the tag bar: hide a tag (or ⌥-click to show only one) and Turbo shows only the rest. Hidden sessions

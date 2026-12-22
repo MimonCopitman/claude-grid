@@ -3120,7 +3120,7 @@
     const ids = turboIds(), cur = currentId && frames.get(currentId);
     const curOk = cur && isVisible(cur.id);
     if (curOk && isWaiting(cur)) { turboLeft = null; return paintTurbo(); }
-    if (turboClear) return ids.length ? turboGo(ids[0]) : paintTurbo(); // something new: straight in
+    if (turboClear) return paintTurbo(); // something new: All clear stays (you may be reading it) and shows a “Go to …” button
     if (curOk && !(turboLeft && turboLeft.id === cur.id)) return paintTurbo(); // opened by you: it stays
     if (curOk && !turboAuto && ids.length) return paintTurbo(); // ✋ manual
     const left = turboLeft ? turboLeft.at : 0;
@@ -3148,6 +3148,17 @@
     turboClearEl.hidden = !(turbo && turboClear);
     const working = order.map((id) => frames.get(id)).filter((f) => f && isVisible(f.id) && (f.meta.status === 'working' || f.meta.status === 'starting') && !snoozed(f));
     turboClearEl.querySelector('.tc-work').textContent = working.length ? `${working.length} still working: ${working.slice(0, 4).map((f) => f.meta.name).join(', ')}${working.length > 4 ? '…' : ''}` : '';
+    const q = turboIds(), next = q.length && frames.get(q[0]), nb = turboClearEl.querySelector('.tc-next');
+    nb.hidden = !next;
+    turboClearEl.classList.toggle('waiting', !!next);
+    turboClearEl.querySelector('.tc-sub').textContent = next
+      ? `${q.length} session${q.length === 1 ? ' is' : 's are'} waiting for you.`
+      : 'Nothing needs you right now. When a session does, a button shows up here.';
+    if (next) {
+      nb.innerHTML = ic('bolt') + ' ';
+      nb.append(`Go to ${next.meta.name}: ${next.meta.status === 'needs' ? 'needs you' : 'your turn'}`); // name as text, never HTML
+      if (q.length > 1) { const m = document.createElement('small'); m.textContent = ` +${q.length - 1} more`; nb.appendChild(m); }
+    }
     turboClearEl.querySelector('.tc-hidden').innerHTML = hiddenN ? icx(`🙈 ${hiddenN} hidden session${hiddenN === 1 ? '' : 's'} waiting`) : ''; // no names (screen sharing)
     if (!turbo) { turboLookEl.hidden = true; return; }
     const info = document.getElementById('turbo-info');
@@ -3182,6 +3193,7 @@
   document.getElementById('turbo-auto').onclick = toggleTurboAuto;
   turboLookEl.querySelector('button').onclick = () => { const ids = turboIds(); if (ids.length) turboGo(ids[0]); else showTurboClear(); };
   turboClearEl.querySelector('[data-v=grid]').onclick = () => setView('grid');
+  turboClearEl.querySelector('.tc-next').onclick = () => { const q = turboIds(); if (q.length) turboGo(q[0]); };
   turboClearEl.querySelector('[data-v=focus]').onclick = () => setView('focus');
   document.getElementById('home-turbo').onclick = toggleTurbo;
 

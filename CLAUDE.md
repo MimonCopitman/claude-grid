@@ -286,7 +286,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `renderAttention`: it moves on **only** when the session on screen *stops waiting while on screen* (`f.turboW` →
   `turboLeft`), 1 s later and not within 2.5 s of real input (`lastUserInput`); a session you opened yourself stays.
   "All clear" (`#turbo-clear`) is moved into `#grid` over the terminals (never `display:none` a terminal) and blurs
-  the terminal so keys can't land in a hidden one. Phones: ⚡ on the home list; ‹ Sessions ends Turbo.
+  the terminal so keys can't land in a hidden one. While All clear is up, a new waiting session does **not** jump in (the user wants to read the
+  saying): `.tc-next` "Go to X" appears instead (2.0.54; name as text, hidden sessions only as the count). Phones: ⚡ on the home list; ‹ Sessions ends Turbo.
 - **☰ Sessions list** (`renderHome`, the iPad sidebar's code) is also docked on the Mac/browser (`body.side`, not touch):
   on in Focus/Turbo (`cg-side`), off in Grid unless turned on there (`cg-side-grid`), dropped below 700 px. Groups: Needs
   you · Your turn · Working · 💤 Snoozed · Quiet; in ⚡ Turbo the queue (`turboStrip`, + ⏩ Auto switch) comes first. It
