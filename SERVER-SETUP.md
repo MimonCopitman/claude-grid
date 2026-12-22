@@ -22,6 +22,11 @@ Any provider with Ubuntu works. For example, **Hetzner Cloud** is inexpensive an
 
 ## 2. Upload Claude Grid and run the installer
 
+> **Shortcut:** from your Mac, `bash hub.sh setup root@1.2.3.4` does this whole step (download the newest release onto
+> the server, run the installer) **and** step 5 for that Mac. `bash hub.sh connect root@1.2.3.4` connects another Mac;
+> `bash hub.sh invite root@1.2.3.4 "Name"` prints a code for a Mac that can't log in to the server. The steps below are
+> what it does, by hand.
+
 Download the zip from GitHub (**Code → Download ZIP**, it's called `claude-grid-main.zip`).
 Then in Terminal **on your Mac** (replace `1.2.3.4` with your server's address):
 

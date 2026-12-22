@@ -53,6 +53,9 @@ electron/preload.js  The only bridge page→app (window.claudeGridNative). Keep 
 install-app.sh       Builds the .app on the Mac (npm install + electron-builder --dir) → /Applications
 server-setup.sh      VPS installer (idempotent; re-run = update). systemd units, Caddy, ufw
 SERVER-SETUP.md      Step-by-step server guide for the user
+hub.sh               Run on a Mac: `setup` (newest release → server over ssh, runs server-setup.sh, connects this Mac),
+                     `connect`, `invite`. Pairing code via `node server.js pair` over ssh → POST /api/hub-config (secrets in a
+                     curl -K temp file, never on a command line) or ~/.claude-grid/hub.json (600). Not part of the app.
 dev/fake-claude.sh   Stand-in for `claude` for tests (see Testing)
 ```
 

@@ -46,12 +46,46 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
 - on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
 
-Full step-by-step guide: **SERVER-SETUP.md**. In short:
-1. Create an Ubuntu 24.04 (x86) server, upload this folder, run `bash server-setup.sh`.
-2. Open the address it prints, then sign in with your password.
-3. In the hub: **Machines → Add a Mac** → **Copy for the Mac**. On each Mac: **Hub** → paste it into "Hub address"
-   (address and pairing code are filled in together).
-4. On a Mac, **View → All Machines** shows everything in the app window.
+### Set up the hub, step by step (about 30 minutes, mostly waiting)
+
+**1. Rent a server (10 minutes).** Any provider with **Ubuntu 24.04** on an **x86** server works, for example Hetzner
+Cloud: 8 GB RAM for several sessions with a browser (4 GB for one or two). Add your **SSH key** when you create it (or
+use the root password the provider emails you). Note its **IP address**, for example `203.0.113.7`.
+
+**2. Check that your Mac can log in to it.** In Terminal on the Mac:
+```bash
+ssh root@203.0.113.7        # type "yes" the first time; then "exit"
+```
+
+**3. Run one command on the Mac.** It installs the hub on the server and connects this Mac to it:
+```bash
+bash hub.sh setup root@203.0.113.7       # in your copy of this repository
+```
+No copy of this repository on the Mac? The same, straight from GitHub (works for `connect` and `invite` too):
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/MimonCopitman/claude-grid/main/hub.sh) setup root@203.0.113.7
+```
+It asks you **once** for a hub password (at least 10 characters: you sign in with it on the iPad and in the browser),
+then works for 10–20 minutes. At the end it prints the hub's address, like `https://203-0-113-7.sslip.io`, and this Mac
+is connected.
+
+**4. Connect your other Macs.** On each one (with Claude Grid installed), run:
+```bash
+bash hub.sh connect root@203.0.113.7
+```
+That Mac can't log in to the server? On the first Mac run `bash hub.sh invite root@203.0.113.7 "MacBook Air"`: it
+prints one line (address + code). On the other Mac open Claude Grid → **Hub**, paste that line into "Hub address" and
+click **Connect**. (Same thing without Terminal: in the hub, **Machines → Add a Mac → Copy for the Mac**.)
+
+**5. iPhone and iPad.** Open the hub's address in Safari, sign in, then **Share → Add to Home Screen**.
+
+**6. See everything on the Mac.** In Claude Grid: **View → All Machines** shows every Mac and the server in one window.
+
+**7. Sign Claude in on the server (once).** In the hub, start a **New session** on "Server": Claude shows a sign-in
+link; open it, sign in, and paste the code back.
+
+Running `bash hub.sh setup …` again later is safe: it updates the server to the newest release and keeps your password,
+sessions and connected Macs. Everything the script does by hand, and the security details: **SERVER-SETUP.md**.
 
 Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). See SERVER-SETUP.md.
 
