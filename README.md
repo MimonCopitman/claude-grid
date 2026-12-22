@@ -6,6 +6,8 @@ A Mac app with all your Claude Code terminals in one window. Each terminal light
 
 ▶ **[Watch the 1-minute tour](public/tour.mp4)** (the same video is on the welcome screen when you first open the app).
 
+⬇ **[Download Claude Grid for Mac](https://github.com/MimonCopitman/claude-grid/releases/latest)**: open the newest release and click **Claude-Grid-x.y.z.dmg** (Apple Silicon and Intel). See [Install](#install-once) for the first launch.
+
 | Color | Mark | Meaning |
 |---|---|---|
 | 🟠 Orange, pulsing | **!** | **Needs you**: a permission prompt or a question from Claude |
@@ -73,7 +75,7 @@ When several screens show the same terminal (Mac + iPad), the screen you type on
 
 ## Install (once)
 
-1. Open the **Releases** page of this repository on GitHub and download **Claude-Grid-x.y.z.dmg** (the newest one).
+1. Open the **[newest release](https://github.com/MimonCopitman/claude-grid/releases/latest)** and download **Claude-Grid-x.y.z.dmg**.
 2. Open it and drag **Claude Grid** onto **Applications**.
 3. Open Claude Grid from Applications. The first time, macOS says it **can't check the app for malware**
    (it isn't signed with a paid Apple developer account). Click **Done**, then open
