@@ -379,6 +379,10 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
    (the user asked the agent to do this). GitHub Actions builds and publishes the Release (`gh run watch`, then check
    its assets); Macs then update themselves and hubs show "Update server".
    The release notes are the commit message (without Co-Authored-By lines): write it for the user.
+   If GitHub has no macOS arm64 runner free (Dec 2026: jobs cancelled after ~15 min, annotation "capacity constraints",
+   0 steps run; public repo, so not billing), build on the Mac instead: a clean worktree of the tag, then the same
+   commands as release.yml (npm install → electron-builder --mac dir --universal → codesign ad-hoc → ditto zip + .sha256 →
+   hdiutil dmg) and `gh release create vX.Y.Z out/*` with the commit message as notes.
 3. On the Mac, the user updates from their clone of this repo: `./update.sh` (git pull → install-app.sh,
    or double-click `Update Claude Grid.command`). install-app.sh asks the app to quit and waits for the
    Quit/Cancel answer (60 s; 180 s via update.sh); it refuses to install while the old app still runs.
