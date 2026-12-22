@@ -125,6 +125,7 @@
         <button id="home-settings" class="round" aria-label="Settings" title="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
         <span class="sp"></span>
         <button id="home-turbo" class="pill" aria-label="Turbo: only what needs you" title="Turbo: only the sessions that need you, one after another"><svg class="i"><use href="#i-bolt"/></svg>Turbo<span class="tcount" hidden></span></button>
+        <button id="home-all" class="round" aria-label="All sessions" title="All sessions: close any of them, and other Claude Code on this Mac"><svg class="i"><use href="#i-list"/></svg></button>
         <button id="home-todos" class="round" aria-label="Todos" title="Todos"><svg class="i"><use href="#i-todo"/></svg><span class="tcount" hidden></span></button>
         <button id="home-new" class="round primary" aria-label="New session" title="New session"><svg class="i"><use href="#i-plus"/></svg></button>
       </div>
@@ -187,6 +188,25 @@
   </div>
   <!-- ⚡ Turbo: you opened a session that isn't waiting for you -->
   <div id="turbo-look" hidden><span class="tl-t"></span><button type="button"><svg class="i"><use href="#i-bolt"/></svg> Back to queue</button></div>
+
+  <!-- ⏻ All sessions: every session (hidden and ended ones too), what each uses, and Claude Code running outside Claude Grid -->
+  <dialog id="all-dialog" class="todos allp" aria-label="All sessions">
+    <div class="td-head"><h3><svg class="i"><use href="#i-list"/></svg> All sessions</h3><button type="button" data-close aria-label="Close" title="Close">✕</button></div>
+    <p class="ap-sum note"></p>
+    <div class="ap-tools">
+      <button type="button" id="ap-quiet" title="Tick every session that is quiet or ended">Select quiet</button>
+      <button type="button" id="ap-none">Select none</button>
+      <button type="button" id="ap-close" class="danger" disabled>Close selected</button>
+    </div>
+    <div class="ap-scroll">
+      <div id="ap-list"></div>
+      <div id="ap-oth">
+        <h4>Other Claude Code on this Mac</h4>
+        <p class="note">Running outside Claude Grid: in Terminal, an editor, or left over from before. Stopping one ends that Claude (its conversation is kept and can be resumed).</p>
+        <div id="ap-others"></div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- ⌕ open any session (⌘K) -->
   <dialog id="quick" aria-label="Open a session">

@@ -23,6 +23,7 @@ const files = require('./files');
 const macBrowserLib = require('./macbrowser');
 const todoLib = require('./todos');
 const updates = require('./updates');
+const procs = require('./procs');
 const { execFile } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
@@ -218,7 +219,7 @@ let hubRouteHook = null; // in hub mode: sends messages for other machines' sess
 const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
 const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION,
-  canAwake: CAN_AWAKE, awake: !!awakeProc,
+  canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
   ...(HUB ? { versions: Object.fromEntries([...agents.values()].map((a) => [a.key, a.version || ''])) } : {}) });
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
@@ -874,6 +875,16 @@ function setAwake(on) {
   toUI({ t: 'awake', on: !!awakeProc });
 }
 
+// ⏻ All sessions: how much each session uses, and the Claude Code processes on this machine that are not in Claude
+// Grid (started in Terminal, VS Code…, or left over). Only for this machine's own windows (never over the hub link),
+// never on the hub (its sessions run as another user); stopping re-checks that the pid is still such a process.
+const CAN_PROCS = !HUB && process.platform !== 'win32';
+const procSessions = () => [...sessions.values()].map((s) => ({ id: s.id, pid: s.pty && s.pty.pid }));
+function sendProcs(ws) {
+  procs.scan(procSessions()).then((r) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'procs', ...r })); })
+    .catch(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'procs', per: {}, others: [], error: true })); });
+}
+
 // =====================================================================
 // ☑ Todos: things not to forget, optionally attached to a session (the list logic is in todos.js)
 // =====================================================================
@@ -1472,7 +1483,12 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
-      case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break; // ☀ caffeinate -d on this Mac (its own windows only)
+      case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break;
+      // ⏻ All sessions: memory per session + Claude Code running outside Claude Grid (this machine's own windows only)
+      case 'procs': if (!ws.isHubLink && CAN_PROCS) sendProcs(ws); break;
+      case 'procStop': if (!ws.isHubLink && CAN_PROCS && Array.isArray(m.pids)) {
+        procs.stop(m.pids.slice(0, 200).map(Number), procSessions()).then((n) => { if (n) console.log(`[procs] stopped ${n} Claude process(es) outside Claude Grid`); sendProcs(ws); }).catch(() => {});
+      } break; // ☀ caffeinate -d on this Mac (its own windows only)
       case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
       // phone/iPad diagnostics (sizes, modes, scroll positions; never terminal text) → this server's log only
       case 'diag': if (HUB) { const { t, ...d } = m; console.log('[diag]', JSON.stringify(d).slice(0, 600)); } break;

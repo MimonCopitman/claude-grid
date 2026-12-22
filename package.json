@@ -1,7 +1,7 @@
 {
   "name": "claude-grid",
   "productName": "Claude Grid",
-  "version": "2.0.51",
+  "version": "2.0.52",
   "license": "MIT",
   "private": true,
   "description": "One window with all your Claude Code terminals, highlighted when they need you",
@@ -42,6 +42,7 @@
       "macbrowser.js",
       "todos.js",
       "updates.js",
+      "procs.js",
       "public/**",
       "electron/**",
       "build/icon.png",

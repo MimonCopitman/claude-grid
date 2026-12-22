@@ -851,11 +851,11 @@ body.touch .quick-foot { display: none; } body.touch .qrow { min-height: 48px; }
 
 /* ── Status shapes (2.0.45): every status reads without its color too (color blindness, close themes).
    ! needs you · ✓ your turn · spinning ring = working · empty ring = quiet. Same in the list, headers, tabs, ⌘K. */
-.tab .dot, .fhead .dot, .card .dot, .qrow .dot, #hidden-menu .dot {
+.tab .dot, .fhead .dot, .card .dot, .qrow .dot, .aprow .dot, #hidden-menu .dot {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none;
   color: #fff; font: 800 9px/1 system-ui, -apple-system, sans-serif; }
 .tab .dot, #hidden-menu .dot { width: 12px; height: 12px; }
-.fhead .dot, .qrow .dot { width: 13px; height: 13px; }
+.fhead .dot, .qrow .dot, .aprow .dot { width: 13px; height: 13px; }
 .card .dot { width: 15px; height: 15px; margin-top: 3px; font-size: 10px; }
 body:not(.touch).side .card .dot { margin-top: 2px; }
 .s-needs > .dot, .s-needs > .fhead > .dot { background: var(--needs) !important; animation: none !important; }
@@ -1041,3 +1041,30 @@ body:not(.can-awake) .awake-only { display: none !important; }
 .ffind button:hover { background: var(--btn-hover); }
 body.phone .ffind { top: auto; bottom: 8px; left: 8px; right: 8px; }
 body.phone .ffind input { flex: 1; width: auto; font-size: 16px; }
+
+/* ⏻ All sessions (2.0.52) */
+.aprow .dot { border-radius: 50%; background: var(--idle); }
+.aprow.s-exited > .dot { background: var(--exited-dot); }
+dialog.allp { width: 680px; }
+.ap-sum { margin: 0 0 10px; }
+.ap-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; flex: none; }
+.ap-tools button { font-size: 13px; padding: 5px 10px; }
+button.danger:not(:disabled) { color: #fff; background: var(--exited); border-color: var(--exited); }
+.ap-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; overscroll-behavior: contain; }
+.aprow { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+.aprow:last-child { border-bottom: 0; }
+.aprow input[type=checkbox] { flex: none; width: 16px; height: 16px; margin: 0; }
+.aprow .apb { flex: 1; min-width: 0; }
+.aprow .apn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aprow .apn.hid { font-weight: 500; font-style: italic; color: var(--muted); }
+.aprow .apm { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aprow .apm .warn { color: var(--needs); }
+.aprow .apr { flex: none; font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; min-width: 64px; }
+.aprow button { flex: none; font-size: 12px; padding: 4px 9px; }
+.aprow button.stop { color: var(--exited); }
+#ap-oth h4 { margin: 16px 0 2px; }
+#ap-oth .note { margin: 0 0 6px; }
+.ap-empty { color: var(--muted); font-size: 13px; padding: 8px 6px; }
+body.touch .aprow { padding: 10px 6px; }
+body.touch .aprow input[type=checkbox] { width: 22px; height: 22px; }
+body.touch .aprow button, body.touch .ap-tools button { padding: 8px 12px; font-size: 14px; }

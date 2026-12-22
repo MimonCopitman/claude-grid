@@ -177,6 +177,7 @@ count that opens the hidden list. Also at the top of the Sessions list (and on t
 | ⌘1 … ⌘9 | Go to session 1–9 |
 | ⌘T | New session |
 | ⌘F (Windows: Ctrl+F) | Find words in the session (↩ next, ⇧↩ previous, Esc closes). Phone/iPad: ⋯ → Find in this session |
+| ⌘⇧A | All sessions: every session (hidden and ended ones too) and other Claude Code on this Mac, with Close / Stop |
 | ⌘R | Rename the current session |
 | ⌘D | Mark as done (stop the green "your turn" highlight) |
 | ⌘⇧T | Set the tag of the current session |
@@ -211,6 +212,18 @@ in one place:
 The buttons use one set of line icons with a word next to them (Grid · Focus · Turbo · Todos · Hub · Chrome ·
 Settings · New session). On a session's header: todos · ✓ Done · snooze (moon) · rename (pencil) · hide (crossed-out
 eye) · focus · restart · close.
+
+## All sessions: see everything, shut down what you don't need
+
+**All sessions** (⌘⇧A, the list icon next to Todos in the Sessions list, or Settings → About) shows:
+- **every session in Claude Grid**, also hidden ones (as "Hidden session", without their name) and ones whose terminal
+  ended, with how much memory each uses and how long it has run. **Close** ends one; **Select quiet** ticks every
+  quiet or ended session, then **Close selected** shuts them all at once.
+- **other Claude Code on this Mac**: Claude started in Terminal, an editor (VS Code, Cursor…) or left over from before,
+  with its folder and memory. **Stop** ends it (its conversation is kept: `claude --resume` brings it back); **Stop all**
+  ends them all. Only Claude Code processes are listed or stopped, nothing else.
+
+The second part is only on the Mac itself (not from the hub or a phone).
 
 ## Keep the screen awake
 

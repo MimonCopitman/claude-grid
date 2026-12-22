@@ -331,6 +331,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   ⌘F on Apple devices, **Ctrl+F elsewhere** (`isFindKey`; the terminal never gets that ^F); the Mac app's Edit menu has
   Find in Session… ⌘F (sends `find`). ⌘G is Grid, so next/previous is ↩/⇧↩ in the bar. It searches only what xterm
   holds (screen + scrollback), not the server's history.
+- **⏻ All sessions (2.0.52)**: `#all-dialog` / `openAll()` (⌘⇧A, Ctrl+Shift+A, ☰ list header, Settings → About). Lists every
+  frame (hidden ones as "Hidden session", no name/folder: rule 5) and, from this machine's server, `procs.js`: `ps` only (pid,
+  parent, owner, memory, CPU, age, tty, command line), never terminal content. A session's numbers = its shell's process tree;
+  "other Claude Code" = this user's `claude` processes outside every session tree (and not our own ancestors). `{t:'procs'}`
+  / `{t:'procStop', pids}` are answered only for this machine's own windows (`!ws.isHubLink`) and never on the hub
+  (`CAN_PROCS`); stop re-scans and only signals pids still in that list (TERM, KILL after 3 s). State (`apDlg`, `apSel`,
+  `canProcs`) is declared near `stDlg`: `renderShell` repaints the dialog. Tests that spawn a stand-in "claude" must stop
+  only that pid: the test server sees the real app's sessions as "other Claude Code".
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

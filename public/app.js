@@ -129,6 +129,10 @@
   // Settings screen (see "Settings"). Declared up here: status and update changes repaint it from early on.
   const stDlg = document.getElementById('settings');
   let stSection = localStorage.getItem('cg-settings-section') || 'look';
+  // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
+  const apDlg = document.getElementById('all-dialog');
+  let canProcs = false, apData = null, apTimer = 0;
+  const apSel = new Set();
   // ☀ Keep the screen awake: the Mac's server runs `caffeinate -d` while on; it tells every window of this Mac
   let awakeOn = false, awakeAsked = false;
   function paintAwake(on) {
@@ -231,6 +235,7 @@
           else if (m.version !== uiVersion) { try { sessionStorage.setItem('cg-updated-to', m.version); } catch {} location.reload(); return; }
         }
         if (m.versions) macVersions = m.versions;
+        if ('canProcs' in m) canProcs = !!m.canProcs;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
@@ -245,6 +250,7 @@
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
       else if (m.t === 'snooze') onSnooze(m);
       else if (m.t === 'todos') onTodos(m.list);
+      else if (m.t === 'procs') onProcs(m);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
     };
@@ -1598,7 +1604,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1618,6 +1624,7 @@
     else if (e.code === 'KeyS') snoozeSheet(currentSessionId());
     else if (e.code === 'KeyO') (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId()));
     else if (e.code === 'KeyU') showAll();
+    else if (e.code === 'KeyA') (apDlg.open ? apDlg.close() : openAll());
     else if (e.code === 'KeyT') { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); }
     else if (e.code === 'ArrowRight') (e.altKey ? moveCurrent(1) : step(1));
     else if (e.code === 'ArrowLeft') (e.altKey ? moveCurrent(-1) : step(-1));
@@ -2008,6 +2015,7 @@
       allDone: markAllDone,
       snooze: () => snoozeSheet(currentSessionId()),
       find: () => openFind(),
+      allSessions: () => (apDlg.open ? apDlg.close() : openAll()),
       todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
       theme: () => setTheme(arg),
       tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
@@ -2390,7 +2398,7 @@
     requestAnimationFrame(() => { const f = frames.get(id); if (f) refit(f); });
   }
 
-  function renderShell() { renderHome(); if (isTouch) { renderNav(); scheduleChoices(); } }
+  function renderShell() { renderHome(); if (apDlg.open) renderAll(); if (isTouch) { renderNav(); scheduleChoices(); } }
   function renderNav() {
     if (!isPhone()) return;
     const f = frames.get(currentId);
@@ -2652,6 +2660,7 @@
   document.getElementById('nav-snooze').onclick = () => snoozeSheet(currentId);
   document.getElementById('home-settings').onclick = () => openSettings();
   document.getElementById('home-todos').onclick = () => showTodos(null);
+  document.getElementById('home-all').onclick = () => openAll();
   document.getElementById('btn-todos').onclick = () => showTodos(null);
   document.getElementById('home-new').onclick = () => openNew();
   // tapping outside a dialog closes it on touch screens (there's no Esc key)
@@ -2660,6 +2669,103 @@
     const r = d.getBoundingClientRect();
     if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) d.close();
   }));
+
+  // ---------------- ⏻ All sessions ----------------
+  // Every session in one list, hidden and ended ones too (hidden ones without their name: screen sharing), with
+  // what each uses on this Mac, and the Claude Code processes on this Mac that run outside Claude Grid (Terminal,
+  // an editor, left-overs), which can be stopped here. The process part comes from this Mac's own server
+  // (procs.js); the hub and the hub link never get it.
+  const apList = document.getElementById('ap-list'), apOthers = document.getElementById('ap-others');
+  const apCloseBtn = document.getElementById('ap-close');
+  const fmtMem = (b) => (!b ? '' : b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / (1 << 20)))} MB`);
+  const fmtFor = (sec) => (!sec ? '' : sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min` : sec < 172800 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 86400)} days`);
+  const apQuiet = (f) => ['idle', 'seen', 'shell', 'exited'].includes(f.meta.status) || f.meta.offline;
+  function openAll() {
+    if (!apDlg.open) apDlg.showModal();
+    renderAll(); askProcs();
+    clearInterval(apTimer); apTimer = setInterval(askProcs, 5000);
+  }
+  function askProcs() { if (canProcs && ws && ws.readyState === 1) send({ t: 'procs' }); }
+  apDlg.addEventListener('close', () => { clearInterval(apTimer); apSel.clear(); });
+  apDlg.querySelector('[data-close]').onclick = () => apDlg.close();
+  function onProcs(m) { apData = m; if (apDlg.open) renderAll(); }
+  function apRow(cls) { const r = document.createElement('div'); r.className = `aprow ${cls || ''}`; return r; }
+  function renderAll() {
+    if (!apDlg.open) return;
+    const ids = order.filter((id) => frames.has(id));
+    for (const id of [...apSel]) if (!frames.has(id)) apSel.delete(id);
+    apList.innerHTML = '';
+    let mem = 0;
+    for (const id of ids) {
+      const f = frames.get(id), hid = !isVisible(id), per = apData?.per?.[id];
+      const r = apRow(`s-${shownStatus(f)}`);
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = apSel.has(id);
+      cb.setAttribute('aria-label', hid ? 'Select this hidden session' : `Select ${f.meta.name}`);
+      cb.onchange = () => { if (cb.checked) apSel.add(id); else apSel.delete(id); paintApTools(); };
+      r.appendChild(cb);
+      r.insertAdjacentHTML('beforeend', '<span class="dot"></span><div class="apb"><div class="apn"></div><div class="apm"></div></div><div class="apr"></div>');
+      const n = r.querySelector('.apn'), meta = r.querySelector('.apm');
+      if (hid) { n.textContent = 'Hidden session'; n.classList.add('hid'); } else n.textContent = f.meta.name;
+      const bits = [STATUS_LABEL[f.meta.status] || f.meta.status];
+      if (snoozed(f)) bits[0] = 'Snoozed';
+      if (per && !per.running) bits.push('terminal ended');
+      else if (per && per.running && !per.claude && f.meta.status !== 'exited') bits.push('no Claude running');
+      if (isHub && f.meta.machine) bits.push(hid ? '' : `on ${f.meta.machine}`);
+      if (!hid && f.meta.cwd) bits.push(shortPath(f.meta.cwd));
+      meta.textContent = bits.filter(Boolean).join(' · ');
+      if (per?.mem) { mem += per.mem; r.querySelector('.apr').textContent = [fmtMem(per.mem), per.cpu >= 5 ? `${per.cpu}% CPU` : '', fmtFor(per.secs)].filter(Boolean).join(' · '); }
+      if (!hid) { const o = document.createElement('button'); o.type = 'button'; o.textContent = 'Open'; o.onclick = () => { apDlg.close(); openSession(id); }; r.appendChild(o); }
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'stop'; c.textContent = 'Close';
+      c.onclick = () => { if (ask(`Close "${hid ? 'this hidden session' : f.meta.name}"? This ends its terminal.`)) send({ t: 'close', id }); };
+      r.appendChild(c);
+      apList.appendChild(r);
+    }
+    if (!ids.length) apList.innerHTML = '<div class="ap-empty">No sessions in Claude Grid.</div>';
+    apDlg.querySelector('.ap-tools').hidden = !ids.length;
+    // other Claude Code on this Mac
+    const oth = document.getElementById('ap-oth');
+    oth.hidden = !canProcs;
+    apOthers.innerHTML = '';
+    const others = apData?.others || [];
+    if (canProcs && !apData) apOthers.innerHTML = '<div class="ap-empty">Looking…</div>';
+    else if (canProcs && !others.length) apOthers.innerHTML = '<div class="ap-empty">None: every Claude Code on this Mac is in the list above.</div>';
+    for (const o of others) {
+      const r = apRow('s-idle');
+      r.insertAdjacentHTML('beforeend', '<span class="dot"></span><div class="apb"><div class="apn"></div><div class="apm"></div></div><div class="apr"></div>');
+      r.querySelector('.apn').textContent = o.folder || 'Unknown folder';
+      r.querySelector('.apm').textContent = [o.app === 'Claude Grid' ? 'in another copy of Claude Grid' : o.app ? `in ${o.app}` : o.tty ? 'in a terminal' : 'no terminal (background)', o.resume ? 'resumed conversation' : '', `process ${o.pid}`].filter(Boolean).join(' · ');
+      r.querySelector('.apr').textContent = [fmtMem(o.mem), o.cpu >= 5 ? `${o.cpu}% CPU` : '', fmtFor(o.secs)].filter(Boolean).join(' · ');
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'stop'; b.textContent = 'Stop';
+      b.onclick = () => { if (ask(`Stop the Claude Code in ${o.folder || 'this folder'}? Anything it is doing right now stops.`)) { b.disabled = true; b.textContent = 'Stopping…'; send({ t: 'procStop', pids: [o.pid] }); } };
+      r.appendChild(b);
+      apOthers.appendChild(r);
+    }
+    if (others.length > 1) {
+      const all = document.createElement('button'); all.type = 'button'; all.className = 'stop'; all.textContent = `Stop all ${others.length}`;
+      all.style.marginTop = '8px';
+      all.onclick = () => { if (ask(`Stop all ${others.length} Claude Code processes outside Claude Grid?`)) { all.disabled = true; all.textContent = 'Stopping…'; send({ t: 'procStop', pids: others.map((o) => o.pid) }); } };
+      apOthers.appendChild(all);
+    }
+    const nh = ids.filter((id) => !isVisible(id)).length;
+    const oMem = others.reduce((a, o) => a + o.mem, 0);
+    document.querySelector('#all-dialog .ap-sum').textContent = [
+      `${ids.length} session${ids.length === 1 ? '' : 's'} in Claude Grid${nh ? ` (${nh} hidden)` : ''}${mem ? `, using ${fmtMem(mem)}` : ''}`,
+      canProcs && apData ? `${others.length} other Claude Code${others.length ? `, using ${fmtMem(oMem)}` : ''}` : '',
+    ].filter(Boolean).join(' · ');
+    paintApTools();
+  }
+  function paintApTools() {
+    apCloseBtn.disabled = !apSel.size;
+    apCloseBtn.textContent = apSel.size ? `Close ${apSel.size} selected` : 'Close selected';
+  }
+  document.getElementById('ap-quiet').onclick = () => { for (const id of order) { const f = frames.get(id); if (f && apQuiet(f)) apSel.add(id); } renderAll(); };
+  document.getElementById('ap-none').onclick = () => { apSel.clear(); renderAll(); };
+  apCloseBtn.onclick = () => {
+    const ids = [...apSel].filter((id) => frames.has(id));
+    if (!ids.length || !ask(`Close ${ids.length} session${ids.length === 1 ? '' : 's'}? This ends ${ids.length === 1 ? 'its terminal' : 'their terminals'}.`)) return;
+    for (const id of ids) send({ t: 'close', id });
+    apSel.clear(); paintApTools();
+  };
 
   // ---------------- ☑ todos ----------------
   // Things not to forget. A todo can be attached to a session: it then shows on that session (☑ in its
@@ -3423,6 +3529,7 @@
       list.innerHTML = document.getElementById('keys').innerHTML; // the same list as the footer (static, our own markup)
       const extra = el('span'); extra.innerHTML = native ? '<kbd>⌘</kbd><kbd>K</kbd> open any session' : ''; if (native) list.prepend(extra);
       const st = el('span'); st.innerHTML = native ? '<kbd>⌘</kbd><kbd>,</kbd> settings' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>,</kbd> settings'; list.appendChild(st);
+      const al = el('span'); al.innerHTML = native ? '<kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd> all sessions' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd> all sessions'; list.appendChild(al);
       const fd = el('span'); fd.innerHTML = IS_MAC ? '<kbd>⌘</kbd><kbd>F</kbd> find in the session' : '<kbd>Ctrl</kbd><kbd>F</kbd> find in the session'; list.appendChild(fd);
       b.appendChild(list);
     },
@@ -3430,6 +3537,7 @@
       b.appendChild(el('p', 'st-lead', 'Run many Claude Code sessions side by side and see at a glance which ones need you.'));
       b.appendChild(stRow('Version', uiVersion || '—', stBtn('What’s new', () => openLink(`${REPO_URL}/releases`))));
       b.appendChild(stRow('Source code', 'Open source (MIT license) on GitHub', stBtn('Open', () => openLink(REPO_URL))));
+      b.appendChild(stRow('All sessions', 'Every session, hidden ones too, and other Claude Code on this Mac: close or stop them', stBtn('Open', () => { stDlg.close(); openAll(); })));
       b.appendChild(stRow('Welcome and tour', 'The first screen again, with the 1-minute tour video', stBtn('Show', () => { stDlg.close(); showWelcome(); })));
     },
   };
