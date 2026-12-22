@@ -11,7 +11,7 @@
   const EMOJI_IC = { '💤': 'moon', '☑': 'todo', '✎': 'pencil', '🏷': 'tag', '🙈': 'eye-off', '↻': 'restart', '✕': 'x', '✓': 'check',
     '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt',
     '🌆': 'sunset', '🌅': 'sun', '📅': 'calendar', '🗓': 'clock', '🔗': 'link', '📎': 'clip', '📁': 'folder', '🏠': 'home', '✋': 'hand',
-    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard' };
+    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⌕': 'search', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard' };
   // text that may start with one of those emoji → escaped HTML with the line icon instead (safe for names: escaped first)
   const EMOJI_RE = new RegExp(`(${Object.keys(EMOJI_IC).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})[\uFE0E\uFE0F]?`, 'gu');
   const icx = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -324,6 +324,7 @@
       </div>
       <div class="fterm"></div>
       <div class="fprop" hidden><button type="button" class="fp-use"><span class="fp-l">${ic('todo')} Next</span><span class="fp-t"></span></button><button type="button" class="fp-more" title="All todos for this session"></button><button type="button" class="fp-x" title="Not now" aria-label="Not now">✕</button></div>
+      <div class="ffind" hidden><input type="text" placeholder="Find in this session" aria-label="Find in this session" spellcheck="false" autocomplete="off"><span class="ff-n"></span><button type="button" class="ff-prev" title="Previous (⇧↩)" aria-label="Previous">${ic('up')}</button><button type="button" class="ff-next" title="Next (↩)" aria-label="Next"><svg class="i" style="transform:rotate(180deg)"><use href="#i-up"/></svg></button><button type="button" class="ff-x" title="Close (Esc)" aria-label="Close">${ic('x')}</button></div>
       <div class="drop-hint"></div>`;
     grid.appendChild(el);
 
@@ -341,13 +342,16 @@
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri, s.id)));
+    const search = window.SearchAddon ? new SearchAddon.SearchAddon() : null; // ⌘F / Ctrl+F: find words in this session
+    if (search) term.loadAddon(search);
     // OSC 8 links: keep the last addresses for the 📄 Text & links sheet (false = xterm still handles it too)
     const links = [];
     try { term.parser.registerOscHandler(8, (d) => { const uri = d.slice(d.indexOf(';') + 1); if (/^https?:\/\//i.test(uri) && links[links.length - 1] !== uri) { links.push(uri); if (links.length > 40) links.shift(); } return false; }); } catch {}
     term.open(el.querySelector('.fterm'));
 
-    const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '', links };
+    const f = { id: s.id, el, term, fit, meta: s, title: '', lastSize: '', links, search };
     frames.set(s.id, f);
+    setupFind(f);
 
     // Only a real key/tap/paste claims the size. xterm also answers the program by itself (focus in/out
     // when you switch windows, cursor reports…); those used to make the Mac take the size back from
@@ -358,7 +362,7 @@
     term.textarea.addEventListener('focus', () => { setFocused(s.id); if (Date.now() - lastUserInput < 1500) claimSize(f); });
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
-      if (isShortcut(e)) return false; // handled by the window listener
+      if (isShortcut(e) || isFindKey(e)) return false; // handled by the window listener
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         send({ t: 'input', id: s.id, data: '\x1b\r' }); // new line inside Claude's prompt
         e.preventDefault();
@@ -1029,6 +1033,57 @@
   function closeHiddenMenu() { document.getElementById('hidden-menu')?.remove(); document.removeEventListener('mousedown', outsideClose); }
   function currentSessionId() { return view === 'focus' ? currentId : (focusedId || currentId); }
 
+  // ---------- ⌕ find in a session (xterm search addon) ----------
+  // A small bar over the top of the terminal (it never resizes it). It searches what the session's terminal holds:
+  // the screen plus its scrollback. Matches are marked; ↩ next, ⇧↩ previous, Esc closes and goes back to typing.
+  const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform) || (navigator.userAgentData?.platform === 'macOS');
+  function isFindKey(e) {
+    if (e.type !== 'keydown' || e.code !== 'KeyF' || e.shiftKey || e.altKey) return false;
+    return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  }
+  const FIND_OPTS = { decorations: { matchBackground: '#f2c46f', matchBorder: '#f2c46f', matchOverviewRuler: '#f2c46f',
+    activeMatchBackground: '#c96442', activeMatchBorder: '#c96442', activeMatchColorOverviewRuler: '#c96442' } };
+  function setupFind(f) {
+    const bar = f.el.querySelector('.ffind'), inp = bar.querySelector('input'), n = bar.querySelector('.ff-n');
+    if (!f.search) return;
+    f.search.onDidChangeResults(({ resultIndex, resultCount }) => {
+      n.textContent = !inp.value ? '' : resultCount ? `${resultIndex + 1} of ${resultCount}${resultCount >= 1000 ? '+' : ''}` : 'Not found';
+      n.classList.toggle('none', !!inp.value && !resultCount);
+    });
+    const go = (back, incremental) => {
+      if (!inp.value) { f.search.clearDecorations(); n.textContent = ''; return; }
+      back ? f.search.findPrevious(inp.value, FIND_OPTS) : f.search.findNext(inp.value, { ...FIND_OPTS, incremental });
+    };
+    inp.addEventListener('input', () => go(false, true));
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // keep the window's shortcuts (and the terminal) out of it
+      if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeFind(f, true); }
+      else if (isFindKey(e)) { e.preventDefault(); inp.select(); }
+    });
+    bar.querySelector('.ff-next').onclick = () => go(false);
+    bar.querySelector('.ff-prev').onclick = () => go(true);
+    bar.querySelector('.ff-x').onclick = () => closeFind(f, true);
+  }
+  function openFind(id) {
+    const f = frames.get(id || currentSessionId());
+    if (!f) return;
+    if (!f.search) return toast('Find needs the newest version of this page: reload it.', true);
+    const bar = f.el.querySelector('.ffind'), inp = bar.querySelector('input');
+    bar.hidden = false;
+    const sel = f.term.getSelection();
+    if (sel && !sel.includes('\n') && sel.length < 200) inp.value = sel; // selected text → search for it
+    inp.focus(); inp.select();
+    if (inp.value) f.search.findNext(inp.value, { ...FIND_OPTS, incremental: true });
+  }
+  function closeFind(f, refocus) {
+    const bar = f.el.querySelector('.ffind');
+    if (bar.hidden) return;
+    bar.hidden = true;
+    f.search?.clearDecorations(); f.term.clearSelection();
+    if (refocus && !isTouch) f.term.focus();
+  }
+
   // ---------- Mac: connect to a hub ----------
   function paintHubState(st) {
     const b = document.getElementById('btn-hub');
@@ -1570,6 +1625,11 @@
     return true;
   }
   window.addEventListener('keydown', (e) => { if (handleShortcut(e)) e.preventDefault(); });
+  // ⌘F (Mac) / Ctrl+F (Windows, Linux): find in the session. The Mac app's Edit menu sends 'find' itself.
+  window.addEventListener('keydown', (e) => {
+    if (!isFindKey(e) || (native && e.metaKey)) return;
+    e.preventDefault(); openFind();
+  });
 
   function toggleView() {
     if (view === 'grid' && focusedId) currentId = focusedId;
@@ -1947,6 +2007,7 @@
       done: () => markDone(view === 'focus' ? currentId : (focusedId || currentId)),
       allDone: markAllDone,
       snooze: () => snoozeSheet(currentSessionId()),
+      find: () => openFind(),
       todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
       theme: () => setTheme(arg),
       tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
@@ -2504,6 +2565,7 @@
         const key = isHub ? f.meta.machineKey : 'local', m = chromeMachines().find((x) => x.key === key);
         return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
       })(),
+      { icon: '⌕', label: 'Find in this session', run: () => { if (isPhone()) openSession(id); setTimeout(() => openFind(id), 350); } },
       { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
       { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
       { icon: '🙈', label: 'Hide (for screen sharing)', run: () => hideSession(id) },
@@ -3361,6 +3423,7 @@
       list.innerHTML = document.getElementById('keys').innerHTML; // the same list as the footer (static, our own markup)
       const extra = el('span'); extra.innerHTML = native ? '<kbd>⌘</kbd><kbd>K</kbd> open any session' : ''; if (native) list.prepend(extra);
       const st = el('span'); st.innerHTML = native ? '<kbd>⌘</kbd><kbd>,</kbd> settings' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>,</kbd> settings'; list.appendChild(st);
+      const fd = el('span'); fd.innerHTML = IS_MAC ? '<kbd>⌘</kbd><kbd>F</kbd> find in the session' : '<kbd>Ctrl</kbd><kbd>F</kbd> find in the session'; list.appendChild(fd);
       b.appendChild(list);
     },
     about(b) {

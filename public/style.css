@@ -1029,3 +1029,15 @@ body.phone .wl-choice { min-height: 0; }
 /* ☀ Keep the screen awake (2.0.48): only on a Mac's own page; lit while caffeinate runs */
 body:not(.can-awake) .awake-only { display: none !important; }
 #btn-awake.on { background: #c96442; border-color: #c96442; color: #fff; }
+
+/* ⌕ Find in a session (2.0.50): floats over the top right of the terminal, never resizes it */
+.ffind { position: absolute; top: 34px; right: 10px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 8px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+.ffind[hidden] { display: none; }
+.ffind input { width: 190px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 3px 2px; }
+.ffind .ff-n { font-size: 12px; opacity: .7; min-width: 4.5em; text-align: right; white-space: nowrap; }
+.ffind .ff-n.none { color: #c0392b; opacity: 1; }
+.ffind button { border: 0; background: transparent; color: inherit; padding: 3px 5px; border-radius: 5px; cursor: pointer; line-height: 0; }
+.ffind button:hover { background: var(--btn-hover); }
+body.phone .ffind { top: auto; bottom: 8px; left: 8px; right: 8px; }
+body.phone .ffind input { flex: 1; width: auto; font-size: 16px; }

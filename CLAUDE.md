@@ -324,6 +324,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (fixed args, dies with the app); only on a Mac (`CAN_AWAKE`: darwin, not hub), only from its own windows (ignored on the
   hub link), off at every start; `list` carries `canAwake`/`awake`, changes go out as `awake`. A form's Enter presses its
   *first* submit button — in `#new-form` that's Cancel — so a keydown handler calls `requestSubmit(Start)` instead.
+- **⌕ Find in a session (2.0.50)**: `@xterm/addon-search` (served as `/vendor/addon-search`), one per frame (`f.search`),
+  bar `.ffind` floats over the terminal (bottom on phones, so it doesn't cover the match xterm scrolls to the top). Keys:
+  ⌘F on Apple devices, **Ctrl+F elsewhere** (`isFindKey`; the terminal never gets that ^F); the Mac app's Edit menu has
+  Find in Session… ⌘F (sends `find`). ⌘G is Grid, so next/previous is ↩/⇧↩ in the bar. It searches only what xterm
+  holds (screen + scrollback), not the server's history.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

@@ -174,6 +174,7 @@ count that opens the hidden list. Also at the top of the Sessions list (and on t
 | ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
 | ⌘1 … ⌘9 | Go to session 1–9 |
 | ⌘T | New session |
+| ⌘F (Windows: Ctrl+F) | Find words in the session (↩ next, ⇧↩ previous, Esc closes). Phone/iPad: ⋯ → Find in this session |
 | ⌘R | Rename the current session |
 | ⌘D | Mark as done (stop the green "your turn" highlight) |
 | ⌘⇧T | Set the tag of the current session |

@@ -452,6 +452,7 @@ const VENDOR = {
   xterm: path.dirname(require.resolve('@xterm/xterm/package.json')),
   'addon-fit': path.dirname(require.resolve('@xterm/addon-fit/package.json')),
   'addon-web-links': path.dirname(require.resolve('@xterm/addon-web-links/package.json')),
+  'addon-search': (() => { try { return path.dirname(require.resolve('@xterm/addon-search/package.json')); } catch { return null; } })(),
   novnc: (() => { try { return path.dirname(path.dirname(require.resolve('@novnc/novnc'))); } catch { return null; } })(),
 };
 

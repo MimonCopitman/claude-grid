@@ -181,7 +181,14 @@ function buildMenu(themePref = 'auto') {
         ...goTo,
       ],
     },
-    { role: 'editMenu' },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' },
+        { label: 'Find in Session…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
+      ],
+    },
     {
       label: 'View',
       submenu: [
