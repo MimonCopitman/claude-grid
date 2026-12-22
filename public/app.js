@@ -123,6 +123,19 @@
   // Settings screen (see "Settings"). Declared up here: status and update changes repaint it from early on.
   const stDlg = document.getElementById('settings');
   let stSection = localStorage.getItem('cg-settings-section') || 'look';
+  // ☀ Keep the screen awake: the Mac's server runs `caffeinate -d` while on; it tells every window of this Mac
+  let awakeOn = false, awakeAsked = false;
+  function paintAwake(on) {
+    const was = awakeOn; awakeOn = !!on;
+    const b = document.getElementById('btn-awake');
+    b.classList.toggle('on', awakeOn); b.setAttribute('aria-pressed', awakeOn ? 'true' : 'false');
+    b.title = awakeOn ? 'The screen stays awake (caffeinate -d). Click to let it sleep again'
+      : "Keep this Mac's screen awake (caffeinate -d) until you switch it off or quit";
+    if (awakeAsked && was !== awakeOn) toast(awakeOn ? 'The screen stays awake until you switch it off or quit Claude Grid.' : 'The screen can sleep again.');
+    awakeAsked = false;
+    if (stDlg.open) renderSettings();
+  }
+  function setAwake(on) { awakeAsked = true; send({ t: 'awake', on }); }
   let focusedId = null;   // terminal with keyboard focus
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
   const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -212,6 +225,7 @@
           else if (m.version !== uiVersion) { try { sessionStorage.setItem('cg-updated-to', m.version); } catch {} location.reload(); return; }
         }
         if (m.versions) macVersions = m.versions;
+        if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
         syncList(m.sessions);
         if (isHub) { setupPush(); if (!hubUpdTimer) pollHubUpdate(); }
@@ -219,6 +233,7 @@
       }
       else if (m.t === 'size') { const f = frames.get(m.id); if (f) { f.meta.cols = m.cols; f.meta.rows = m.rows; } }
       else if (m.t === 'hubState') paintHubState(m);
+      else if (m.t === 'awake') paintAwake(m.on);
       else if (m.t === 'output') { const f = frames.get(m.id); if (f) writeOut(f, m.data); }
       else if (m.t === 'snapshot') { const f = frames.get(m.id); if (f) { f.term.reset(); writeOut(f, m.data); } }
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
@@ -2007,6 +2022,7 @@
   document.getElementById('btn-show-all').onclick = showAll;
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHiddenMenu(); });
   document.getElementById('btn-settings').onclick = () => openSettings();
+  document.getElementById('btn-awake').onclick = () => setAwake(!awakeOn);
 
   // ---------------- new session dialog ----------------
   const dlg = document.getElementById('new-dialog');
@@ -2100,6 +2116,14 @@
     if (form.conv.value) form.sid.value = '';
   });
   form.sid.addEventListener('input', () => { if (form.sid.value) form.conv.value = ''; convWarn.hidden = true; });
+  // ↩ in a field = Start. On its own the browser presses the form's *first* button, which is Cancel.
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
+    e.preventDefault();
+    clearTimeout(convTimer);
+    form.requestSubmit(form.querySelector('button[value=ok]')); // checks "required" (folder) like a click does
+  });
   dlg.addEventListener('close', () => {
     if (dlg.returnValue !== 'ok') return;
     pendingFocusNew = true;
@@ -3210,6 +3234,8 @@
               localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); localStorage.setItem('cg-side-grid', sideGridPref ? 'on' : 'off');
               layout();
             })));
+          if (document.body.classList.contains('can-awake')) b.appendChild(stRow('Keep the screen awake', 'Runs caffeinate -d on this Mac until you switch it off or quit. Same as Awake on top',
+            stToggle(awakeOn, (on) => setAwake(on), 'Keep the screen awake')));
           b.appendChild(stRow('Grid layout', 'Make every session in the grid the same size again',
             stBtn('Even out', () => { if (ask('Reset the layout to an even grid?')) { resetSizes(); toast('The grid is even again.'); } })));
         }

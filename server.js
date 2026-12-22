@@ -218,6 +218,7 @@ let hubRouteHook = null; // in hub mode: sends messages for other machines' sess
 const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
 const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION,
+  canAwake: CAN_AWAKE, awake: !!awakeProc,
   ...(HUB ? { versions: Object.fromEntries([...agents.values()].map((a) => [a.key, a.version || ''])) } : {}) });
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
@@ -857,6 +858,21 @@ function saveJSON(f, v) {
 const sha = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
 const toUI = (obj) => { const str = JSON.stringify(obj); for (const ws of clients) if (!ws.isHubLink && ws.readyState === 1) ws.send(str); };
 
+// ☀ Keep the screen awake: `caffeinate -d` on this Mac while it's switched on. Only from this Mac's own windows (never
+// from the hub link), a fixed command with no arguments from the page, and `-w <our pid>` so it ends with the app
+// even after a crash. Off again at every start.
+const CAN_AWAKE = process.platform === 'darwin' && !HUB && fs.existsSync('/usr/bin/caffeinate');
+let awakeProc = null;
+function setAwake(on) {
+  if (on && CAN_AWAKE && !awakeProc) {
+    const p = require('child_process').spawn('/usr/bin/caffeinate', ['-d', '-w', String(process.pid)], { stdio: 'ignore' });
+    awakeProc = p;
+    p.on('exit', () => { if (awakeProc === p) { awakeProc = null; toUI({ t: 'awake', on: false }); } });
+    p.on('error', () => {});
+  } else if (!on && awakeProc) { const p = awakeProc; awakeProc = null; try { p.kill(); } catch {} }
+  toUI({ t: 'awake', on: !!awakeProc });
+}
+
 // =====================================================================
 // ☑ Todos: things not to forget, optionally attached to a session (the list logic is in todos.js)
 // =====================================================================
@@ -1455,6 +1471,7 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
+      case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break; // ☀ caffeinate -d on this Mac (its own windows only)
       case 'visible': ws.visible = !!m.v; break; // is this window on screen? (no push while you're looking)
       // phone/iPad diagnostics (sizes, modes, scroll positions; never terminal text) → this server's log only
       case 'diag': if (HUB) { const { t, ...d } = m; console.log('[diag]', JSON.stringify(d).slice(0, 600)); } break;

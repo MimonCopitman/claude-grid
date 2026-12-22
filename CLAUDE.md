@@ -318,6 +318,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Pairing is still the code (no new unauthenticated endpoint on the hub): **Copy for the Mac** copies "address code" and
   the Mac's Hub dialog splits a pasted pair. ⌘K's `search` (files.js `searchConversations`, also a hub→Mac rpc method)
   reads only the start of the newest 400 conversation files.
+- **☀ Awake + ↩ in New session (2.0.48)**: `{t:'awake', on}` → `setAwake` spawns `/usr/bin/caffeinate -d -w <server pid>`
+  (fixed args, dies with the app); only on a Mac (`CAN_AWAKE`: darwin, not hub), only from its own windows (ignored on the
+  hub link), off at every start; `list` carries `canAwake`/`awake`, changes go out as `awake`. A form's Enter presses its
+  *first* submit button — in `#new-form` that's Cancel — so a keydown handler calls `requestSubmit(Start)` instead.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

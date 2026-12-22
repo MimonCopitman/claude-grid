@@ -197,7 +197,7 @@ Welcome and tour** shows it again.
 
 **Settings** in the top bar (⌘, on the Mac, the round button on the iPhone's list) has everything that isn't a session,
 in one place:
-- **Look**: light/dark, themes, text size, the sessions list, an even grid.
+- **Look**: light/dark, themes, text size, the sessions list, keep the screen awake, an even grid.
 - **Notifications**: sound on/off, and notifications on this device (iPhone/iPad: works even with the app closed).
 - **Updates**: this Mac's version, **Check now**, **Download updates automatically**; on the hub: **Update server**
   and every Mac's version.
@@ -208,6 +208,12 @@ in one place:
 The buttons use one set of line icons with a word next to them (Grid · Focus · Turbo · Todos · Hub · Chrome ·
 Settings · New session). On a session's header: todos · ✓ Done · snooze (moon) · rename (pencil) · hide (crossed-out
 eye) · focus · restart · close.
+
+## Keep the screen awake
+
+**Awake** (sun icon, top bar, on the Mac) stops the Mac's screen from going to sleep while Claude works — the same
+as running `caffeinate -d` in Terminal. It stays on until you click it again or quit Claude Grid, and it's off every
+time the app starts. Only the Mac itself can switch it on (not the hub or a phone).
 
 ## Appearance and themes
 
@@ -293,7 +299,7 @@ A place to write down what still has to be done, with or without a session.
 
 ## Sessions and conversation IDs
 
-- **New session** asks for a folder, then lists that folder's **previous Claude conversations** (newest first). You can start a new conversation, pick an old one to continue it, or **paste a session ID** (shown by `/status` in Claude Code).
+- **New session** asks for a folder (press ↩ to start), then lists that folder's **previous Claude conversations** (newest first). You can start a new conversation, pick an old one to continue it, or **paste a session ID** (shown by `/status` in Claude Code).
 - Claude Grid remembers the session ID of every frame. When you restart a frame (↻) or reopen the app, each frame comes back in its folder and **resumes the same conversation**.
 - If you run `/clear` or `/resume` inside Claude, the grid follows the new conversation.
 - **`cd` works.** Exit Claude (`/exit` or Ctrl+D), `cd` somewhere else, and type `claude`. The frame keeps its highlighting, and the folder shown in its header updates.

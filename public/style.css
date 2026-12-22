@@ -1025,3 +1025,7 @@ body.phone #welcome h2 { font-size: 20px; text-align: center; }
 body.phone .wl-choices { grid-template-columns: 1fr; }
 body.phone .wl-choice { min-height: 0; }
 @media (max-width: 640px) { .wl-choices { grid-template-columns: 1fr; } }
+
+/* ☀ Keep the screen awake (2.0.48): only on a Mac's own page; lit while caffeinate runs */
+body:not(.can-awake) .awake-only { display: none !important; }
+#btn-awake.on { background: #c96442; border-color: #c96442; color: #fff; }
