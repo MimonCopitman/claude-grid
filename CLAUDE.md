@@ -303,6 +303,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   makes it say "installing an update"; `cg-updated-to` (sessionStorage, set before the version reload) gives "updated to X".
 - **⚡ All clear** (`playAllClear`): `.go` replays a CSS animation (no JS timers), a saying from `SAYINGS` (built in, never
   the same twice in a row: `cg-saying`) and "N still working" (visible sessions only). Still under prefers-reduced-motion.
+- **Line icons + Settings (2.0.46)**: icons are `<symbol id="i-…">` in index.html, drawn with `ic(name)` (stroke =
+  currentColor, so every theme works); sheets still pass the old emoji and `EMOJI_IC` maps them. **Settings** (`#settings`,
+  `openSettings(section)`, `ST.<section>` builders) replaced the top bar's theme switch, 🎨, 🔔, ↺ Layout and the phone's
+  settings sheet. It is redrawn from scratch on every change (`renderSettings`); put user/remote text in with textContent.
+  Its state (`stDlg`, `stSection`) is declared near the top of app.js: status, hub and update changes repaint it early.
+  Mac: ⌘, (app menu → Settings…; the updater's `auto` and `current` ride along in the `update` message, `auto-on`/`auto-off`
+  set it). Browser: Ctrl+Shift+, .
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

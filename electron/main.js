@@ -143,8 +143,9 @@ function buildMenu(themePref = 'auto') {
       label: app.name,
       submenu: [
         { role: 'about' },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') },
         { label: 'Check for Updates…', click: () => updater.check({ manual: true }) },
-        { label: 'Download Updates Automatically', type: 'checkbox', checked: updater.auto(), click: (it) => updater.setAuto(it.checked) },
+        { label: 'Download Updates Automatically', type: 'checkbox', checked: updater.auto(), click: (it) => { updater.setAuto(it.checked); sendUpdate(updater.state()); } },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -193,7 +194,7 @@ function buildMenu(themePref = 'auto') {
         { label: 'Open Session…', accelerator: 'CmdOrCtrl+K', click: () => send('quick') },
         { label: 'Show / Hide Sessions List', accelerator: 'CmdOrCtrl+\\', click: () => send('side') },
         { label: 'Reset Layout', click: () => send('resetSizes') },
-        { label: 'Appearance', submenu: [...appearance, { type: 'separator' }, { label: 'Themes & Text Size…', accelerator: 'CmdOrCtrl+,', click: () => send('themes') }] },
+        { label: 'Appearance', submenu: [...appearance, { type: 'separator' }, { label: 'Themes & Text Size…', click: () => send('themes') }] },
         { type: 'separator' },
         { label: 'Bigger Text', accelerator: 'CmdOrCtrl+=', click: () => send('fontBigger') },
         { label: 'Bigger Text ', accelerator: 'CmdOrCtrl+Plus', click: () => send('fontBigger'), visible: false },
@@ -225,10 +226,12 @@ ipcMain.on('confirm', (e, q) => {
 ipcMain.on('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
 // ⬆ updates (see updater.js): the page shows the banner and sends the buttons back
 let reopenAfterUpdate = false;
-const sendUpdate = (st) => { if (win && !win.isDestroyed()) win.webContents.send('update', st); };
+// + auto (Download Updates Automatically) and this app's version: the Settings screen shows both
+const sendUpdate = (st) => { if (win && !win.isDestroyed()) win.webContents.send('update', { ...st, auto: updater.auto(), current: app.getVersion() }); };
 ipcMain.on('update', (_e, what) => {
   if (what === 'state') sendUpdate(updater.state());
   else if (what === 'check') updater.check({ manual: true });
+  else if (what === 'auto-on' || what === 'auto-off') { updater.setAuto(what === 'auto-on'); buildMenu(themePrefForMenu); sendUpdate(updater.state()); }
   else if (what === 'restart' && updater.isReady()) { reopenAfterUpdate = true; app.quit(); }
 });
 

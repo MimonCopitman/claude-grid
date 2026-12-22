@@ -38,12 +38,12 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
   - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
-- on the iPad: **notifications** when a session needs you (even with the app closed, tap 🔔 once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
+- on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
 
 Full step-by-step guide: **SERVER-SETUP.md**. In short:
 1. Create an Ubuntu 24.04 (x86) server, upload this folder, run `bash server-setup.sh`.
 2. Open the address it prints, then sign in with your password.
-3. In the hub: **💻 Machines → Add a Mac**. On each Mac: **☁ Hub** → paste the address and the code.
+3. In the hub: **Machines → Add a Mac** (also in **Settings → Machines**). On each Mac: **Hub** → paste the address and the code.
 4. On a Mac, **View → All Machines** shows everything in the app window.
 
 Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). See SERVER-SETUP.md.
@@ -90,7 +90,7 @@ automatic download off (it then only tells you that there is a new version).
 **The hub** shows **⬆ Server update x.y.z available → Update server** on its page (iPad too). It installs the new
 version, keeps your password, sessions and pairings, and restarts; the page reloads by itself. iPhones and iPads
 always use the hub's version, so they never need updating. The hub also tells you when a Mac is on an older
-version (**💻 Machines**): older Macs miss newer features, like tags on todos.
+version (**Settings → Updates** lists every Mac's version): older Macs miss newer features, like tags on todos.
 
 Updates come only from this repository's published **Releases**, never from unfinished code.
 
@@ -115,7 +115,7 @@ The browser version still works if you prefer it: `./start.sh`.
   - onto the **middle**: the two frames swap places
   - onto the **left or right edge**: the frame goes beside that one
   - onto the **bottom edge**: the frame goes on a new row below
-- **↺ Layout** resets everything to an even grid.
+- **Settings → Look → Grid layout → Even out** resets everything to an even grid.
 
 **Focus**: one terminal fills the window, with tabs at the top.
 - **Two-finger swipe** left or right on the trackpad, or press ⌘⇧[ / ⌘⇧], to move to the previous or next terminal.
@@ -177,20 +177,36 @@ count that opens the hidden list. Also at the top of the Sessions list (and on t
 | ⌘⇧O | Todos (opens on the current session's todos) |
 | ⇧↩ or ⌥↩ | New line inside the Claude prompt |
 | ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
-| ⌘, | Themes & text size |
+| ⌘, | Settings (Ctrl+Shift+, in a browser) |
+
+## Settings
+
+**Settings** in the top bar (⌘, on the Mac, the round button on the iPhone's list) has everything that isn't a session,
+in one place:
+- **Look**: light/dark, themes, text size, the sessions list, an even grid.
+- **Notifications**: sound on/off, and notifications on this device (iPhone/iPad: works even with the app closed).
+- **Updates**: this Mac's version, **Check now**, **Download updates automatically**; on the hub: **Update server**
+  and every Mac's version.
+- **Hub & machines**: connect this Mac to your hub (or, on the hub, add and remove Macs; sign out).
+- **iPhone & iPad**: the three steps to use Claude Grid on them.
+- **Privacy**, **Voice**, **Shortcuts**, **About**.
+
+The buttons use one set of line icons with a word next to them (Grid · Focus · Turbo · Todos · Hub · Chrome ·
+Settings · New session). On a session's header: todos · ✓ Done · snooze (moon) · rename (pencil) · hide (crossed-out
+eye) · focus · restart · close.
 
 ## Appearance and themes
 
-The switch at the top (◐ Auto · ☀ · ☾) sets the mode:
+**Settings → Look** (⌘,) sets the mode:
 - **Auto**: follows macOS. Your light theme is used by day and your dark theme at night, if your Mac switches automatically.
-- **☀ Light** / **☾ Dark**: always light or always dark.
+- **Light** / **Dark**: always light or always dark.
 
-Click **🎨** (or **View → Appearance → Themes & Text Size…**, ⌘,) to choose your favorite **light theme** and **dark theme**:
+Pick your favorite **light theme** and **dark theme** there (each little square is one theme; **See all themes with previews…** shows them larger):
 
 - **Light themes:** Claude Light (high contrast, best in bright sun), Paper (warm sepia, softest on the eyes), Solarized Light, Gruvbox Light, Catppuccin Latte, GitHub Light
 - **Dark themes:** Claude Dark, Nord, Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Solarized Dark, Dracula, One Dark
 
-The same window has a **text size** slider. You can also use ⌘+ / ⌘− / ⌘0.
+The same page has a **text size** slider, and **Sessions list** (Focus & Turbo · Always · Never). You can also use ⌘+ / ⌘− / ⌘0.
 
 Tip: Claude Code has its own color theme. If you use a light theme here, run `/theme` inside Claude and choose a light option. Claude Grid also raises the contrast automatically for any text that would be too faint.
 
@@ -231,7 +247,7 @@ notifying you, and at the time you picked you get a **reminder** and it lights u
   wake one up, or change its time). **Wake up now** ends a snooze early.
 - **Typing in the session ends the snooze** (you're dealing with it now), so the next "finished" alert comes as usual.
 - The reminder is a sound and a message in Claude Grid, and a notification on your iPhone/iPad when notifications
-  (🔔) are on. A snooze survives quitting and reopening Claude Grid, and it's the same on every device.
+  (Settings → Notifications) are on. A snooze survives quitting and reopening Claude Grid, and it's the same on every device.
 - If the Mac that runs the session is asleep or offline at that time, the hub still sends the reminder.
 
 ## Todos: so you don't forget (☑)

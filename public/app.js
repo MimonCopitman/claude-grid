@@ -5,6 +5,11 @@
   if (qs.get('token')) { localStorage.setItem('cg-token', TOKEN); history.replaceState(null, '', '/'); }
 
   const native = window.claudeGridNative || null; // present inside the Mac app
+  // line icons (the <symbol>s at the top of index.html): same look everywhere, take the theme's color
+  const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
+  // menus and sheets still name their icons with the old emoji: drawn as the matching line icon
+  const EMOJI_IC = { '💤': 'moon', '☑': 'todo', '✎': 'pencil', '🏷': 'tag', '🙈': 'eye-off', '↻': 'restart', '✕': 'x', '✓': 'check',
+    '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt' };
   const isLocalPage = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(location.host);
   let isHub = false, hubName = '';
   let uiVersion = '';             // server version this page was loaded with (see 'list')
@@ -115,6 +120,9 @@
   let sidePref = localStorage.getItem('cg-side') !== 'off';
   let sideGridPref = localStorage.getItem('cg-side-grid') === 'on';
   const sessionTodos = (id) => todos.filter((t) => t.sessionId === id && !t.done);
+  // Settings screen (see "Settings"). Declared up here: status and update changes repaint it from early on.
+  const stDlg = document.getElementById('settings');
+  let stSection = localStorage.getItem('cg-settings-section') || 'look';
   let focusedId = null;   // terminal with keyboard focus
   let currentId = localStorage.getItem('cg-current') || null; // frame shown in focus mode
   const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -282,14 +290,14 @@
         <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fname"></span><span class="fcwd"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
-          <button data-act="todos" class="ftodo" title="Todos for this session">☑<span class="n"></span></button>
-          <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">✓ Done</button>
-          <button data-act="snooze" class="snz" title="Snooze — remind me later">💤</button>
-          <button data-act="rename" title="Rename (or double-click the name)">✎</button>
-          <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">🙈</button>
-          <button data-act="view" title="Focus on this terminal / back to grid (Ctrl+Shift+F)">⤢</button>
-          <button data-act="restart" title="Restart (resumes the same Claude conversation)">↻</button>
-          <button data-act="close" title="Close session">✕</button>
+          <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
+          <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">${ic('check')}Done</button>
+          <button data-act="snooze" class="snz" title="Snooze — remind me later">${ic('moon')}</button>
+          <button data-act="rename" title="Rename (or double-click the name)">${ic('pencil')}</button>
+          <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">${ic('eye-off')}</button>
+          <button data-act="view" title="Focus on this session / back to grid (Ctrl+Shift+F)">${ic('expand')}</button>
+          <button data-act="restart" title="Restart (resumes the same Claude conversation)">${ic('restart')}</button>
+          <button data-act="close" title="Close session">${ic('x')}</button>
         </span>
       </div>
       <div class="fterm"></div>
@@ -1003,13 +1011,17 @@
   function paintHubState(st) {
     const b = document.getElementById('btn-hub');
     if (!b) return;
-    const label = { connected: '☁ Hub', connecting: '☁ …', disconnected: '☁ offline', error: '☁ offline', rejected: '☁ ✗', off: '☁ Hub' }[st.state] || '☁ Hub';
-    b.textContent = label;
+    const label = { connected: 'Hub', connecting: 'Hub…', disconnected: 'Hub offline', error: 'Hub offline', rejected: 'Hub refused', off: 'Hub' }[st.state] || 'Hub';
+    b.innerHTML = `${ic('cloud')}<span class="lbl"></span>`; b.querySelector('.lbl').textContent = label;
     b.className = `hub-${st.state}`;
     b.title = st.state === 'connected' ? `Connected to ${st.url}` : st.state === 'off' ? 'Connect this Mac to your hub' : `${st.url || ''} — ${st.error || st.state}`;
     const s = document.getElementById('hub-status');
-    if (s) s.textContent = st.state === 'connected' ? `✓ Connected to ${st.url}` : st.state === 'off' ? 'Not connected' : `${st.state}${st.error ? ' — ' + st.error : ''}`;
+    if (s) s.textContent = hubStateText(st);
+    hubSt = st;
+    if (stOpen('hub')) renderSettings();
   }
+  let hubSt = null; // this Mac's link to its hub (Settings → Hub & machines)
+  function hubStateText(st) { return st.state === 'connected' ? `Connected to ${st.url}` : st.state === 'off' ? 'Not connected' : `${st.state === 'connecting' ? 'Connecting' : st.state === 'rejected' ? 'The hub refused the pairing code' : 'Offline'}${st.error ? ' — ' + st.error : ''}`; }
   async function openHubDialog() {
     const d = document.getElementById('hub-dialog');
     const st = await api('hub-config', {});
@@ -1497,21 +1509,19 @@
   }
   document.addEventListener('visibilitychange', sendVisible);
 
-  const notifyBtn = document.getElementById('btn-notify');
-  const paintNotify = () => notifyBtn.classList.toggle('on', soundOn && 'Notification' in window && Notification.permission === 'granted');
-  notifyBtn.onclick = async () => {
-    if (pushSupported() && !pushSub) return enablePush(); // first tap on the iPad/hub: turn on notifications
+  // Settings → Notifications shows these; repaint it when something changes
+  const notifPerm = () => ('Notification' in window ? Notification.permission : 'unavailable');
+  const paintNotify = () => { if (stOpen('notify')) renderSettings(); };
+  function setSound(on) { soundOn = on; localStorage.setItem('cg-sound', on ? 'on' : 'off'); if (on) beep(false); paintNotify(); }
+  async function allowNotifications() {
+    if (pushSupported() && !pushSub) return enablePush(); // hub page (iPad/iPhone): real push notifications
     if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
-    else { soundOn = !soundOn; localStorage.setItem('cg-sound', soundOn ? 'on' : 'off'); }
-    beep(false);
     paintNotify();
-    notifyBtn.title = `Sound ${soundOn ? 'on' : 'off'} · notifications ${'Notification' in window ? Notification.permission : 'unavailable'}${pushSub ? ' · push on for this device' : ''} (click to toggle sound)`;
-  };
-  paintNotify();
+  }
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1522,6 +1532,7 @@
     else if (e.code === 'KeyJ') toggleTurbo();
     else if (e.code === 'KeyK') openQuick();
     else if (e.code === 'Backslash') toggleSide();
+    else if (e.code === 'Comma') (stDlg.open ? stDlg.close() : openSettings());
     else if (e.code === 'KeyF' || e.code === 'KeyM') toggleView();
     else if (e.code === 'KeyN') openNew();
     else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
@@ -1716,7 +1727,7 @@
   const micBtn = () => document.querySelector('#touchkeys [data-k=mic]');
   function micLabel() {
     const b = micBtn(); if (!b) return;
-    if (!rec) { b.classList.remove('rec'); b.textContent = '🎤'; return; }
+    if (!rec) { b.classList.remove('rec'); b.innerHTML = ic('mic'); return; }
     const s = Math.floor((Date.now() - rec.started) / 1000);
     b.classList.add('rec'); b.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
@@ -1921,6 +1932,7 @@
       showAll,
       groupTags: groupByTag,
       themes: openThemes,
+      settings: () => (stDlg.open ? stDlg.close() : openSettings()),
       moveLeft: () => moveCurrent(-1),
       moveRight: () => moveCurrent(1),
       fontBigger: () => { localStorage.setItem('cg-font-size', Math.min(20, fontSize() + 1)); applyTheme(); },
@@ -1932,7 +1944,6 @@
   });
 
   document.querySelectorAll('.theme-modes button[data-theme]').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
-  document.getElementById('btn-themes').onclick = openThemes;
   document.getElementById('font-size').addEventListener('input', (e) => {
     localStorage.setItem('cg-font-size', e.target.value);
     document.getElementById('font-size-val').textContent = `${e.target.value}px`;
@@ -1985,7 +1996,7 @@
   document.getElementById('btn-hidden').onclick = openHiddenMenu;
   document.getElementById('btn-show-all').onclick = showAll;
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHiddenMenu(); });
-  document.getElementById('btn-reset').onclick = () => { if (ask('Reset the layout to an even grid?')) resetSizes(); };
+  document.getElementById('btn-settings').onclick = () => openSettings();
 
   // ---------------- new session dialog ----------------
   const dlg = document.getElementById('new-dialog');
@@ -2386,7 +2397,7 @@
       const b = document.createElement('button'); b.type = 'button';
       b.className = `sheet-item${it.danger ? ' danger' : ''}`;
       b.innerHTML = '<span class="si-ic"></span><span class="si-l"></span><span class="si-r"></span>';
-      b.querySelector('.si-ic').textContent = it.icon || '';
+      if (EMOJI_IC[it.icon]) b.querySelector('.si-ic').innerHTML = ic(EMOJI_IC[it.icon]); else b.querySelector('.si-ic').textContent = it.icon || '';
       b.querySelector('.si-l').textContent = it.label;
       b.querySelector('.si-r').textContent = it.right || '';
       b.onclick = () => { if (!it.keep) sheetEl.close(); it.run(); }; // runs inside the tap (needed for prompts on iOS)
@@ -2524,29 +2535,11 @@
       { icon: '👁', label: 'Show all', run: showAll },
     ]);
   }
-  function settingsSheet() {
-    const seg = document.createElement('div');
-    seg.className = 'seg theme-modes sheet-seg';
-    seg.innerHTML = '<button type="button" data-theme="auto">◐ Auto</button><button type="button" data-theme="light">☀ Light</button><button type="button" data-theme="dark">☾ Dark</button>';
-    seg.querySelectorAll('button').forEach((b) => (b.onclick = () => setTheme(b.dataset.theme)));
-    const notifOn = notifyBtn.classList.contains('on');
-    sheet('Settings', [
-      { node: seg },
-      { icon: '🎨', label: 'Themes and text size', run: openThemes },
-      { icon: '🔔', label: 'Notifications', right: notifOn ? 'On' : 'Off', run: () => notifyBtn.click() },
-      isHub && { icon: '💻', label: 'Machines', run: openMachines },
-      document.body.classList.contains('has-browser') && { icon: '🖥', label: 'Server desktop', run: openBrowser },
-      ...chromeMachines().map((m) => ({ icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) })),
-      order.some((id) => !isVisible(id)) && { icon: '🙈', label: 'Hidden sessions', run: openHiddenSheet },
-      isHub && { icon: '⎋', label: 'Sign out', danger: true, run: () => { if (ask('Sign out of Claude Grid on this device?')) { const fm = document.createElement('form'); fm.method = 'post'; fm.action = '/logout'; document.body.appendChild(fm); fm.submit(); } } },
-    ]);
-    applyTheme();
-  }
   document.getElementById('nav-back').onclick = goHome;
   document.getElementById('nav-more').onclick = () => sessionActions(currentId);
   document.getElementById('nav-done').onclick = () => markDone(currentId);
   document.getElementById('nav-snooze').onclick = () => snoozeSheet(currentId);
-  document.getElementById('home-settings').onclick = settingsSheet;
+  document.getElementById('home-settings').onclick = () => openSettings();
   document.getElementById('home-todos').onclick = () => showTodos(null);
   document.getElementById('btn-todos').onclick = () => showTodos(null);
   document.getElementById('home-new').onclick = () => openNew();
@@ -2987,7 +2980,7 @@
     sheetEl.querySelector('b').textContent = title;
     sheetEl.querySelector('.upd-notes').textContent = notes || 'No notes for this version.'; // text from GitHub: never as HTML
     const g = document.createElement('div'); g.className = 'sheet-group';
-    if (url) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sheet-item'; b.innerHTML = '<span class="si-ic">↗</span><span class="si-l">Open on GitHub</span><span class="si-r"></span>'; b.onclick = () => { sheetEl.close(); openLink(url); }; g.appendChild(b); }
+    if (url) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sheet-item'; b.innerHTML = '<span class="si-ic">' + ic('external') + '</span><span class="si-l">Open on GitHub</span><span class="si-r"></span>'; b.onclick = () => { sheetEl.close(); openLink(url); }; g.appendChild(b); }
     const x = document.createElement('button'); x.type = 'button'; x.className = 'sheet-cancel'; x.textContent = 'Close'; x.onclick = () => sheetEl.close();
     sheetEl.append(g, x);
     sheetEl.dataset.opened = Date.now();
@@ -3035,6 +3028,7 @@
       }
     }
     updBar.hidden = !updBar.children.length;
+    if (stDlg.open) renderSettings(); // the Updates section and its badge
   }
   async function updateServer() {
     if (!ask('Update the server now? It restarts at the end: its sessions come back by themselves, and Claude is interrupted if it is in the middle of a task.')) return;
@@ -3061,6 +3055,235 @@
   // an older Mac (on the hub): lacks newer features (todo tags…), and the hub says so
   const verOlder = (a, b) => { const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); return false; };
   function macBehind(m) { return isHub && uiVersion && (!m.version || verOlder(m.version, uiVersion)); }
+
+
+  // ---------------- Settings ----------------
+  // One screen for everything that isn't a session (2.0.46): Look, Notifications, Updates, Hub & machines,
+  // iPhone & iPad, Privacy, Voice, Shortcuts, About. Mac: ⌘, · browser: Ctrl+Shift+, · phone: the round button.
+  // Drawn from scratch on every change (it's small); user text always goes in with textContent.
+  const REPO_URL = 'https://github.com/MimonCopitman/claude-grid';
+  function stOpen(sec) { return stDlg.open && (!sec || stSection === sec); }
+  function stSections() {
+    return [
+      ['look', 'Look', 'palette'], ['notify', 'Notifications', 'bell'], ['updates', 'Updates', 'update'],
+      ['hub', isHub ? 'Machines' : 'Hub & machines', isHub ? 'laptop' : 'cloud'], ['devices', 'iPhone & iPad', 'phone'],
+      ['privacy', 'Privacy', 'lock'], ['voice', 'Voice', 'mic'], !isTouch && ['keys', 'Shortcuts', 'keyboard'], ['about', 'About', 'info'],
+    ].filter(Boolean);
+  }
+  function updateWaiting() {
+    if (appUpd && (appUpd.status === 'ready' || appUpd.status === 'available')) return true;
+    return !!(hubUpd && hubUpd.latest && hubUpd.latest.newer);
+  }
+  function openSettings(sec) {
+    if (sec) stSection = sec;
+    if (!stSections().some(([k]) => k === stSection)) stSection = 'look';
+    renderSettings();
+    if (!stDlg.open) stDlg.showModal();
+    if (isHub) pollHubUpdate(); // fresh "is there a server update?"
+  }
+  stDlg.addEventListener('close', () => { localStorage.setItem('cg-settings-section', stSection); });
+  stDlg.addEventListener('click', (e) => { if (e.target === stDlg) stDlg.close(); }); // click outside
+
+  // small builders
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  function stRow(title, sub, ...controls) {
+    const r = el('div', 'st-row');
+    const t = el('div', 'st-t'); t.appendChild(el('b', '', title)); if (sub) t.appendChild(typeof sub === 'string' ? el('span', '', sub) : sub);
+    r.appendChild(t);
+    const c = el('div', 'st-c'); controls.filter(Boolean).forEach((x) => c.appendChild(x)); r.appendChild(c);
+    return r;
+  }
+  function stBtn(label, run, primary) { const b = el('button', primary ? 'primary' : '', label); b.type = 'button'; b.onclick = run; return b; }
+  function stSeg(opts, cur, pick) {
+    const g = el('div', 'seg st-seg');
+    for (const [v, label] of opts) { const b = el('button', v === cur ? 'on' : '', label); b.type = 'button'; b.onclick = () => { pick(v); renderSettings(); }; g.appendChild(b); }
+    return g;
+  }
+  function stToggle(on, set, label) {
+    const b = el('button', 'st-tog' + (on ? ' on' : '')); b.type = 'button';
+    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('aria-label', label);
+    b.onclick = () => { set(!on); renderSettings(); };
+    return b;
+  }
+  const stNote = (text) => el('p', 'st-note', text);
+
+  function renderSettings() {
+    const tabs = document.getElementById('st-tabs'), body = document.getElementById('st-body');
+    const secs = stSections();
+    tabs.innerHTML = '';
+    for (const [k, label, icon] of secs) {
+      const b = el('button', 'st-tab' + (k === stSection ? ' on' : '')); b.type = 'button';
+      b.innerHTML = ic(icon) + '<span></span>'; b.querySelector('span').textContent = label;
+      if (k === 'updates' && updateWaiting()) b.appendChild(el('i', 'st-badge', '1'));
+      b.onclick = () => { stSection = k; renderSettings(); body.parentElement.scrollTop = 0; };
+      tabs.appendChild(b);
+    }
+    const [, title] = secs.find(([k]) => k === stSection) || secs[0];
+    body.innerHTML = '';
+    body.appendChild(el('h2', '', title));
+    (ST[stSection] || ST.look)(body);
+  }
+
+  const ST = {
+    look(b) {
+      b.appendChild(el('p', 'st-lead', 'Theme and text size for this device.'));
+      const p = TH.prefs();
+      b.appendChild(stRow('Appearance', 'Auto follows your device: light by day, dark at night',
+        stSeg([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], p.mode, setTheme)));
+      for (const fam of ['light', 'dark']) {
+        const sw = el('div', 'st-swatches');
+        for (const [id, t] of Object.entries(TH.THEMES)) {
+          if (t.family !== fam) continue;
+          const d = el('button', 'st-sw' + (p[fam] === id ? ' on' : '')); d.type = 'button'; d.title = t.name;
+          d.setAttribute('aria-label', t.name);
+          d.style.background = t.term.background; d.style.color = t.term.foreground; d.textContent = 'Aa';
+          d.onclick = () => { pickTheme(id); renderSettings(); };
+          sw.appendChild(d);
+        }
+        b.appendChild(stRow(fam === 'light' ? 'Light theme' : 'Dark theme', TH.THEMES[p[fam]]?.name || '', sw));
+      }
+      b.appendChild(stRow('', '', stBtn('See all themes with previews…', openThemes)));
+      const rg = el('input'); rg.type = 'range'; rg.min = 10; rg.max = 20; rg.step = 1; rg.value = p.fontSize; rg.setAttribute('aria-label', 'Text size');
+      const val = el('b', 'st-val', String(p.fontSize));
+      rg.oninput = () => { localStorage.setItem('cg-font-size', rg.value); val.textContent = rg.value; applyTheme(); };
+      b.appendChild(stRow('Text size', 'In the sessions', rg, val));
+      if (!isPhone()) {
+        if (isTouch) b.appendChild(stRow('Sessions list', 'Beside the session in Focus', stToggle(sidePref, (on) => { sidePref = on; localStorage.setItem('cg-side', on ? 'on' : 'off'); layout(); }, 'Sessions list')));
+        else {
+          const cur = !sidePref ? 'never' : sideGridPref ? 'always' : 'focus';
+          b.appendChild(stRow('Sessions list', `Down the left side. ${native ? '⌘\\' : 'Ctrl+Shift+\\'} shows or hides it`,
+            stSeg([['focus', 'Focus & Turbo'], ['always', 'Always'], ['never', 'Never']], cur, (v) => {
+              sidePref = v !== 'never'; sideGridPref = v === 'always';
+              localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); localStorage.setItem('cg-side-grid', sideGridPref ? 'on' : 'off');
+              layout();
+            })));
+          b.appendChild(stRow('Grid layout', 'Make every session in the grid the same size again',
+            stBtn('Even out', () => { if (ask('Reset the layout to an even grid?')) { resetSizes(); toast('The grid is even again.'); } })));
+        }
+      }
+    },
+    notify(b) {
+      b.appendChild(el('p', 'st-lead', 'How Claude Grid tells you a session needs you or finished.'));
+      b.appendChild(stRow('Sound', 'A short tone when a session needs you or finished', stToggle(soundOn, setSound, 'Sound')));
+      const perm = notifPerm();
+      if (pushSupported()) {
+        b.appendChild(stRow('Notifications on this device', pushSub ? 'On: they arrive even when Claude Grid is closed'
+          : perm === 'denied' ? 'Blocked. Allow them in the device’s Settings → Notifications → Claude Grid' : 'Off',
+        pushSub ? stBtn('Send a test', async () => { const r = await syncPush(true); toast(r.ok ? 'A test notification was sent.' : 'The test could not be sent.', !r.ok); })
+          : perm !== 'denied' && stBtn('Turn on', allowNotifications, true)));
+      } else if (perm !== 'unavailable') {
+        b.appendChild(stRow(native ? 'Mac notifications' : 'Browser notifications',
+          perm === 'granted' ? 'On' : perm === 'denied' ? (native ? 'Blocked. Allow them in System Settings → Notifications → Claude Grid' : 'Blocked. Allow them in the browser’s site settings') : 'Off',
+          perm === 'default' && stBtn('Turn on', allowNotifications, true)));
+      } else if (isHub) b.appendChild(stNote('On an iPhone or iPad, add Claude Grid to the Home Screen first (Share → Add to Home Screen): notifications work from there.'));
+      b.appendChild(stNote('A hidden session is announced without its name: “A hidden session needs you”. Snoozed sessions stay silent until their time is up.'));
+    },
+    updates(b) {
+      b.appendChild(el('p', 'st-lead', 'Claude Grid updates itself from its GitHub releases. Your sessions are kept.'));
+      if (native) {
+        const u = appUpd || {};
+        const cur = u.current || uiVersion;
+        if (u.status === 'ready') b.appendChild(stRow(`Claude Grid ${u.version} is ready`, 'Downloaded. It installs when you restart the app (about 10 seconds).',
+          stBtn('What’s new', () => whatsNew(`What’s new in ${u.version}`, u.notes, u.url)), stBtn('Restart now', () => native.update('restart'), true)));
+        else if (u.status === 'available') b.appendChild(stRow(`Claude Grid ${u.version} is available`, 'About 230 MB.',
+          stBtn('What’s new', () => whatsNew(`What’s new in ${u.version}`, u.notes, u.url)), stBtn('Download', () => native.update('check'), true)));
+        const busy = u.status === 'checking' ? 'checking…' : u.status === 'downloading' ? (u.unpacking ? 'getting it ready…' : `downloading ${Math.round((u.progress || 0) * 100)}%`) : '';
+        b.appendChild(stRow('This Mac', `${cur}${busy ? ' · ' + busy : u.status === 'error' && u.error ? ' · could not check: ' + u.error : u.status === 'idle' ? ' · up to date' : ''}`,
+          !busy && u.status !== 'ready' && stBtn('Check now', () => native.update('check'))));
+        if ('auto' in u) b.appendChild(stRow('Download updates automatically', u.auto ? 'On: new versions download by themselves and install when you quit.' : 'Off: you’ll be asked first. Downloads are about 230 MB.',
+          stToggle(!!u.auto, (on) => native.update(on ? 'auto-on' : 'auto-off'), 'Download updates automatically')));
+      } else if (!isHub) {
+        b.appendChild(stRow('This page', `Claude Grid ${uiVersion}`));
+        b.appendChild(stNote('This is the browser version. The Mac app updates itself; from a clone of the repository, run ./update.sh.'));
+      }
+      if (isHub) {
+        const st = hubUpd?.status || {}, lt = hubUpd?.latest;
+        const running = st.state === 'running' && Date.now() - (Number(st.at) || 0) < 20 * 60e3;
+        b.appendChild(stRow(lt && lt.newer ? `Server update ${lt.version} available` : 'This server',
+          `${uiVersion}${running ? ' · updating: ' + (st.message || 'working') + '…' : lt && lt.newer ? ' · it restarts at the end; sessions come back by themselves' : lt ? ' · up to date' : ''}`,
+          lt && lt.newer && stBtn('What’s new', () => whatsNew(`What’s new in ${lt.version}`, lt.notes, lt.url)),
+          lt && lt.newer && !running && stBtn('Update server', updateServer, true)));
+        const box = el('div'); b.appendChild(box);
+        api('machines', {}).then(({ machines: list = [] }) => {
+          if (!stOpen('updates')) return;
+          for (const m of list) {
+            const old = macBehind(m);
+            const r = stRow(m.name, m.online ? `${m.version || 'older than 2.0.42'}${old ? ' · open Claude Grid on that Mac → Check for Updates…' : ' · up to date'}` : 'offline');
+            if (old && m.online) r.querySelector('.st-c').appendChild(el('span', 'st-warn', 'Out of date'));
+            box.appendChild(r);
+          }
+        }).catch(() => {});
+      }
+    },
+    hub(b) {
+      if (isHub) {
+        b.appendChild(el('p', 'st-lead', 'Your Macs connect to this hub, so you see every session in one place.'));
+        const box = el('div'); b.appendChild(box);
+        api('machines', {}).then(({ machines: list = [], hub = '' }) => {
+          if (!stOpen('hub')) return;
+          box.appendChild(stRow(hub || 'This server', 'this server'));
+          for (const m of list) box.appendChild(stRow(m.name, m.online ? `online · ${m.sessions} session${m.sessions === 1 ? '' : 's'}` : 'offline'));
+          if (!list.length) box.appendChild(stNote('No Macs connected yet.'));
+        }).catch(() => {});
+        b.appendChild(stRow('Add or remove a Mac', 'Make a pairing code for a Mac, or disconnect one', stBtn('Machines…', () => { stDlg.close(); openMachines(); }, true)));
+        if (document.body.classList.contains('has-browser')) b.appendChild(stRow('Server desktop', 'Claude’s Chrome and the server’s screen', stBtn('Open', () => { stDlg.close(); openBrowser(); })));
+        for (const m of chromeMachines()) b.appendChild(stRow(`Claude’s Chrome on ${m.name}`, 'Watch what Claude does in its browser', stBtn('Open', () => { stDlg.close(); openChrome(m.key, m.name); })));
+        b.appendChild(stRow('Sign out', 'Sign out of Claude Grid on this device', stBtn('Sign out', () => {
+          if (!ask('Sign out of Claude Grid on this device?')) return;
+          const fm = document.createElement('form'); fm.method = 'post'; fm.action = '/logout'; document.body.appendChild(fm); fm.submit();
+        })));
+        return;
+      }
+      b.appendChild(el('p', 'st-lead', 'A hub is your own small server. Connected to one, this Mac’s sessions also show on your iPhone, iPad and other Macs.'));
+      if (TOKEN) {
+        const st = hubSt || { state: 'off' };
+        b.appendChild(stRow('Hub', hubStateText(st), stBtn(st.state === 'off' ? 'Connect…' : 'Change…', () => { stDlg.close(); openHubDialog(); }, st.state === 'off')));
+        if (native) b.appendChild(stNote('In the Mac app, View → All Machines (⌥⌘2) shows every machine connected to your hub; View → This Mac (⌥⌘1) goes back.'));
+        if (!hubSt) api('hub-config', {}).then((x) => { hubSt = x; if (stOpen('hub')) renderSettings(); }).catch(() => {});
+      }
+      b.appendChild(stRow('Don’t have a hub yet?', 'A small Linux server (VPS) is enough. The guide takes about 20 minutes.', stBtn('Open the guide', () => openLink(`${REPO_URL}/blob/main/SERVER-SETUP.md`))));
+      for (const m of chromeMachines()) b.appendChild(stRow('Claude’s Chrome on this Mac', 'Watch what Claude does in its browser', stBtn('Open', () => { stDlg.close(); openChrome(m.key, m.name); })));
+    },
+    devices(b) {
+      b.appendChild(el('p', 'st-lead', 'Answer Claude from your iPhone or iPad: everything works there too, with big buttons for Claude’s questions.'));
+      if (isHub) {
+        const addr = location.origin;
+        b.appendChild(stRow('1. Open this address on the iPhone or iPad', addr, stBtn('Copy', () => navigator.clipboard?.writeText(addr).then(() => toast('Copied')))));
+        b.appendChild(stRow('2. Add it to the Home Screen', 'In Safari: Share → Add to Home Screen. It then opens like an app.'));
+        b.appendChild(stRow('3. Turn on notifications', 'Open it from the Home Screen, then Settings → Notifications → Turn on.'));
+        b.appendChild(stNote('Sign in with the same password as here.'));
+      } else {
+        b.appendChild(stRow('Through your hub', hubSt && hubSt.state === 'connected' ? `This Mac is connected. On the iPhone or iPad, open ${hubSt.url} in Safari and add it to the Home Screen.` : 'Phones reach your sessions through a hub. Connect this Mac to one first.',
+          !(hubSt && hubSt.state === 'connected') && stBtn('Hub & machines', () => { stSection = 'hub'; renderSettings(); }, true)));
+      }
+    },
+    privacy(b) {
+      b.appendChild(el('p', 'st-lead', 'Sharing your screen? Hide a session first: its name and messages disappear from the screen, the tabs and the notifications.'));
+      const hidden = order.filter((id) => !isVisible(id)).length;
+      b.appendChild(stRow('Hidden sessions', hidden ? `${hidden} hidden on this device` : 'None. Use the crossed-out eye on a session to hide it (⌘⇧H).',
+        hidden && stBtn('Choose…', () => { stDlg.close(); openHiddenSheet(); }), hidden && stBtn('Show all', () => { showAll(); renderSettings(); })));
+      b.appendChild(stRow('What leaves your computer', el('span', '', 'Your sessions stay on your own machines and your own hub. Notifications carry only a session’s name and status, end-to-end encrypted. Voice is sent to OpenAI only when you press the microphone.')));
+    },
+    voice(b) {
+      b.appendChild(el('p', 'st-lead', 'Speak instead of typing: tap the microphone on the key bar, talk, tap again. The text is typed into Claude’s prompt without sending it, so you can check it first.'));
+      if (isHub) b.appendChild(stRow('Voice typing', document.body.classList.contains('has-voice') ? 'On (uses your own OpenAI key on this server)' : 'Off: there is no OpenAI key on this server yet',
+        !document.body.classList.contains('has-voice') && stBtn('How to turn it on', () => openLink(`${REPO_URL}/blob/main/SERVER-SETUP.md`))));
+      else b.appendChild(stRow('Voice typing', 'Works on the hub page on an iPhone or iPad, with your own OpenAI key on the hub.'));
+    },
+    keys(b) {
+      b.appendChild(el('p', 'st-lead', native ? 'Every shortcut is also in the menus at the top of the screen.' : 'In the browser, shortcuts use Ctrl+Shift.'));
+      const list = el('div', 'st-keys');
+      list.innerHTML = document.getElementById('keys').innerHTML; // the same list as the footer (static, our own markup)
+      const extra = el('span'); extra.innerHTML = native ? '<kbd>⌘</kbd><kbd>K</kbd> open any session' : ''; if (native) list.prepend(extra);
+      const st = el('span'); st.innerHTML = native ? '<kbd>⌘</kbd><kbd>,</kbd> settings' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>,</kbd> settings'; list.appendChild(st);
+      b.appendChild(list);
+    },
+    about(b) {
+      b.appendChild(el('p', 'st-lead', 'Run many Claude Code sessions side by side and see at a glance which ones need you.'));
+      b.appendChild(stRow('Version', uiVersion || '—', stBtn('What’s new', () => openLink(`${REPO_URL}/releases`))));
+      b.appendChild(stRow('Source code', 'Open source (MIT license) on GitHub', stBtn('Open', () => openLink(REPO_URL))));
+    },
+  };
 
   // ---------------- helpers ----------------
   function ask(q) { return native?.confirm ? native.confirm(q) : confirm(q); }
