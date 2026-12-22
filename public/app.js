@@ -3292,7 +3292,7 @@
       ['phone', 'Use it on my iPhone or iPad', 'Add it to the Home Screen and turn on notifications.', go(() => openSettings('devices'))],
     ] : [
       ['plus', 'Just this Mac', 'Start your first session: pick a project folder, Claude starts in it.', go(openNew)],
-      ['phone', 'Also on my iPhone or iPad', 'Answer Claude from your phone, with notifications.', go(() => openSettings('devices'))],
+      ['phone', 'Also on my iPhone or iPad', 'Needs a hub: your own small server. We’ll show you how.', go(() => openSettings('devices'))],
       ['cloud', 'Connect to my hub', 'Already have a hub? Paste its address and pairing code.', go(TOKEN ? openHubDialog : () => openSettings('hub'))],
     ];
     for (const [icon, title, sub, run] of choices) {
@@ -3506,8 +3506,16 @@
         b.appendChild(stRow('3. Turn on notifications', 'Open it from the Home Screen, then Settings → Notifications → Turn on.'));
         b.appendChild(stNote('Sign in with the same password as here.'));
       } else {
-        b.appendChild(stRow('Through your hub', hubSt && hubSt.state === 'connected' ? `This Mac is connected. On the iPhone or iPad, open ${hubSt.url} in Safari and add it to the Home Screen.` : 'Phones reach your sessions through a hub. Connect this Mac to one first.',
-          !(hubSt && hubSt.state === 'connected') && stBtn('Hub & machines', () => { stSection = 'hub'; renderSettings(); }, true)));
+        if (hubSt && hubSt.state === 'connected') {
+          b.appendChild(stRow('Through your hub', `This Mac is connected. On the iPhone or iPad, open ${hubSt.url} in Safari and add it to the Home Screen.`));
+        } else {
+          // the phone never talks to the Mac directly (the Mac only answers itself): say so, and how to get a hub
+          b.appendChild(stNote('Your phone can’t reach this Mac directly: for safety, Claude Grid on the Mac only answers the Mac itself. Phones and iPads go through a hub, your own small server (a few euros a month), and this Mac connects out to it.'));
+          b.appendChild(stRow('No hub yet?', 'Rent an Ubuntu server, then one command in Terminal sets it up and connects this Mac: bash hub.sh setup root@<server address>',
+            stBtn('Step-by-step guide', () => openLink('https://github.com/MimonCopitman/claude-grid#set-up-the-hub-step-by-step-about-30-minutes-mostly-waiting'))));
+          b.appendChild(stRow('Already have a hub?', 'Connect this Mac to it with its address and a pairing code.',
+            stBtn('Connect to hub', () => { stSection = 'hub'; renderSettings(); }, true)));
+        }
       }
     },
     privacy(b) {
