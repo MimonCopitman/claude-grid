@@ -2,6 +2,10 @@
 
 A Mac app with all your Claude Code terminals in one window. Each terminal lights up when its session needs you.
 
+[![The 1-minute tour](public/tour.jpg)](public/tour.mp4)
+
+▶ **[Watch the 1-minute tour](public/tour.mp4)** (the same video is on the welcome screen when you first open the app).
+
 | Color | Mark | Meaning |
 |---|---|---|
 | 🟠 Orange, pulsing | **!** | **Needs you**: a permission prompt or a question from Claude |
@@ -43,7 +47,8 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
 Full step-by-step guide: **SERVER-SETUP.md**. In short:
 1. Create an Ubuntu 24.04 (x86) server, upload this folder, run `bash server-setup.sh`.
 2. Open the address it prints, then sign in with your password.
-3. In the hub: **Machines → Add a Mac** (also in **Settings → Machines**). On each Mac: **Hub** → paste the address and the code.
+3. In the hub: **Machines → Add a Mac** → **Copy for the Mac**. On each Mac: **Hub** → paste it into "Hub address"
+   (address and pairing code are filled in together).
 4. On a Mac, **View → All Machines** shows everything in the app window.
 
 Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). See SERVER-SETUP.md.
@@ -150,8 +155,10 @@ long it has been working), **💤 Snoozed** and **Quiet**. Click one to open it.
 - A narrow window drops the list; it comes back when the window is wide again.
 
 **⌕ Open any session (⌘K)**: type part of a name, folder, tag or machine and press ↵. It works in every view,
-Turbo too. Sessions waiting for you come first. Below them it finds **past Claude conversations** in folders whose name
-matches what you typed: pick one to resume it in a new session. Hidden sessions are never listed by name, only as a
+Turbo too. Sessions waiting for you come first. Below them it finds **past Claude conversations**: by
+**what you asked** in them (their first message or summary, on every machine), or in folders whose name matches.
+Type "invoice" and the conversation where you asked to split the invoice generator shows up: pick it to resume it in
+a new session. Hidden sessions are never listed by name, only as a
 count that opens the hidden list. Also at the top of the Sessions list (and on the iPhone's Sessions screen).
 
 ## Shortcuts (Mac app)
@@ -161,7 +168,7 @@ count that opens the hidden list. Also at the top of the Sessions list (and on t
 | ⌘J | Jump to the next session that needs you |
 | ⌘↩ | Grid ⇄ Focus |
 | ⌘⇧J | ⚡ Turbo on / off (only what needs you) |
-| ⌘K | Open any session by typing (also resumes past conversations) |
+| ⌘K | Open any session by typing (also finds past conversations by what you asked) |
 | ⌘\\ | Show / hide the Sessions list |
 | ⌘⇧[ / ⌘⇧] | Previous / next session |
 | ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
@@ -178,6 +185,13 @@ count that opens the hidden list. Also at the top of the Sessions list (and on t
 | ⇧↩ or ⌥↩ | New line inside the Claude prompt |
 | ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
 | ⌘, | Settings (Ctrl+Shift+, in a browser) |
+
+## The first time
+
+On a device with no sessions yet, Claude Grid opens with a **welcome**: what the four colors mean, the 1-minute tour
+video, and three ways to start: **Just this Mac** (your first session), **Also on my iPhone or iPad**, or **Connect to
+my hub**. On the hub: start a session on the server, add your Mac, or set up the iPhone/iPad. **Settings → About →
+Welcome and tour** shows it again.
 
 ## Settings
 

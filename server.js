@@ -446,7 +446,7 @@ function handleHook(id, ev, payload) {
 }
 
 // ---------- HTTP ----------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.webmanifest': 'application/manifest+json' };
 const VENDOR = {
   xterm: path.dirname(require.resolve('@xterm/xterm/package.json')),
   'addon-fit': path.dirname(require.resolve('@xterm/addon-fit/package.json')),
@@ -454,10 +454,22 @@ const VENDOR = {
   novnc: (() => { try { return path.dirname(path.dirname(require.resolve('@novnc/novnc'))); } catch { return null; } })(),
 };
 
-function serveFile(res, file) {
+function serveFile(res, file, req) {
   fs.readFile(file, (err, buf) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file);
+    // the welcome tour video: Safari plays an mp4 only when the server answers byte ranges
+    if (ext === '.mp4') {
+      const m = /^bytes=(\d*)-(\d*)$/.exec((req && req.headers.range) || '');
+      const head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+      if (!m) { res.writeHead(200, { ...head, 'Content-Length': buf.length }); return res.end(buf); }
+      let start = m[1] === '' ? buf.length - Number(m[2] || 0) : Number(m[1]);
+      let end = m[1] !== '' && m[2] !== '' ? Number(m[2]) : buf.length - 1;
+      start = Math.max(0, start); end = Math.min(end, buf.length - 1);
+      if (!(start <= end)) { res.writeHead(416, { 'Content-Range': `bytes */${buf.length}` }); return res.end(); }
+      res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${buf.length}`, 'Content-Length': end - start + 1 });
+      return res.end(buf.subarray(start, end + 1));
+    }
     // Pages, scripts and styles are never stored (not by Safari, the iPhone home-screen app or Cloudflare):
     // an iPhone kept an old style.css after an update and showed a broken mix of old and new.
     // Pages also load their scripts/styles as "/app.js?v=<version>", a new address for every version.
@@ -599,11 +611,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ----- folders / conversations (on this machine or, via the hub, on another one) -----
-  if (url.pathname === '/api/conversations' || url.pathname === '/api/dirs' || url.pathname === '/api/projects') {
+  if (url.pathname === '/api/conversations' || url.pathname === '/api/dirs' || url.pathname === '/api/projects' || url.pathname === '/api/search') {
     if (!authed) return json(res, 403, {});
     const machine = url.searchParams.get('machine');
     const p = url.searchParams.get('path');
-    const method = url.pathname.slice(5); // dirs | conversations | projects
+    const method = url.pathname.slice(5); // dirs | conversations | projects | search (⌘K: past conversations by what you asked)
     if (HUB && machine && machine !== 'local') return json(res, 200, (await agentRpc(machine, method, p)) || {});
     return json(res, 200, markOpen(await asSessionUser(method, p)));
   }
@@ -773,7 +785,7 @@ const server = http.createServer(async (req, res) => {
   const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   const file = safeJoin(PUBLIC, rel);
   if (!file) { res.writeHead(404); return res.end(); }
-  serveFile(res, file);
+  serveFile(res, file, req);
 });
 
 // a 95 MB video over a slow phone connection can take longer than Node's default 5 minutes
@@ -1488,7 +1500,7 @@ function handleClientMessage(m, ws) {
         macBrowser.op(m);
         break;
       case 'rpc': { // a hub asking this machine for folders / conversations, or to save an attachment
-        if (!['dirs', 'conversations', 'projects', 'upload'].includes(m.method)) { ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: null })); break; }
+        if (!['dirs', 'conversations', 'projects', 'search', 'upload'].includes(m.method)) { ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: null })); break; }
         const data = m.method === 'upload' ? Buffer.from(String(m.data || ''), 'base64') : null;
         asSessionUser(m.method, m.method === 'upload' ? m.name : m.path, data)
           .then((result) => ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: markOpen(result) })));

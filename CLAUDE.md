@@ -310,6 +310,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Its state (`stDlg`, `stSection`) is declared near the top of app.js: status, hub and update changes repaint it early.
   Mac: ⌘, (app menu → Settings…; the updater's `auto` and `current` ride along in the `update` message, `auto-on`/`auto-off`
   set it). Browser: Ctrl+Shift+, .
+- **👋 Welcome + tour (2.0.47)**: `#welcome` / `showWelcome()`, once per device when the first `list` is empty
+  (`cg-welcomed`); tests that open a fresh page on an empty server must set `cg-welcomed` or the dialog catches clicks.
+  `public/tour.mp4` (+ `tour.jpg` poster) is recorded from the real app with a demo `claude` stand-in and a neutral
+  prompt: start the demo server with `env -u ZDOTDIR` and a HOME under /Users/<x> (paths show as ~), or the real
+  username/hostname and dotfiles end up in the video. `serveFile` answers byte ranges for .mp4 (Safari needs them).
+  Pairing is still the code (no new unauthenticated endpoint on the hub): **Copy for the Mac** copies "address code" and
+  the Mac's Hub dialog splits a pasted pair. ⌘K's `search` (files.js `searchConversations`, also a hub→Mac rpc method)
+  reads only the start of the newest 400 conversation files.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

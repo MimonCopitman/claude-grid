@@ -246,6 +246,7 @@
   let lastPointer = ''; // 'pen' = Apple Pencil, 'touch' = finger, 'mouse'
   document.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; }, true);
   function syncList(list) {
+    if (!gotList && !list.length && !localStorage.getItem('cg-welcomed')) setTimeout(() => showWelcome(), 300); // 👋 first run
     gotList = true;
     const ids = list.map((s) => s.id);
     for (const id of [...frames.keys()]) if (!ids.includes(id)) removeFrame(id);
@@ -1990,7 +1991,16 @@
   document.getElementById('hub-disconnect').onclick = disconnectHub;
   document.getElementById('btn-machines').onclick = openMachines;
   document.getElementById('pair-form').addEventListener('submit', pairNew);
-  document.getElementById('pair-copy').onclick = () => navigator.clipboard?.writeText(document.getElementById('pair-code').textContent).then(() => toast('Copied'));
+  // "Copy for the Mac": address and code together; the Mac's Hub dialog splits them when pasted into either field
+  document.getElementById('pair-copy').onclick = () => navigator.clipboard?.writeText(`${document.getElementById('pair-url').textContent} ${document.getElementById('pair-code').textContent}`)
+    .then(() => toast('Copied. On the Mac: Hub → paste it into “Hub address”.'));
+  for (const n of ['url', 'token']) document.querySelector(`#hub-form [name=${n}]`).addEventListener('input', (e) => {
+    const m = /^\s*(https?:\/\/\S+)\s+(cgm_[\w-]+)\s*$/.exec(e.target.value);
+    if (!m) return;
+    const f = document.getElementById('hub-form');
+    f.querySelector('[name=url]').value = m[1]; f.querySelector('[name=token]').value = m[2];
+    toast('Address and pairing code filled in.');
+  });
   document.querySelectorAll('dialog [data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
   if (TOKEN) setTimeout(() => api('hub-config', {}).then((st) => paintHubState(st)), 0); // after everything below is set up
   document.getElementById('btn-hidden').onclick = openHiddenMenu;
@@ -2135,17 +2145,26 @@
   }
   const quickQ = () => quickIn.value.trim().toLowerCase();
   const quickHit = (q, ...xs) => !q || xs.some((x) => (x || '').toLowerCase().includes(q));
-  // past conversations: only in folders whose own name matches what you typed (2+ letters), newest 3 folders
+  // past conversations (2+ letters): in folders whose name matches (newest 3 folders), and — 2.0.47 — any conversation
+  // whose first message or summary contains what you typed, on every machine (`search` on that machine; an older
+  // Mac answers nothing and only the folder match works there). Open ones are left out: they're sessions already.
   function findQuickConvs() {
     clearTimeout(quickTimer);
     const q = quickQ(), seq = quickSeq;
     if (q.length < 2 || !quickProj) { quickConvs = []; return renderQuick(); }
     quickTimer = setTimeout(async () => {
+      const ms = quickMachines();
       const ps = quickProj.filter((p) => base(p.cwd).toLowerCase().includes(q)).slice(0, 3);
-      const res = await Promise.all(ps.map((p) => api('conversations', { path: p.cwd, machine: p.machine }).catch(() => ({}))
-        .then(({ conversations = [] }) => conversations.filter((c) => !c.open).slice(0, 3).map((c) => ({ ...c, cwd: p.cwd, machine: p.machine, mname: p.mname })))));
+      const [byFolder, byText] = await Promise.all([
+        Promise.all(ps.map((p) => api('conversations', { path: p.cwd, machine: p.machine }).catch(() => ({}))
+          .then(({ conversations = [] }) => conversations.filter((c) => !c.open).slice(0, 3).map((c) => ({ ...c, cwd: p.cwd, machine: p.machine, mname: p.mname }))))),
+        Promise.all(ms.map(([k, n]) => api('search', { path: q, machine: k }).catch(() => ({}))
+          .then(({ conversations = [] }) => conversations.filter((c) => !c.open).map((c) => ({ ...c, machine: k, mname: ms.length > 1 ? n : '', said: true }))))),
+      ]);
       if (seq !== quickSeq || q !== quickQ()) return;
-      quickConvs = res.flat().sort((a, b) => b.mtime - a.mtime).slice(0, 6);
+      const seen = new Set();
+      quickConvs = [...byText.flat(), ...byFolder.flat()].filter((c) => !seen.has(c.machine + c.id) && seen.add(c.machine + c.id))
+        .sort((a, b) => b.mtime - a.mtime).slice(0, 8);
       renderQuick();
     }, 250);
   }
@@ -3057,6 +3076,40 @@
   function macBehind(m) { return isHub && uiVersion && (!m.version || verOlder(m.version, uiVersion)); }
 
 
+
+  // ---------------- 👋 Welcome (first run) ----------------
+  // Shown once on a device with no sessions yet (cg-welcomed), and again from Settings → About. The tour video is
+  // public/tour.mp4 (recorded from the real app); if it's missing the welcome works without it.
+  const wlDlg = document.getElementById('welcome');
+  const wlVideo = document.getElementById('wl-video');
+  wlVideo.addEventListener('error', () => wlVideo.classList.add('none'));
+  function showWelcome() {
+    if (wlDlg.open || stDlg.open) return;
+    const box = document.getElementById('wl-choices');
+    box.innerHTML = '';
+    const go = (fn) => () => { wlDlg.close(); fn(); };
+    const choices = isHub ? [
+      ['plus', 'Start a session on this server', 'Claude works on the server; you watch and answer from any device.', go(openNew)],
+      ['laptop', 'Add my Mac', 'Make a pairing code: your Mac’s sessions then show here too.', go(openMachines)],
+      ['phone', 'Use it on my iPhone or iPad', 'Add it to the Home Screen and turn on notifications.', go(() => openSettings('devices'))],
+    ] : [
+      ['plus', 'Just this Mac', 'Start your first session: pick a project folder, Claude starts in it.', go(openNew)],
+      ['phone', 'Also on my iPhone or iPad', 'Answer Claude from your phone, with notifications.', go(() => openSettings('devices'))],
+      ['cloud', 'Connect to my hub', 'Already have a hub? Paste its address and pairing code.', go(TOKEN ? openHubDialog : () => openSettings('hub'))],
+    ];
+    for (const [icon, title, sub, run] of choices) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'wl-choice';
+      b.innerHTML = ic(icon) + '<b></b><span></span>';
+      b.querySelector('b').textContent = title; b.querySelector('span').textContent = sub;
+      b.onclick = run; box.appendChild(b);
+    }
+    wlDlg.showModal();
+    document.getElementById('wl-skip').focus({ preventScroll: true }); // Esc/Enter work at once, and the title stays in view
+    wlDlg.scrollTop = 0;
+  }
+  wlDlg.addEventListener('close', () => { localStorage.setItem('cg-welcomed', '1'); wlVideo.pause(); });
+  document.getElementById('wl-skip').onclick = () => wlDlg.close();
+
   // ---------------- Settings ----------------
   // One screen for everything that isn't a session (2.0.46): Look, Notifications, Updates, Hub & machines,
   // iPhone & iPad, Privacy, Voice, Shortcuts, About. Mac: ⌘, · browser: Ctrl+Shift+, · phone: the round button.
@@ -3282,6 +3335,7 @@
       b.appendChild(el('p', 'st-lead', 'Run many Claude Code sessions side by side and see at a glance which ones need you.'));
       b.appendChild(stRow('Version', uiVersion || '—', stBtn('What’s new', () => openLink(`${REPO_URL}/releases`))));
       b.appendChild(stRow('Source code', 'Open source (MIT license) on GitHub', stBtn('Open', () => openLink(REPO_URL))));
+      b.appendChild(stRow('Welcome and tour', 'The first screen again, with the 1-minute tour video', stBtn('Show', () => { stDlg.close(); showWelcome(); })));
     },
   };
 

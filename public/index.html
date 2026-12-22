@@ -179,7 +179,7 @@
 
   <!-- ⌕ open any session (⌘K) -->
   <dialog id="quick" aria-label="Open a session">
-    <input id="quick-in" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Open a session: type a name, folder or tag">
+    <input id="quick-in" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Type a session, folder, tag — or something you asked Claude">
     <div id="quick-list"></div>
     <div class="quick-foot"><span>↑↓ choose</span><span>↵ open</span><span>esc close</span></div>
   </dialog>
@@ -192,6 +192,25 @@
   <datalist id="tag-list"></datalist>
 
   <div id="conn" hidden>Reconnecting to Claude Grid…</div>
+
+  <!-- 👋 first run (2.0.47): what it is, a 1-minute tour, and three ways to start. Again from Settings → About -->
+  <dialog id="welcome" aria-label="Welcome to Claude Grid">
+    <button type="button" class="st-x" data-close aria-label="Close" title="Close"><svg class="i"><use href="#i-x"/></svg></button>
+    <div class="wl-top">
+      <h2><span class="logo">▦</span> Welcome to Claude Grid</h2>
+      <p class="wl-lead">Run many Claude Code sessions side by side. The color tells you which one needs you, so you never wait for Claude and Claude never waits for you.</p>
+      <div class="wl-legend">
+        <span class="s-needs"><span class="dot"></span>Needs you</span>
+        <span class="s-done"><span class="dot"></span>Your turn</span>
+        <span class="s-working"><span class="dot"></span>Working</span>
+        <span class="s-idle"><span class="dot"></span>Quiet</span>
+      </div>
+    </div>
+    <video id="wl-video" src="/tour.mp4" poster="/tour.jpg" controls muted playsinline preload="none"></video>
+    <h4 class="wl-q">How do you want to use it?</h4>
+    <div class="wl-choices" id="wl-choices"></div>
+    <button type="button" class="wl-skip" id="wl-skip">I’ll look around myself</button>
+  </dialog>
 
   <dialog id="new-dialog">
     <form method="dialog" id="new-form">
@@ -260,7 +279,7 @@
     <form id="hub-form">
       <h3><svg class="i"><use href="#i-cloud"/></svg> Connect this Mac to your hub</h3>
       <p class="note">Your hub is the server that shows all your machines. On the hub, open <b>Settings → Hub &amp; machines → Add a Mac</b> to get a pairing code.</p>
-      <label>Hub address <input name="url" placeholder="https://…" autocomplete="off" spellcheck="false" required></label>
+      <label>Hub address <input name="url" placeholder="https://… (or paste address and code together)" autocomplete="off" spellcheck="false" required></label>
       <label>Pairing code <input name="token" placeholder="cgm_…" autocomplete="off" spellcheck="false"></label>
       <label>Name for this Mac <input name="name" autocomplete="off" placeholder="e.g. MacBook Pro"></label>
       <details class="more-opts" id="hub-cf"><summary>Cloudflare service token (optional, extra protection)</summary>
@@ -285,9 +304,9 @@
       <h4>Add a Mac</h4>
       <div class="pair-row"><input id="pair-name" placeholder="Name, e.g. MacBook Pro" autocomplete="off"><button type="submit" class="primary">Create pairing code</button></div>
       <div id="pair-result" hidden>
-        <p class="note">On that Mac: open Claude Grid → <b>Hub</b>, and enter:</p>
+        <p class="note">On that Mac: open Claude Grid → <b>Hub</b>, and paste both (one copy: <b>Copy for the Mac</b>):</p>
         <div class="kv"><span>Hub address</span><code id="pair-url"></code></div>
-        <div class="kv"><span>Pairing code</span><code id="pair-code"></code><button type="button" id="pair-copy">Copy</button></div>
+        <div class="kv"><span>Pairing code</span><code id="pair-code"></code><button type="button" id="pair-copy" class="primary">Copy for the Mac</button></div>
         <p class="note">The code is shown only once. Anyone with it can connect a machine, so keep it private.</p>
       </div>
     </form>

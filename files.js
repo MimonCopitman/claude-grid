@@ -86,6 +86,51 @@ function listConversations(cwd) {
     });
 }
 
+// ⌕ Search past conversations by what you asked (⌘K, 2.0.47): the summary or first message of the newest ~400
+// conversations in every folder. Read-only; only the start of each file is read. Returns at most 12, newest first.
+function searchConversations(query) {
+  const q = String(query || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (q.length < 2) return [];
+  const root = path.join(HOME, '.claude', 'projects');
+  const all = [];
+  let slugs = [];
+  try { slugs = fs.readdirSync(root); } catch { return []; }
+  for (const slug of slugs) {
+    try {
+      const dir = path.join(root, slug);
+      for (const f of fs.readdirSync(dir)) if (f.endsWith('.jsonl')) { const full = path.join(dir, f); all.push({ id: f.slice(0, -6), full, mtime: fs.statSync(full).mtimeMs }); }
+    } catch {}
+  }
+  const out = [];
+  const buf = Buffer.alloc(65536);
+  for (const c of all.sort((a, b) => b.mtime - a.mtime).slice(0, 400)) {
+    let first = '', summary = '', cwd = '';
+    try {
+      const fd = fs.openSync(c.full, 'r'); const n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
+      for (const line of buf.toString('utf8', 0, n).split('\n')) {
+        let j; try { j = JSON.parse(line); } catch { continue; }
+        if (!cwd && j.cwd) cwd = j.cwd;
+        if (j.type === 'summary' && j.summary && !summary) summary = j.summary;
+        if (!first && j.type === 'user' && j.message && !j.isMeta) {
+          const m = j.message.content;
+          const t = typeof m === 'string' ? m : Array.isArray(m) ? (m.find((x) => x.type === 'text') || {}).text : '';
+          if (t && !t.startsWith('<')) first = t;
+        }
+        if (first && cwd) break;
+      }
+    } catch { continue; }
+    const text = `${summary} ${first}`.replace(/\s+/g, ' ').toLowerCase();
+    if (!cwd || !text.includes(q) || !fs.existsSync(cwd)) continue;
+    // show the part that matched, so you recognize it
+    const shown = (first && first.replace(/\s+/g, ' ').toLowerCase().includes(q) ? first : summary || first).replace(/\s+/g, ' ');
+    const at = shown.toLowerCase().indexOf(q);
+    const title = at > 50 ? '…' + shown.slice(at - 30, at + 60) : shown.slice(0, 90);
+    out.push({ id: c.id, mtime: c.mtime, cwd, title });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 // ---------- attached images and videos (📎 on the iPad, paste/drop in a browser) ----------
 // Saved in ~/.claude-grid/uploads of the session user (never in the project); the UI then types
 // the path into the terminal, like dropping a file in the Mac app. Claude sees images directly;
@@ -130,6 +175,7 @@ function run(method, arg, data) {
     case 'dirs': return { home: HOME, dirs: listDirs(arg) };
     case 'projects': return { home: HOME, projects: listProjects() };
     case 'conversations': return { conversations: listConversations(arg) };
+    case 'search': return { conversations: searchConversations(arg) };
     case 'upload': try { return { path: saveUpload(arg, data) }; } catch (e) { return { error: e.message }; }
     case 'clean': cleanUploads(); return {};
     default: return { error: 'unknown method' };

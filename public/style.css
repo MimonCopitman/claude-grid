@@ -1000,3 +1000,28 @@ body.phone .st-c input[type=range] { width: 200px; }
 .st-t { flex: 1 1 200px; }
 body.phone .st-t { flex-basis: 150px; }
 body.phone .st-c { flex: 0 1 auto; }
+
+/* ---------- 👋 Welcome (2.0.47) ---------- */
+#welcome { width: min(720px, 94vw); max-height: 92vh; overflow-y: auto; padding: 26px 30px 20px; border-radius: 16px; position: relative; }
+#welcome h2 { margin: 0 0 8px; font-size: 24px; }
+.wl-lead { color: var(--muted); margin: 0 0 14px; line-height: 1.5; font-size: 14.5px; }
+.wl-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 16px; font-size: 13px; }
+.wl-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+.wl-legend .dot { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  border-radius: 50%; color: #fff; font: 800 10px/1 system-ui, -apple-system, sans-serif; }
+#wl-video { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; background: var(--term-bg); border: 1px solid var(--line); }
+#wl-video.none { display: none; }
+.wl-q { margin: 18px 0 10px; font-size: 15px; }
+.wl-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.wl-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--btn); min-height: 118px; }
+.wl-choice .i { width: 24px; height: 24px; color: #c96442; }
+.wl-choice b { font-size: 14px; }
+.wl-choice span { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.wl-choice:hover { border-color: #c96442; background: var(--btn-hover); }
+.wl-skip { display: block; margin: 14px auto 0; border: 0; background: transparent; color: var(--muted); text-decoration: underline; }
+body.phone #welcome { padding: 8px 18px calc(18px + env(safe-area-inset-bottom)); }
+body.phone #welcome h2 { font-size: 20px; text-align: center; }
+body.phone .wl-choices { grid-template-columns: 1fr; }
+body.phone .wl-choice { min-height: 0; }
+@media (max-width: 640px) { .wl-choices { grid-template-columns: 1fr; } }
