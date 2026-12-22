@@ -240,6 +240,24 @@ function setStatus(s, status, message = '', { restored = false } = {}) {
   if (prev !== status && !restored && !isSnoozed(s)) pushStatus(s.id, { name: s.name, tag: s.tag, machine: MACHINE_NAME, machineKey: 'local' }, status, message);
 }
 
+// ---------- ⏹ you interrupted Claude (Esc / Ctrl+C) ----------
+// Claude Code sends no hook when you stop it, so a stopped session stayed "working" (blue) for hours. After Esc or
+// Ctrl+C on a working (or asking) session we read the next few seconds of its output: Claude Code prints
+// "Interrupted · What should Claude do instead?". Only then the session goes quiet. The text is checked here and
+// dropped: it never leaves this machine and is never logged (rule 8).
+const INTERRUPT_WINDOW = 4000;
+const ANSI = /\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]/g;
+function noteInterruptKey(s, data) {
+  if ((data === '\x03' || data === '\x1b') && (s.status === 'working' || s.status === 'needs')) { s.intAt = Date.now(); s.intText = ''; }
+}
+function watchInterrupt(s, d) {
+  if (Date.now() - s.intAt > INTERRUPT_WINDOW) { s.intAt = 0; s.intText = ''; return; }
+  s.intText = (s.intText + d.replace(ANSI, '')).slice(-400); // a chunk may cut the word in two
+  if (!/Interrupted/.test(s.intText)) return;
+  s.intAt = 0; s.intText = '';
+  if (s.status === 'working' || s.status === 'needs') setStatus(s, 'idle', 'Stopped: you interrupted Claude');
+}
+
 // ---------- 💤 snooze: stay quiet about a session until a time, then remind ----------
 // Lives on the machine that runs the session (saved in sessions.json), so it works in the Mac app alone and
 // shows the same on every device. While snoozed: no highlight (the UI's job) and no push. At the time: the
@@ -311,6 +329,7 @@ function startPty(s, { resume = false } = {}) {
   p.onData((d) => {
     s.buffer += d;
     if (s.buffer.length > SCROLLBACK_CHARS) s.buffer = s.buffer.slice(-SCROLLBACK_CHARS);
+    if (s.intAt) watchInterrupt(s, d);
     broadcast({ t: 'output', id: s.id, data: d });
   });
   p.onExit(() => {
@@ -1472,6 +1491,7 @@ function handleClientMessage(m, ws) {
     switch (m.t) {
       case 'input':
         if (s && s.pty) s.pty.write(m.data);
+        if (s && s.pty && typeof m.data === 'string') noteInterruptKey(s, m.data);
         // typing into a snoozed session = you're dealing with it now → the snooze ends. Only text and Enter
         // count: what xterm sends by itself (focus, mouse, cursor reports) always starts with Esc.
         if (s && s.snoozeUntil && /^[^\x00-\x0c\x0e-\x1f\x7f]/.test(m.data)) setSnooze(s, 0);

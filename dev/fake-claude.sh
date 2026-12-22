@@ -9,6 +9,7 @@
 #   ...perm...      -> asks for permission (orange) until you answer y/n
 #   ...slow...      -> stays "working" for 60s (to test quitting mid-task)
 #   ...link...      -> prints a clickable OSC-8 link and a plain URL
+#   Ctrl+C          -> "Interrupted" (no hook), like Claude Code
 post() {
   printf '{"session_id":"fake-%s","message":"%s","notification_type":"%s","cwd":"%s"}' \
     "$CLAUDE_GRID_ID" "$2" "$3" "$PWD" |
@@ -16,6 +17,8 @@ post() {
       "http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/$1?token=$CLAUDE_GRID_TOKEN" >/dev/null
 }
 post SessionStart
+# Ctrl+C while it works: like Claude Code, print "Interrupted" and send no hook
+trap 'echo; echo "  ⎿  Interrupted · What should Claude do instead?"; INTR=1' INT
 echo -e "\e[38;5;173m✻ fake claude\e[0m args: $*"
 while read -r -p "> " line; do
   post UserPromptSubmit; sleep 1
@@ -28,5 +31,6 @@ while read -r -p "> " line; do
     printf 'Open PR: \e]8;;https://example.com/pull-requests/new?source=feat/x&t=1\e\\Create pull request\e]8;;\e\\\n'
     echo "plain: https://example.com/docs"
   fi
+  if [[ $INTR == 1 ]]; then INTR=0; continue; fi
   echo "done: $line"; post Stop
 done

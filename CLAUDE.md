@@ -343,6 +343,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`CAN_PROCS`); stop re-scans and only signals pids still in that list (TERM, KILL after 3 s). State (`apDlg`, `apSel`,
   `canProcs`) is declared near `stDlg`: `renderShell` repaints the dialog. Tests that spawn a stand-in "claude" must stop
   only that pid: the test server sees the real app's sessions as "other Claude Code".
+- **⏹ Interrupts (2.0.55)**: Claude Code sends **no hook** when you stop it (Esc / Ctrl+C), so a session stayed blue
+  "working" for hours. `noteInterruptKey` (input exactly `\x03` or `\x1b` while working/needs) opens a 4 s window in which
+  `watchInterrupt` reads the output (ANSI stripped, last 400 chars, never stored or logged) for "Interrupted"; only then
+  → `idle` "Stopped: you interrupted Claude". A plain Esc (closing a menu) changes nothing. dev/fake-claude.sh does
+  the same on Ctrl+C (prints Interrupted, no hook).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
