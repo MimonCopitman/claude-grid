@@ -97,6 +97,8 @@ When several screens show the same terminal (Mac + iPad), the screen you type on
 - macOS 12 Monterey or newer, Apple Silicon (M1 and later) or Intel.
 - **Claude Code**, installed and signed in: typing `claude` in Terminal must work.
 - Optional, for **🌐 Claude's Chrome**: Google Chrome, and Node.js 20 or newer (`brew install node`).
+- Optional, for **Codex sessions**: OpenAI's Codex CLI, installed and signed in (`npm install -g @openai/codex`,
+  then `codex` once). Claude Grid finds it by itself.
 - That's all for the downloaded app. Building it yourself from the source also needs Node.js 20+, Apple's
   command-line tools (`xcode-select --install`) and, for `./update.sh`, git.
 
@@ -247,6 +249,22 @@ in one place:
 The buttons use one set of line icons with a word next to them (Grid · Focus · Turbo · Todos · Hub · Chrome ·
 Settings · New session). On a session's header: todos · ✓ Done · snooze (moon) · rename (pencil) · hide (crossed-out
 eye) · focus · restart · close.
+
+## Codex sessions (OpenAI) next to Claude
+
+If OpenAI's **Codex CLI** is installed on a machine, **New session** shows a **Claude | Codex** switch (it remembers
+your last pick). A Codex session works like a Claude one: it turns orange when Codex asks you, green when it's your
+turn, blue while it works. A small **Codex** label marks it in its header, the Sessions list and the tabs.
+- **The first time** on each Mac, Codex asks to **approve Claude Grid's hooks** ("Hooks need review"): choose
+  **Trust all and continue**. That's how Claude Grid learns what Codex is doing; Codex asks again only if they change.
+  Your own Codex settings (`~/.codex/config.toml`) are never changed by Claude Grid.
+- Codex's own questions (trust this folder?, an update?) and its approvals show as **needs you**, with the big answer
+  buttons on the iPhone/iPad.
+- **Past Codex conversations** are listed in New session and ⌘K (marked "Codex") and come back after a restart.
+  Conversations from the Codex *desktop app* aren't listed (they're kept in its own database).
+- **Model**: Codex uses its own setting; type `/model` in the session to change it.
+- On a Mac, Codex gets the same **🌐 Claude's Chrome** as Claude. On the hub, Codex is installed too and sandboxed
+  like Claude (see SERVER-SETUP.md); sign it in once from its first session.
 
 ## All sessions: see everything, shut down what you don't need
 

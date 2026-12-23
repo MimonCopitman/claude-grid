@@ -10,9 +10,10 @@
 #   ...slow...      -> stays "working" for 60s (to test quitting mid-task)
 #   ...link...      -> prints a clickable OSC-8 link and a plain URL
 #   Ctrl+C          -> "Interrupted" (no hook), like Claude Code
+#   /compact        -> compacts "while idle": only SessionStart (source compact), the status must not change
 post() {
-  printf '{"session_id":"fake-%s","message":"%s","notification_type":"%s","cwd":"%s"}' \
-    "$CLAUDE_GRID_ID" "$2" "$3" "$PWD" |
+  printf '{"session_id":"fake-%s","message":"%s","notification_type":"%s","cwd":"%s","source":"%s"}' \
+    "$CLAUDE_GRID_ID" "$2" "$3" "$PWD" "${4:-startup}" |
     curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- \
       "http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/$1?token=$CLAUDE_GRID_TOKEN" >/dev/null
 }
@@ -21,6 +22,7 @@ post SessionStart
 trap 'echo; echo "  ⎿  Interrupted · What should Claude do instead?"; INTR=1' INT
 echo -e "\e[38;5;173m✻ fake claude\e[0m args: $*"
 while read -r -p "> " line; do
+  if [[ $line == /compact ]]; then post SessionStart "" "" compact; echo "Compacted while idle"; continue; fi
   post UserPromptSubmit; sleep 1
   if [[ $line == *slow* ]]; then sleep 60; fi
   if [[ $line == *perm* ]]; then

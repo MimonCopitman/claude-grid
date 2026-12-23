@@ -140,6 +140,11 @@ In Claude Grid: **+ New session**, set Machine to **Server** and pick a folder (
 open folders, folders where you used Claude before, and lets you browse; `~/projects` on the server).
 Claude shows a sign-in link. Open it, sign in to your Claude account, and paste the code back into the terminal.
 
+### Codex (optional)
+The installer also puts OpenAI's **Codex** on the server. To use it: **+ New session**, Machine **Server**, pick
+**Codex**, and a folder. The first time, Codex asks how to sign in: choose the **device code** option, open the link it
+shows on your phone, sign in to your ChatGPT account and enter the code. The sign-in stays with the `claude` user.
+
 ## 5. Connect each Mac
 
 1. In the hub: **💻 Machines → Add a Mac**. Give it a name (for example "MacBook Pro") and click **Create pairing code**.
@@ -193,6 +198,14 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 - Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
 - Not covered by the sandbox (by design of Claude Code): the browser Claude uses (Playwright) and
   Claude's own file tools; those follow the permission rules above.
+
+**Codex on the server is boxed in the same way** (also set up by the installer):
+- Codex runs as the same `claude` user, so it can't read the hub's files or change Claude Grid's code either.
+- Its rules are in `/etc/codex` (root-owned, Codex can't change or override them): its **sandbox** is always on
+  (commands can only change files in the project folder, no internet unless you approve), the "full access" mode is
+  **not allowed**, and it **asks before** anything outside the sandbox.
+- Only Claude Grid's own hooks run: a downloaded project can't bring Codex hooks of its own.
+- Codex itself is installed by root and updated with the hub ("Update server").
 
 - Signing in to the hub requires the password. After 5 wrong tries, sign-in locks for 15 minutes.
 - Each Mac connects with its own pairing code. Keep the codes private.

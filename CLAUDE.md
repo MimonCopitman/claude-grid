@@ -348,6 +348,25 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `watchInterrupt` reads the output (ANSI stripped, last 400 chars, never stored or logged) for "Interrupted"; only then
   → `idle` "Stopped: you interrupted Claude". A plain Esc (closing a menu) changes nothing. dev/fake-claude.sh does
   the same on Ctrl+C (prints Interrupted, no hook).
+- **Idle compaction (2.0.56)**: Claude Code compacts a finished session left alone for a while ("Compacted while idle")
+  and sends **SessionStart with `source: 'compact'`**: same conversation, so `handleHook` keeps the status. Before, every
+  green session turned Quiet overnight. dev/fake-claude.sh: type `/compact`.
+- **Codex sessions (2.0.56)**: `mode: 'codex'` (next to 'claude'/'shell'; `isAgent`). Started via a zsh `codex()` wrapper
+  (like `claude()`) or the full command: `codexArgs()` passes Claude Grid's hooks with `-c hooks.<Event>=[…]` (never
+  touches `~/.codex/config.toml`) calling `~/.claude-grid/codex-hook.sh <Event>` (curl to /hook, prints nothing, always
+  exit 0). Codex's hook payloads match Claude's (session_id, cwd, same event names, no Notification). Codex wants hooks
+  **trusted once** ("Hooks need review", remembered by the hook's text): **don't change the hook command/timeout
+  lightly**, every change makes users approve again. Never `--dangerously-bypass-hook-trust` (it also runs a repo's own
+  hooks). SessionEnd timeout ≤ 3 s. `watchCodex` reads only Codex sessions' screens for what has no hook: its main
+  screen at start (→ quiet) and menu footers "Press enter to confirm/continue" (→ needs). Interrupt: "Conversation
+  interrupted". Resume: `codex resume <id>`. Which machines have Codex: `detectCodex` (`<shell> -lic 'command -v codex'`)
+  → `kinds` in `list` (a Mac sends its own `kinds` on the hub link). files.js lists Codex conversations (`~/.codex/sessions`
+  or `$CODEX_HOME`, `kind:'codex'`, exec runs skipped). readMenu also reads Codex menus (› cursor, "?" question or top
+  line as title). Hub: Codex installed by root (npm -g), `/etc/codex/requirements.toml` (only read-only/workspace-write,
+  only untrusted/on-request, `allow_managed_hooks_only`, the hooks → `/usr/local/lib/claude-grid/codex-hook.sh`) and
+  `/etc/codex/config.toml` (workspace-write, on-request, no update check, Playwright MCP on :9222); on the hub
+  `codexArgs` adds no hooks (they come from the policy). Tests: `CLAUDE_GRID_CODEX_CMD`, and a scratch `CODEX_HOME`
+  with a link to auth.json so trust answers don't land in the user's real Codex settings.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

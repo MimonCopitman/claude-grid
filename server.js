@@ -501,6 +501,9 @@ function handleHook(id, ev, payload) {
   if (s.mode === 'codex') { s.cxAsk = false; if (ev === 'UserPromptSubmit') s.cxBooted = true; }
   switch (ev) {
     case 'SessionStart':
+      // Claude Code also sends SessionStart after compacting, even "while idle" (a finished session left alone
+      // for a while): that's the same conversation, so it keeps its status (it used to turn "Your turn" into Quiet).
+      if (payload && payload.source === 'compact') break;
       if (s.restoreStatus) {
         const r = s.restoreStatus;
         s.restoreStatus = null;
