@@ -382,6 +382,17 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (browsers cut long utterances), `unlockAudio()` on the click (iOS plays sound only after a tap, and the summary
   arrives later). Mac app: `NSMicrophoneUsageDescription` + a permission handler that allows only audio, only for our own
   pages; Edit menu **Talk** (⌥Space) / **Read Aloud** (⌥⇧Space). Tests: `CLAUDE_GRID_SUMMARY_CMD` = a stand-in summarizer.
+- **🎧 Voice mode (2.0.58)**: `voiceMode` (declared early; `vmCheck()` runs from `renderAttention`) is Turbo + a loop
+  (`vmRun`): queue = `turboIds()` minus sessions skipped at their current `since` (so a skipped one comes back when its
+  status changes, and an empty queue goes idle instead of reading the same ones again); read (`sessionSpeech`) → listen
+  (`startVoice` with `done`, silence 1.5 s; a recording where **nobody** spoke is never sent to OpenAI) → `vmHandle`:
+  command (`VM_CMDS`, en + he), menu answer (`vmOption`: digits/words/yes/no; `isAlways` labels → "tap only"; sends just
+  the digit, like a tap), or a prompt (read back, a 2.2 s listening window: quiet → send text then `\r`; cancel/again →
+  say it again; anything else replaces it). Idle: `vmIdle()` waits for `vmCheck` ('wake' → chime), Talk or Stop. Hidden
+  sessions never enter the queue; only "A hidden session needs you". Wake Lock while on. `#vbar`: a bar on desktop, the
+  whole screen on phones. Tests: `CLAUDE_GRID_TEST_STT=<file>` makes `/api/voice` return the file's next line (no
+  OpenAI), stub `speechSynthesis.speak` in the page, and Chromium's `--use-fake-device-for-media-stream`.
+  dev/fake-claude.sh `...menu...` draws a real-looking permission menu (a digit answers it).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

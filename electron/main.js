@@ -203,6 +203,7 @@ function buildMenu(themePref = 'auto') {
         { type: 'separator' },
         { label: 'Talk to This Session', accelerator: 'Alt+Space', click: () => send('talk') },
         { label: 'Read Aloud', accelerator: 'Alt+Shift+Space', click: () => send('readAloud') },
+        { label: 'Voice Mode', accelerator: 'CmdOrCtrl+Shift+V', click: () => send('voiceMode') },
       ],
     },
     {

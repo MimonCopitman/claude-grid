@@ -635,6 +635,12 @@ function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
   });
 }
 async function transcribe(audio, type) {
+  // tests only: CLAUDE_GRID_TEST_STT = a file of lines, each recording "hears" the next one (no OpenAI)
+  if (process.env.CLAUDE_GRID_TEST_STT) {
+    const f = process.env.CLAUDE_GRID_TEST_STT, lines = fs.readFileSync(f, 'utf8').split('\n');
+    const text = lines.shift() || ''; fs.writeFileSync(f, lines.join('\n'));
+    return { status: 200, text: text.trim() };
+  }
   const cfg = voiceConfig();
   if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up yet: add your OpenAI key in Settings → Voice' };
   let r = await openaiTranscribe(cfg, audio, type);

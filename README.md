@@ -260,8 +260,20 @@ microphone is on the key bar. English and Hebrew both work.
 ⋯ menu → **Read aloud**). A question or permission is read with its options; a finished reply is read as it is when
 it's short, and as a 2–3 sentence summary when it's long. Click the speaker again to stop.
 
+**Voice mode (🎧), hands free:** press **Voice** in the top bar (⌘⇧V; on the iPhone: the headphones on the sessions
+list). Like ⚡ Turbo it goes through the sessions that wait for you, orange first, then green, and reads each one:
+- a question or permission: say the number ("one", "two"…, or "yes"/"no"). Options like "don't ask again" are
+  **tap only**: they're never chosen by voice.
+- a finished session: say what to do next. It's read back ("Sending: …") and sent 2 seconds later, unless you say
+  **cancel** or **again**.
+- commands, in English or Hebrew: **next**, **repeat**, **go to** *name*, **what's working**, **snooze** (one hour),
+  **mark done**, **stop** (הבא, חזור, עבור ל…, מה עובד, נודניק, סמן כבוצע, עצור).
+- nothing waiting: "All clear", and the microphone is off. When a session needs you, a chime, and it reads it.
+- the screen stays on while Voice mode is on. **Talk** (⌥Space) interrupts it or answers; **Next** skips; **Stop**.
+On the iPhone the whole screen becomes the voice screen, with one big **Talk** button.
+
 Set it up in **Settings → Voice**:
-- **OpenAI key** (for 🎤): an API key from [platform.openai.com → API keys](https://platform.openai.com/api-keys), not your
+- **OpenAI key** (for 🎤 and 🎧): an API key from [platform.openai.com → API keys](https://platform.openai.com/api-keys), not your
   ChatGPT sign-in. Paste it and press **Save**: it's checked with OpenAI, then kept only on the computer that serves the
   page (this Mac, or your hub on the hub page) and never shown again (only its last 4 characters). **Remove** deletes it.
   Speech-to-text costs about $0.006 per minute of talking.

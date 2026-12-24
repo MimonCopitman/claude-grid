@@ -1522,6 +1522,7 @@
     document.title = needs ? `(${needs}) Claude Grid — needs you` : allWaiting.length ? `(${allWaiting.length}) Claude Grid` : 'Claude Grid';
     native?.setBadge(needs ? String(needs) : allWaiting.length ? '•' : '');
     turboCheck();
+    vmCheck();
     renderShell();
   }
   setInterval(renderAttention, 30000);
@@ -1876,16 +1877,16 @@
     catch { return toast(native ? 'Microphone blocked. Allow Claude Grid in System Settings → Privacy & Security → Microphone.' : 'Microphone blocked. Allow it in Settings → Safari (or the app) → Microphone.', true); }
     const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
     const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-    rec = { mr, chunks: [], id, started: Date.now(), stream, done: opts.done || null };
+    rec = { mr, chunks: [], id, started: Date.now(), stream, done: opts.done || null, onStop: opts.onStop || null };
     mr.ondataavailable = (e) => { if (e.data.size) rec?.chunks.push(e.data); };
     mr.start(1000);
-    if (opts.silence) rec.silence = watchSilence(stream, opts.silence, () => stopVoice());
+    if (opts.silence) rec.silence = watchSilence(stream, opts.silence, (why) => stopVoice(why), opts.wait);
     rec.timer = setInterval(() => { micLabel(); if (rec && Date.now() - rec.started > (opts.max || 5 * 60e3)) stopVoice(); }, 500); // 5 min max
     micLabel();
     if (!opts.done && isTouch) toast('Listening… tap ■ when you are done');
   }
   // stop after `ms` of quiet once you have started talking (Voice mode). Level from an AnalyserNode; never stored.
-  function watchSilence(stream, ms, stop) {
+  function watchSilence(stream, ms, stop, wait = 8000) {
     let ctx; try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
     const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
     const buf = new Uint8Array(an.fftSize); let spoke = false, quietSince = 0;
@@ -1893,19 +1894,19 @@
       an.getByteTimeDomainData(buf);
       let sum = 0; for (const v of buf) sum += (v - 128) * (v - 128);
       const loud = Math.sqrt(sum / buf.length) > 6;
-      if (loud) { spoke = true; quietSince = 0; } else if (spoke) { quietSince = quietSince || Date.now(); if (Date.now() - quietSince > ms) stop(); }
-      else if (Date.now() - (rec?.started || 0) > 8000) stop(); // nothing said at all
+      if (loud) { spoke = true; quietSince = 0; } else if (spoke) { quietSince = quietSince || Date.now(); if (Date.now() - quietSince > ms) stop('silence'); }
+      else if (Date.now() - (rec?.started || 0) > wait) stop('nobody'); // nothing said at all: nothing to send
     }, 100);
     return { stop: () => { clearInterval(t); ctx.close().catch(() => {}); }, spoke: () => spoke };
   }
-  async function stopVoice() {
+  async function stopVoice(why) {
     if (!rec) return;
     const r = rec; rec = null;
-    clearInterval(r.timer); r.silence?.stop(); micLabel();
+    clearInterval(r.timer); r.silence?.stop(); micLabel(); r.onStop?.();
     await new Promise((ok) => { r.mr.onstop = ok; r.mr.stop(); });
     r.stream.getTracks().forEach((t) => t.stop()); // release the microphone
     const blob = new Blob(r.chunks, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
-    if (r.done && r.silence && !r.silence.spoke()) return r.done('');
+    if (r.done && why === 'nobody') return r.done('');
     if (Date.now() - r.started < 600 || !blob.size) { if (r.done) return r.done(''); return toast('Too short. Click the microphone, speak, then click it again.', true); }
     if (!r.done) toast('Turning your voice into text…');
     try {
@@ -1922,9 +1923,19 @@
       focusFrame(f.id);
     } catch (e) { toast(`Voice: ${e.message}`, true); if (r.done) r.done(null); }
   }
+  // stop recording and throw it away (Voice mode turned off / "Next" while listening): nothing is sent
+  function cancelVoice() {
+    if (!rec) return;
+    const r = rec; rec = null;
+    clearInterval(r.timer); r.silence?.stop();
+    try { r.mr.onstop = null; r.mr.stop(); } catch {}
+    r.stream.getTracks().forEach((t) => t.stop());
+    micLabel();
+    if (r.done) r.done('');
+  }
   const toggleMic = (id) => { if (rec && !rec.done) stopVoice(); else if (!rec && id) startVoice(id); };
   // ⌥Space: in Voice mode it is the Talk button, otherwise the mic of the session you are in
-  const voiceKey = () => toggleMic(currentSessionId());
+  const voiceKey = () => (voiceMode ? vmTalk() : toggleMic(currentSessionId()));
 
   // ---------- 🔊 read aloud (2.0.57) ----------
   // What a session would say: a question/permission is read off the screen (readMenu); a finished reply comes from
@@ -2022,14 +2033,13 @@
     }
     if (f.meta.mode !== 'claude' && f.meta.mode !== 'codex') return { text: `${name}: ${STATUS_LABEL[shownStatus(f)] || st}.` };
     if (st === 'working' || st === 'starting') return { text: `${name} is still working.` };
+    const lead = (he) => (st === 'done' ? (he ? `${name}, תורך.` : `${name}, your turn.`) : `${name}.`);
     try {
       const r = await fetch(withToken(`/api/speech?id=${encodeURIComponent(f.id)}${sumOn() ? '' : '&sum=0'}`));
       const j = await r.json().catch(() => ({}));
-      if (!j.text) return { text: `${name}. ${j.error || 'There is no reply to read yet.'}`, none: true };
-      const he = isHebrew(j.text);
-      const lead = st === 'done' ? (he ? `${name}, תורך.` : `${name}, your turn.`) : `${name}.`;
-      return { text: `${lead} ${j.text}`, summary: !!j.summary };
-    } catch { return { text: `${name}. I could not get the reply.`, none: true }; }
+      if (!j.text) return { text: `${lead(false)} ${j.error || 'There is no reply to read yet.'}`, none: true };
+      return { text: `${lead(isHebrew(j.text))} ${j.text}`, summary: !!j.summary };
+    } catch { return { text: `${lead(false)} I could not get the reply.`, none: true }; }
   }
   async function readAloud(id) {
     const f = frames.get(id || currentSessionId()); if (!f) return;
@@ -2041,6 +2051,303 @@
     if (speaking !== wait) return; // stopped (or something else started) meanwhile
     speaking = null;
     speak(s.text, f.id);
+  }
+
+  // ---------- 🎧 Voice mode (2.0.58): hands free, one waiting session after another ----------
+  // Like ⚡ Turbo, read aloud: each waiting session (orange first, then green) is read; you answer by voice.
+  // A question/permission: say the number (or yes/no); "don't ask again"/always options are tap only. A finished
+  // session: what you say is read back ("Sending: …") and sent 2 s later unless you say cancel / again.
+  // A few commands (English and Hebrew): next, repeat, go to <name>, what's working, snooze, mark done, stop.
+  // Nothing waiting: the mic is off ("All clear"), and a chime + reading when a session needs you again.
+  // The screen stays on (Wake Lock). Hidden sessions are never read: "A hidden session needs you".
+  const VP = {
+    en: {
+      start: (n, w) => (n ? `Voice mode. ${n} waiting${w ? `, ${w} working` : ''}.` : `Voice mode. Nothing needs you${w ? `; ${w} still working` : ''}.`),
+      clear: (w) => `All clear${w ? `. ${w} still working` : ''}.`, hidden: 'A hidden session needs you.',
+      sending: (t) => `Sending: ${t}`, sent: 'Sent.', again: 'Say it again.', cancelled: 'Cancelled.',
+      notCaught: "I didn't catch that. Say it again, or say next.", tapOnly: 'That one is tap only. Choose it on screen, or say another number.',
+      sayNumber: (n) => `Say a number from 1 to ${n}.`, chose: (n, l) => `${n}: ${l}.`,
+      onScreen: 'This one has several questions: answer it on screen.', noMenu: 'Answer this one on screen.',
+      skipped: 'Skipped.', snoozed: 'Snoozed for an hour.', done: 'Marked as done.', bye: 'Voice mode off.',
+      working: (n) => (n.length ? `Working: ${n.join(', ')}.` : 'Nothing is working right now.'), noSuch: (n) => `I couldn't find a session called ${n}.`,
+      idleTalk: 'Nothing is waiting. Say "go to" and a name, or "what\'s working".', moving: 'Moving on.',
+    },
+    he: {
+      start: (n, w) => (n ? `מצב קולי. ${n} מחכים${w ? `, ${w} בעבודה` : ''}.` : `מצב קולי. אין שום דבר שמחכה${w ? `, עוד ${w} בעבודה` : ''}.`),
+      clear: (w) => `הכול נקי${w ? `. עוד ${w} בעבודה` : ''}.`, hidden: 'סשן מוסתר מחכה לך.',
+      sending: (t) => `שולח: ${t}`, sent: 'נשלח.', again: 'אפשר לומר שוב.', cancelled: 'בוטל.',
+      notCaught: 'לא שמעתי. אפשר לומר שוב, או "הבא".', tapOnly: 'את האפשרות הזאת בוחרים רק בנגיעה. אפשר לבחור מספר אחר.',
+      sayNumber: (n) => `מספר בין 1 ל-${n}, בבקשה.`, chose: (n, l) => `${n}: ${l}.`,
+      onScreen: 'יש כאן כמה שאלות: עונים על המסך.', noMenu: 'על זה עונים על המסך.',
+      skipped: 'דילגתי.', snoozed: 'נודניק לשעה.', done: 'סומן כבוצע.', bye: 'המצב הקולי כבוי.',
+      working: (n) => (n.length ? `עובדים: ${n.join(', ')}.` : 'כרגע אין שום דבר שעובד.'), noSuch: (n) => `לא מצאתי סשן בשם ${n}.`,
+      idleTalk: 'אין שום דבר שמחכה. אפשר לומר "עבור ל" ושם, או "מה עובד".', moving: 'ממשיכים.',
+    },
+  };
+  const vmNorm = (t) => String(t || '').toLowerCase().replace(/[.,!?;:"“”'׳״]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const VM_CMDS = [
+    ['stop', /^(stop( voice( mode)?)?|exit|quit|turn off voice mode|עצור|די|תפסיק|כבה|צא)$/],
+    ['next', /^(next|skip|next one|skip it|move on|הבא|דלג|תדלג|הלאה)$/],
+    ['repeat', /^(repeat|say (that|it) again|again|what|pardon|חזור|שוב|תחזור|מה)$/],
+    ['working', /^(what s working|whats working|what is working|status|מה עובד|מה רץ|סטטוס)$/],
+    ['snooze', /^(snooze( it)?( for)?( (one|an|1) hour)?|remind me (later|in an hour)|נודניק|תזכיר לי( בעוד שעה)?|דחה)$/],
+    ['done', /^(mark (it )?(as )?done|that s done|סמן כבוצע|בוצע|סמן שבוצע)$/],
+  ];
+  function vmCommand(text) {
+    const t = vmNorm(text);
+    for (const [cmd, re] of VM_CMDS) if (re.test(t)) return { cmd };
+    const g = t.match(/^(?:go to|open|switch to|עבור ל|לך ל|פתח את|פתח)\s*-?\s*(.+)$/);
+    return g ? { cmd: 'goto', name: g[1] } : null;
+  }
+  const VM_NUM = { one: 1, first: 1, two: 2, second: 2, to: 2, too: 2, three: 3, third: 3, four: 4, for: 4, fourth: 4, five: 5, fifth: 5, six: 6, seven: 7, eight: 8, nine: 9,
+    'אחת': 1, 'אחד': 1, 'ראשון': 1, 'ראשונה': 1, 'שתיים': 2, 'שתים': 2, 'שניים': 2, 'שני': 2, 'שנייה': 2, 'שלוש': 3, 'שלושה': 3, 'שלישי': 3, 'ארבע': 4, 'ארבעה': 4, 'חמש': 5, 'חמישה': 5, 'שש': 6, 'שבע': 7, 'שמונה': 8, 'תשע': 9 };
+  function vmOption(text, opts) {
+    let t = vmNorm(text).replace(/^(option|number|choose|pick|אפשרות|מספר|תבחר|בחר)\s+/, '').replace(/^ה/, (x) => (VM_NUM[t?.slice(1)] ? '' : x));
+    const d = t.match(/^(\d{1,2})\b/); if (d) return +d[1];
+    if (VM_NUM[t]) return VM_NUM[t];
+    const yes = /^(yes|yeah|yep|sure|ok|okay|go ahead|do it|כן|בטח|אוקיי|סבבה|יאללה)$/.test(t), no = /^(no|nope|don t|לא|אל תעשה)$/.test(t);
+    const pick = (re) => opts.find((o) => re.test(o.label) && !isAlways(o.label));
+    if (yes) return (pick(/^yes\b|^כן/i) || {}).n || null;
+    if (no) return (pick(/^no\b|^לא/i) || {}).n || null;
+    const byLabel = opts.find((o) => vmNorm(o.label) === t);
+    return byLabel ? byLabel.n : null;
+  }
+  const VM_CANCEL = /^(cancel|no|stop|again|wait|don t send|בטל|לא|עצור|שוב|רגע|חכה|אל תשלח)$/;
+
+  let vmEl = null, wakeLock = null;
+  function vmBuild() {
+    if (vmEl) return vmEl;
+    vmEl = document.createElement('div'); vmEl.id = 'vbar'; vmEl.hidden = true;
+    vmEl.innerHTML = `<div class="vb-who">${ic('headphones')}<span class="vb-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="vb-st"></span></div>
+      <div class="vb-lines"><div class="vb-lab"></div><div class="vb-bot"></div><div class="vb-you" hidden><span class="vb-l">You</span><span class="vb-yt"></span></div>
+        <div class="vb-send" hidden><span class="vb-sl"></span><span class="vb-bar"><b></b></span><span class="vb-sh"></span></div></div>
+      <div class="vb-btns"><button type="button" class="vb-talk primary">${ic('mic')}<span>Talk</span><kbd>⌥Space</kbd></button>
+        <button type="button" class="vb-next">${ic('forward')}<span>Next</span></button><button type="button" class="vb-stop">${ic('x')}<span>Stop voice mode</span></button></div>`;
+    vmEl.querySelector('.vb-talk').onclick = () => vmTalk();
+    vmEl.querySelector('.vb-next').onclick = () => vmNext();
+    vmEl.querySelector('.vb-stop').onclick = () => stopVoiceMode(true);
+    document.body.appendChild(vmEl);
+    return vmEl;
+  }
+  const vmT = () => VP[voiceMode?.lang || 'en'];
+  function vmPaint() {
+    if (!vmEl) return;
+    const vm = voiceMode;
+    vmEl.hidden = !vm; document.body.classList.toggle('voice-mode', !!vm);
+    document.getElementById('btn-voice')?.classList.toggle('on', !!vm);
+    if (!vm) return;
+    const he = vm.lang === 'he';
+    vmEl.dir = he ? 'rtl' : 'ltr';
+    vmEl.dataset.st = vm.state;
+    const ST = he ? { speaking: 'מדבר', listening: 'מקשיב', thinking: 'רגע…', confirm: 'שולח…', idle: 'הכול נקי', waiting: 'מחכה' }
+      : { speaking: 'Speaking', listening: 'Listening', thinking: 'One moment…', confirm: 'Sending…', idle: 'All clear', waiting: 'Waiting' };
+    vmEl.querySelector('.vb-st').textContent = ST[vm.state] || '';
+    const n = turboIds().length, f = vm.cur && frames.get(vm.cur);
+    vmEl.querySelector('.vb-lab').textContent = `Claude Grid${f && isVisible(f.id) ? ` · ${f.meta.name}` : ''} · ${n ? (he ? `${n} מחכים` : `${n} waiting`) : (he ? 'אין המתנה' : 'nothing waiting')}`;
+    vmEl.querySelector('.vb-bot').textContent = vm.bot || '';
+    vmEl.querySelector('.vb-you').hidden = !vm.you;
+    vmEl.querySelector('.vb-l').textContent = he ? 'את/ה' : 'You';
+    vmEl.querySelector('.vb-yt').textContent = vm.you ? `“${vm.you}”` : '';
+    const s = vmEl.querySelector('.vb-send'); s.hidden = vm.state !== 'confirm';
+    s.querySelector('.vb-sl').textContent = he ? 'נשלח בעוד 2 שניות…' : 'Sending in 2 s…';
+    s.querySelector('.vb-sh').textContent = he ? 'אפשר לומר "בטל" או "שוב"' : 'say “cancel” or “again” to stop it';
+    const talk = vmEl.querySelector('.vb-talk span');
+    talk.textContent = vm.state === 'listening' ? (he ? 'סיימתי' : 'Done') : vm.state === 'speaking' ? (he ? 'לדבר עכשיו' : 'Talk now') : (he ? 'לדבר' : 'Talk');
+    vmEl.querySelector('.vb-next span').textContent = he ? 'הבא' : 'Next';
+    vmEl.querySelector('.vb-stop span').textContent = he ? 'לעצור' : 'Stop voice mode';
+  }
+  const vmAlive = (gen) => voiceMode && voiceMode.gen === gen;
+  async function vmSay(text) { const vm = voiceMode; if (!vm) return; vm.bot = text; vm.state = 'speaking'; vm.last = text; vmPaint(); await speak(text, null); }
+  function vmListen(opts = {}) {
+    const vm = voiceMode;
+    return new Promise((resolve) => {
+      if (!vm) return resolve(null);
+      if (vm.pending) return resolve('');
+      vm.state = opts.state || 'listening'; vmPaint();
+      if (rec && !rec.done) stopVoice(); // a mic you started by hand
+      startVoice(vm.cur || currentSessionId() || '', { done: (t) => resolve(t), silence: opts.silence || 1500, wait: opts.wait || 8000, max: opts.max || 90000,
+        onStop: () => { if (voiceMode === vm) { vm.state = 'thinking'; vmPaint(); } } }).then(() => { if (!rec) resolve(null); });
+    });
+  }
+  function vmLangFrom(t) { if (!voiceMode || !t) return; if (isHebrew(t)) voiceMode.lang = 'he'; else if (/[a-z]{2}/i.test(t)) voiceMode.lang = 'en'; }
+  const vmWorking = () => shownIds().map((id) => frames.get(id)).filter((f) => f && (f.meta.status === 'working' || f.meta.status === 'starting'));
+  const vmQueue = () => turboIds().filter((id) => voiceMode && voiceMode.skipped.get(id) !== frames.get(id).meta.since);
+  const vmHiddenWaiting = () => order.map((id) => frames.get(id)).filter((f) => f && isWaiting(f) && !isVisible(f.id)).length;
+  function vmChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)(), t = ctx.currentTime;
+      for (const [i, hz] of [[0, 660], [1, 990]]) {
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = hz; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0, t + i * 0.16); g.gain.linearRampToValueAtTime(0.18, t + i * 0.16 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.16 + 0.35);
+        o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.4);
+      }
+      setTimeout(() => ctx.close().catch(() => {}), 1200);
+    } catch {}
+  }
+  async function keepAwake() {
+    try { if (voiceMode && navigator.wakeLock && document.visibilityState === 'visible' && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch {}
+  }
+  document.addEventListener('visibilitychange', keepAwake);
+
+  function startVoiceMode() {
+    if (voiceMode) return;
+    if (!hasVoiceKey()) { toast('Voice mode needs your OpenAI key (to hear you): Settings → Voice', true); return openSettings('voice'); }
+    unlockAudio();
+    stopSpeaking();
+    voiceMode = { gen: Date.now(), state: 'speaking', lang: /^he/i.test(navigator.language || '') ? 'he' : 'en', skipped: new Map(),
+      bot: '', you: '', cur: null, pending: null, wake: null, hiddenSaid: 0, wasTurbo: turbo };
+    vmBuild(); vmPaint();
+    if (!turbo) toggleTurbo();
+    keepAwake();
+    vmRun(voiceMode.gen);
+  }
+  function stopVoiceMode(say) {
+    const vm = voiceMode; if (!vm) return;
+    voiceMode = null;
+    cancelVoice(); stopSpeaking();
+    if (vm.wake) vm.wake('stop');
+    try { wakeLock?.release(); } catch {} wakeLock = null;
+    vmPaint();
+    if (!vm.wasTurbo && turbo) toggleTurbo();
+    if (say) speak(VP[vm.lang].bye);
+  }
+  const toggleVoiceMode = () => (voiceMode ? stopVoiceMode(true) : startVoiceMode());
+  // the Talk button / ⌥Space: interrupt the voice and listen, finish listening, or wake it up when idle
+  function vmTalk() {
+    const vm = voiceMode; if (!vm) return startVoiceMode();
+    unlockAudio();
+    if (vm.state === 'listening' || vm.state === 'confirm') return stopVoice();
+    if (vm.state === 'speaking') { vm.barge = true; return stopSpeaking(); }
+    if (vm.wake) vm.wake('talk');
+  }
+  function vmNext() {
+    const vm = voiceMode; if (!vm) return;
+    vm.pending = 'next';
+    if (rec && rec.done) cancelVoice(); else stopSpeaking();
+    if (vm.wake) vm.wake('next');
+  }
+  // from renderAttention (every status change): wake an idle Voice mode when something waits
+  function vmCheck() {
+    const vm = voiceMode; if (!vm) return;
+    for (const [id, since] of vm.skipped) if (!frames.has(id) || frames.get(id).meta.since !== since) vm.skipped.delete(id);
+    if (vm.wake && (vmQueue().length || vmHiddenWaiting() > vm.hiddenSaid)) vm.wake('wake');
+    vmPaint();
+  }
+  function vmIdle() { return new Promise((resolve) => { const vm = voiceMode; if (!vm) return resolve('stop'); vm.wake = (why) => { vm.wake = null; resolve(why); }; }); }
+
+  async function vmRun(gen) {
+    let first = true;
+    while (vmAlive(gen)) {
+      const vm = voiceMode;
+      let id = vm.forced || vmQueue()[0];
+      vm.forced = null;
+      if (vm.pending === 'next') vm.pending = null;
+      const hid = vmHiddenWaiting();
+      if (!id) {
+        const w = vmWorking().length;
+        if (hid > vm.hiddenSaid) { vm.hiddenSaid = hid; await vmSay(vmT().hidden); }
+        else if (hid < vm.hiddenSaid) vm.hiddenSaid = hid;
+        if (!vmAlive(gen)) return;
+        await vmSay(first ? vmT().start(0, w) : vmT().clear(w)); first = false;
+        if (!vmAlive(gen)) return;
+        vm.cur = null; vm.you = ''; vm.state = 'idle'; vmPaint();
+        const why = await vmIdle();
+        if (!vmAlive(gen)) return;
+        if (why === 'wake') { vmChime(); await new Promise((r) => setTimeout(r, 500)); continue; }
+        if (why === 'talk') { const t = await vmListen(); if (!vmAlive(gen)) return; if (t) await vmHandle(null, t, gen); }
+        continue;
+      }
+      if (first) { first = false; await vmSay(vmT().start(vmQueue().length, vmWorking().length)); if (!vmAlive(gen)) return; }
+      const f = frames.get(id); if (!f) continue;
+      vm.cur = id; vm.you = ''; turboGo(id); vmPaint();
+      vm.state = 'thinking'; vmPaint();
+      const sp = await sessionSpeech(f);
+      if (!vmAlive(gen)) return;
+      if (vm.pending === 'next') { vm.skipped.set(id, f.meta.since); continue; }
+      if (sp.menu && (sp.menu.tabs || sp.menu.multi)) { await vmSay(`${sp.text} ${vmT().onScreen}`); vm.skipped.set(id, f.meta.since); continue; }
+      vmLangFrom(sp.text.replace(f.meta.name, ''));
+      vm.lastSession = sp.text;
+      await vmSay(sp.text);
+      if (!vmAlive(gen)) return;
+      if (vm.pending === 'next') { vm.skipped.set(id, f.meta.since); continue; }
+      await vmConverse(f, gen);
+    }
+  }
+  // listen and act until this session is answered, skipped or left
+  async function vmConverse(f, gen) {
+    const vm = voiceMode;
+    let quiet = 0;
+    for (let turn = 0; turn < 8 && vmAlive(gen); turn++) {
+      const t = await vmListen();
+      if (!vmAlive(gen)) return;
+      if (vm.pending === 'next') { vm.skipped.set(f.id, f.meta.since); return; }
+      if (t === null) { vm.skipped.set(f.id, f.meta.since); return; } // couldn't hear (error shown): don't loop on it
+      if (!t.trim()) {
+        if (++quiet >= 2) { vm.skipped.set(f.id, f.meta.since); await vmSay(vmT().moving); return; } // nobody there: leave it
+        await vmSay(vmT().notCaught); continue;
+      }
+      const r = await vmHandle(f, t, gen);
+      if (r !== 'retry') return;
+    }
+  }
+  // what you said: a command, an answer to a question, or a prompt to send. → 'next' | 'retry' | 'stop'
+  async function vmHandle(f, text, gen) {
+    const vm = voiceMode; if (!vm) return 'stop';
+    vmLangFrom(text); vm.you = text.trim(); vmPaint();
+    const c = vmCommand(text);
+    if (c) {
+      if (c.cmd === 'stop') { stopVoiceMode(true); return 'stop'; }
+      if (c.cmd === 'next') { if (f) vm.skipped.set(f.id, f.meta.since); await vmSay(vmT().skipped); return 'next'; }
+      if (c.cmd === 'repeat') { await vmSay(vm.lastSession || vm.last || ''); return 'retry'; }
+      if (c.cmd === 'working') { await vmSay(vmT().working(vmWorking().map((x) => x.meta.name))); return 'retry'; }
+      if (c.cmd === 'snooze' && f) { send({ t: 'snooze', id: f.id, ms: 3600e3 }); await vmSay(vmT().snoozed); return 'next'; }
+      if (c.cmd === 'done' && f) { markDone(f.id); vm.skipped.set(f.id, f.meta.since); await vmSay(vmT().done); return 'next'; }
+      if (c.cmd === 'goto') {
+        const want = vmNorm(c.name), list = shownIds().map((id) => frames.get(id)).filter(Boolean);
+        const hit = list.find((x) => vmNorm(x.meta.name) === want) || list.find((x) => vmNorm(x.meta.name).startsWith(want)) || list.find((x) => vmNorm(x.meta.name).includes(want) || want.includes(vmNorm(x.meta.name)));
+        if (!hit) { await vmSay(vmT().noSuch(c.name)); return 'retry'; }
+        vm.forced = hit.id; return 'next';
+      }
+    }
+    if (!f) { await vmSay(vmT().idleTalk); return 'retry'; }
+    if (f.meta.status === 'needs') {
+      const m = readMenu(f);
+      if (!m) { await vmSay(vmT().noMenu); vm.skipped.set(f.id, f.meta.since); return 'next'; }
+      const n = vmOption(text, m.opts), o = n && m.opts.find((x) => x.n === n);
+      if (!o) { await vmSay(vmT().sayNumber(m.opts.length)); return 'retry'; }
+      if (isAlways(o.label)) { await vmSay(vmT().tapOnly); return 'retry'; }
+      claimSize(f); send({ t: 'input', id: f.id, data: String(n) });
+      await vmSay(vmT().chose(n, o.label));
+      return 'next';
+    }
+    // a prompt: read it back, send it 2 s later unless you stop it
+    let msg = text.trim();
+    for (let round = 0; round < 4 && vmAlive(gen); round++) {
+      await vmSay(vmT().sending(msg));
+      if (!vmAlive(gen)) return 'stop';
+      const t2 = await vmListen({ state: 'confirm', wait: 2200, silence: 900, max: 30000 });
+      if (!vmAlive(gen)) return 'stop';
+      if (vm.pending === 'next') { vm.skipped.set(f.id, f.meta.since); return 'next'; }
+      if (t2 === null) return 'retry';
+      if (!t2.trim()) { // quiet: send it
+        claimSize(f); send({ t: 'input', id: f.id, data: msg });
+        await new Promise((r) => setTimeout(r, 150));
+        send({ t: 'input', id: f.id, data: '\r' });
+        vm.you = msg; await vmSay(vmT().sent);
+        return 'next';
+      }
+      vmLangFrom(t2);
+      if (VM_CANCEL.test(vmNorm(t2))) {
+        vm.you = ''; await vmSay(vmT().again);
+        const t3 = await vmListen();
+        if (!vmAlive(gen)) return 'stop';
+        if (!t3 || !t3.trim()) { await vmSay(vmT().cancelled); return 'retry'; }
+        if (vmCommand(t3)) return vmHandle(f, t3, gen);
+        msg = t3.trim(); vm.you = msg; continue;
+      }
+      msg = t2.trim(); vm.you = msg; // you said something else: that is the new text
+    }
+    return 'retry';
   }
 
   // ---------- touch: key bar + swipe ----------
@@ -2203,6 +2510,7 @@
       find: () => openFind(),
       talk: () => voiceKey(),
       readAloud: () => readAloud(),
+      voiceMode: () => toggleVoiceMode(),
       allSessions: () => (apDlg.open ? apDlg.close() : openAll()),
       todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
       theme: () => setTheme(arg),
@@ -3397,6 +3705,8 @@
   turboClearEl.querySelector('.tc-next').onclick = () => { const q = turboIds(); if (q.length) turboGo(q[0]); };
   turboClearEl.querySelector('[data-v=focus]').onclick = () => setView('focus');
   document.getElementById('home-turbo').onclick = toggleTurbo;
+  document.getElementById('btn-voice').onclick = () => toggleVoiceMode();
+  document.getElementById('home-voice').onclick = () => toggleVoiceMode();
 
   // ---------------- ⬆ updates ----------------
   // Mac app: electron/updater.js downloads a new release by itself and tells us; we show
@@ -3789,6 +4099,8 @@
         stBtn('Try', () => { unlockAudio(); speak(isHebrew(navigator.language || '') || /^he/i.test(navigator.language || '') ? 'שלום! כך נשמעת ההקראה.' : 'Hello! This is how reading aloud sounds.'); })));
       b.appendChild(stRow('Summaries', 'Long replies become 2–3 spoken sentences, made by the session’s own Claude (Haiku) or Codex with your account. Off: the start of the reply is read.',
         stSeg([['on', 'On'], ['off', 'Off']], sumOn() ? 'on' : 'off', (v) => localStorage.setItem('cg-voice-sum', v))));
+      b.appendChild(stRow('Voice mode', `Hands free: each waiting session is read to you and you answer by voice; the screen stays on. Commands: next, repeat, go to <name>, what's working, snooze, mark done, stop (also in Hebrew).${native ? ' ⌘⇧V' : ''}`,
+        stBtn(voiceMode ? 'Stop voice mode' : 'Start voice mode', () => { stDlg.close(); toggleVoiceMode(); }, true)));
       b.appendChild(stRow('Read aloud', isTouch ? 'A session’s ⋯ menu → Read aloud' : 'The speaker in each session’s header, or ⌥⇧Space'));
       b.appendChild(stRow('Hidden sessions', 'Never read aloud: you only hear “A hidden session needs you”.'));
     },
