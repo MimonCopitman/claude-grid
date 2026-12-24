@@ -404,6 +404,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   hub's key gets it in `hubVoice`), and the UI shows `limitNotice()` (toast + "Open OpenAI limits"; Voice mode says it
   and stops) and a Settings row until a call works again or **Try again** (`POST /api/voice-key?retry=1`, hub op `retry`).
   We never know the amount spent (a normal key can't read it). Test: a line `!quota` in the `CLAUDE_GRID_TEST_STT` file.
+- **🪟 A window keeps its own conversation (2.0.61)**: every process in a session's terminal inherits `CLAUDE_GRID_ID`, so a
+  *second* claude in there (started by a tool or script, an agent-team member…) also reported to that window, and
+  `handleHook` took its `session_id` (+ cwd): at the next restart (each app update restarts all sessions) the window
+  resumed a different conversation (a user saw "shapy bot" turn into another "sports db" conversation in Grid). Hooks now
+  send `&pid=$PPID` (= the claude that ran the hook; checked on Claude Code 2.1) and `ownHook()` counts a hook only if that
+  claude's parents reach the session's terminal (`s.pty.pid`) without passing another claude/codex/node (`ps`, cached per
+  pid). No pid / ps fails / process gone → counts, as before. `claude --resume <id>` finds a conversation from any folder,
+  and an unknown id is an error (never another conversation), so a wrong id was the only way in.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

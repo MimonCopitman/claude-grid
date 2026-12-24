@@ -93,7 +93,8 @@ if (!TOKEN) {
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'];
 const hookCmd = (ev) =>
   `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- ` +
-  `"http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/${ev}?token=$CLAUDE_GRID_TOKEN" >/dev/null 2>&1 || true`;
+  `"http://127.0.0.1:$CLAUDE_GRID_PORT/hook/$CLAUDE_GRID_ID/${ev}?token=$CLAUDE_GRID_TOKEN&pid=$PPID" >/dev/null 2>&1 || true`;
+// $PPID = the claude process that ran the hook (checked on Claude Code 2.1): see ownHook()
 const hookSettings = { hooks: {} };
 for (const ev of HOOK_EVENTS) {
   hookSettings.hooks[ev] = [{
@@ -488,6 +489,40 @@ function restartSession(id) {
   sendList();
 }
 
+// 🪟 Is this hook from the session's own Claude (2.0.61)? Every claude started *inside* a session's terminal inherits
+// its CLAUDE_GRID_ID, so a second Claude in there (one Claude starts for its own work, a helper, an agent team member)
+// reported to that window too. Its conversation id then replaced the window's, and at the next restart (every app
+// update restarts all sessions) the window resumed someone else's conversation. A hook now carries the pid of the
+// claude that ran it: it counts only if that claude's parents lead to the session's terminal without passing another
+// claude/codex/node. Unknown (old hook file, ps failed, process gone) → counts, as before. ps runs once per claude pid.
+const hookOwners = new Map(); // "<session id>:<pid>" → true / false
+const AGENT_RE = /^(claude|codex|node)$/;
+function ownHook(s, pid) {
+  if (!s || !s.pty || !s.pty.pid || !(pid > 1)) return Promise.resolve(true);
+  const k = `${s.id}:${s.pty.pid}:${pid}`;
+  if (hookOwners.has(k)) return Promise.resolve(hookOwners.get(k));
+  return new Promise((resolve) => {
+    execFile('/bin/ps', ['-A', '-o', 'pid=,ppid=,comm='], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+      if (err) return resolve(true);
+      const t = new Map();
+      for (const l of String(out).split('\n')) { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/); if (m) t.set(+m[1], { pp: +m[2], c: path.basename(m[3].trim()) }); }
+      let ok = true;
+      if (t.has(pid) && pid !== s.pty.pid) {
+        ok = false;
+        for (let cur = t.get(pid).pp, hops = 0; cur > 1 && hops < 40; hops++) {
+          if (cur === s.pty.pid) { ok = true; break; }
+          const n = t.get(cur); if (!n || AGENT_RE.test(n.c)) break; // inside another Claude (or not in this terminal at all)
+          cur = n.pp;
+        }
+      }
+      if (hookOwners.size > 500) hookOwners.clear();
+      hookOwners.set(k, ok);
+      if (!ok) console.log(`Hooks: ignored another Claude inside session ${s.id}`); // never its content
+      resolve(ok);
+    });
+  });
+}
+
 // ---------- hook events from Claude Code ----------
 function handleHook(id, ev, payload) {
   const s = sessions.get(id);
@@ -812,6 +847,7 @@ const server = http.createServer(async (req, res) => {
     if (!isLocalDirect(req) || !id || !sameSecret(url.searchParams.get('token') || '', hookToken(id))) { res.writeHead(403); return res.end(); }
     let payload = {};
     try { payload = JSON.parse((await readBody(req)) || '{}'); } catch {}
+    if (!(await ownHook(sessions.get(id), parseInt(url.searchParams.get('pid'), 10)))) return json(res, 200, {}); // another Claude inside it
     handleHook(id, ev, payload);
     return json(res, 200, {});
   }
