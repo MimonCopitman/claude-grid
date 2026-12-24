@@ -132,6 +132,7 @@
   // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
   const apDlg = document.getElementById('all-dialog');
   let canProcs = false, apData = null, apTimer = 0;
+  let voiceLimitAt = 0; // 💸 when the OpenAI key in use hit its spending limit (0 = fine); from the server's list
   let vkInfo = null, vkEdit = false; // Settings → Voice: the key's state ({set, last4}), fetched when shown
   let voiceMode = null; // 🎧 Voice mode state (2.0.58); declared early: status changes look at it
   let kindsMap = {}; // which agents each machine can start: { local: ['claude','codex'], <machine>: [...] } (2.0.56)
@@ -241,7 +242,7 @@
         if ('canProcs' in m) canProcs = !!m.canProcs;
         if (m.kinds) kindsMap = m.kinds;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
-        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); if (document.body.classList.contains('has-voice') !== !!m.voice) { document.body.classList.toggle('has-voice', !!m.voice); vkInfo = null; if (stOpen('voice')) renderSettings(); } }
+        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); if ((m.voiceLimit || 0) !== voiceLimitAt) { const was = voiceLimitAt; voiceLimitAt = m.voiceLimit || 0; vkInfo = null; if (stOpen('voice')) renderSettings(); if (voiceLimitAt && !was) limitNotice(); } if (document.body.classList.contains('has-voice') !== !!m.voice) { document.body.classList.toggle('has-voice', !!m.voice); vkInfo = null; if (stOpen('voice')) renderSettings(); } }
         syncList(m.sessions);
         if (isHub) { setupPush(); if (!hubUpdTimer) pollHubUpdate(); }
         if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => openSession(id), 50); } }
@@ -1912,7 +1913,7 @@
     try {
       const res = await fetch(withToken('/api/voice'), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || typeof j.text !== 'string') throw new Error(j.error || `HTTP ${res.status}`);
+      if (!res.ok || typeof j.text !== 'string') throw Object.assign(new Error(j.error || `HTTP ${res.status}`), { limit: !!j.limit });
       if (r.done) return r.done(j.text);
       if (!j.text) return toast('No speech was recognised. Try again a bit closer to the mic.', true);
       const f = frames.get(r.id) || frames.get(currentSessionId());
@@ -1921,7 +1922,7 @@
       f.term.paste(j.text);
       toast('Check the text, then press ↩');
       focusFrame(f.id);
-    } catch (e) { toast(`Voice: ${e.message}`, true); if (r.done) r.done(null); }
+    } catch (e) { if (e.limit) limitNotice(); else toast(`Voice: ${e.message}`, true); if (r.done) r.done(null); }
   }
   // stop recording and throw it away (Voice mode turned off / "Next" while listening): nothing is sent
   function cancelVoice() {
@@ -1985,7 +1986,7 @@
       speaking = mine; paintSpeaking();
       if (ttsMode() !== 'openai') return deviceSay(text, lang, mine);
       fetch(withToken('/api/speak'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang }) })
-        .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`); return r.blob(); })
+        .then(async (r) => { if (!r.ok) { const j = await r.json().catch(() => ({})); if (j.limit) limitNotice(); throw new Error(j.error || `HTTP ${r.status}`); } return r.blob(); })
         .then((b) => {
           if (speaking !== mine) return;
           if (!player) player = new Audio();
@@ -2068,7 +2069,7 @@
       notCaught: "I didn't catch that. Say it again, or say next.", tapOnly: 'That one is tap only. Choose it on screen, or say another number.',
       sayNumber: (n) => `Say a number from 1 to ${n}.`, chose: (n, l) => `${n}: ${l}.`,
       onScreen: 'This one has several questions: answer it on screen.', noMenu: 'Answer this one on screen.',
-      skipped: 'Skipped.', snoozed: 'Snoozed for an hour.', done: 'Marked as done.', bye: 'Voice mode off.',
+      skipped: 'Skipped.', snoozed: 'Snoozed for an hour.', done: 'Marked as done.', bye: 'Voice mode off.', limit: 'Your OpenAI spending limit is reached. Voice mode is off.',
       working: (n) => (n.length ? `Working: ${n.join(', ')}.` : 'Nothing is working right now.'), noSuch: (n) => `I couldn't find a session called ${n}.`,
       idleTalk: 'Nothing is waiting. Say "go to" and a name, or "what\'s working".', moving: 'Moving on.',
     },
@@ -2079,7 +2080,7 @@
       notCaught: 'לא נשמע כלום. אפשר לומר שוב, או "הבא".', tapOnly: 'את האפשרות הזאת בוחרים רק בנגיעה. אפשר לבחור מספר אחר.',
       sayNumber: (n) => `מספר בין 1 ל-${n}, בבקשה.`, chose: (n, l) => `${n}: ${l}.`,
       onScreen: 'יש כאן כמה שאלות: עונים על המסך.', noMenu: 'על זה עונים על המסך.',
-      skipped: 'דילגנו.', snoozed: 'נודניק לשעה.', done: 'סומן כבוצע.', bye: 'המצב הקולי כבוי.',
+      skipped: 'דילגנו.', snoozed: 'נודניק לשעה.', done: 'סומן כבוצע.', bye: 'המצב הקולי כבוי.', limit: 'הגיעה מגבלת ההוצאה ב-OpenAI. המצב הקולי כבוי.',
       working: (n) => (n.length ? `בעבודה: ${n.join(', ')}.` : 'כרגע אין שום דבר בעבודה.'), noSuch: (n) => `אין סשן בשם ${n}.`,
       idleTalk: 'אין שום דבר שמחכה. אפשר לומר "לעבור ל" ושם, או "מה בעבודה".', moving: 'ממשיכים.',
     },
@@ -2211,6 +2212,15 @@
     vmPaint();
     if (!vm.wasTurbo && turbo) toggleTurbo();
     if (say) speak(VP[vm.lang].bye);
+  }
+  // 💸 the OpenAI key hit its spending limit: say so once, plainly, with the way out (never a guess at the amount)
+  let limitShown = 0;
+  function limitNotice() {
+    if (Date.now() - limitShown < 60000) return; limitShown = Date.now();
+    toast('OpenAI spending limit reached: voice is paused until you raise the limit (or the month starts again).', true,
+      { label: 'Open OpenAI limits', run: () => openLink('https://platform.openai.com/settings/organization/limits') });
+    const vm = voiceMode;
+    if (vm) { stopVoiceMode(false); speak(VP[vm.lang].limit); }
   }
   const toggleVoiceMode = () => (voiceMode ? stopVoiceMode(true) : startVoiceMode());
   // the Talk button / ⌥Space: interrupt the voice and listen, finish listening, or wake it up when idle
@@ -4107,6 +4117,18 @@
         b.appendChild(stRow('OpenAI key', sub));
         b.appendChild(keyBox());
       }
+      // 💸 spending limit: shown until a call works again (or "Try again"); OpenAI itself knows the amount, we don't
+      if (voiceLimitAt && vi.set) {
+        const sub = el('span', 'st-warn', `Reached ${new Date(voiceLimitAt > 1 ? voiceLimitAt : Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Voice is paused${shared ? ' on the hub and every Mac' : ''}. Raise the limit on OpenAI (or wait for next month), then press Try again.`);
+        b.appendChild(stRow('Spending limit reached', sub,
+          stBtn('Open OpenAI limits', () => openLink('https://platform.openai.com/settings/organization/limits'), true),
+          stBtn('Try again', async () => {
+            const r = await fetch(withToken('/api/voice-key?retry=1'), { method: 'POST' }).catch(() => null);
+            if (r && r.ok) { vkInfo = await r.json(); voiceLimitAt = 0; toast('OK: the next try will tell'); } else toast('Could not reach the server', true);
+            renderSettings();
+          })));
+      } else if (vi.set) b.appendChild(stRow('Spending limit', 'Set a monthly budget for this key on OpenAI. When it runs out, Claude Grid tells you here and pauses voice.',
+        stBtn('Open OpenAI limits', () => openLink('https://platform.openai.com/settings/organization/limits'))));
       b.appendChild(stRow('Voice typing', hasVoiceKey()
         ? (isTouch ? 'The microphone on the key bar: tap, talk, tap again. The text is typed into the prompt, not sent.' : 'The microphone in each session’s header, or ⌥Space: talk, then again. The text is typed into the prompt, not sent.')
         : 'Needs the OpenAI key above'));

@@ -278,7 +278,9 @@ Set it up in **Settings → Voice**:
   characters). **With a hub, you add it once**: it's kept only on the hub, and the hub and every Mac connected to it use
   it (a Mac's voice goes to the hub over its own signed-in link; the key is never copied to the Macs). Pasting it on a
   connected Mac saves it on the hub. Without a hub it's kept on that Mac. **Remove** deletes it (on the hub: for all).
-  Speech-to-text costs about $0.006 per minute of talking.
+  Speech-to-text costs about $0.006 per minute of talking. **Set a monthly budget** on OpenAI (platform.openai.com →
+  Settings → Limits). When it runs out, Claude Grid tells you (a red note, a "Spending limit reached" row in Settings →
+  Voice, and Voice mode says so and stops) until you raise it or the month starts again; then press **Try again**.
 - **Reading voice**: **Device voice** (the default: free, nothing leaves the device) or **OpenAI voice** (more natural;
   the text it reads goes to OpenAI).
 - **Summaries**: long replies are summarized by the session's own Claude (Haiku) or Codex with your own account, on the

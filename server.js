@@ -246,7 +246,7 @@ let hubGreetHook = null;
 let hubRouteHook = null; // in hub mode: sends messages for other machines' sessions to them
 const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
-const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), version: APP_VERSION,
+const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), voiceLimit: voiceLimitNow(), version: APP_VERSION,
   canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
   // which agents each machine can start ('local' = this one); a Mac older than 2.0.56 sends none: Claude only
   kinds: { local: KINDS(), ...(HUB ? Object.fromEntries([...agents.values()].map((a) => [a.key, a.kinds || ['claude']])) : {}) },
@@ -618,6 +618,8 @@ const ownVoiceKey = () => !!(voiceConfig() || {}).key;
 let hubVoice = null; // Mac: what its hub said ({ on, last4 }); null = no link, or a hub older than 2.0.59
 const viaHub = () => !HUB && !ownVoiceKey() && !!hubVoice && hubVoice.on && !!hubLink && hubLink.readyState === 1;
 const voiceOn = () => ownVoiceKey() || viaHub();
+// 💸 is the key in use at its OpenAI spending limit? (this machine's own key, or the hub's for a Mac using it)
+const voiceLimitNow = () => { const c = voiceConfig() || {}; return c.key ? (c.limitAt || 0) : viaHub() && hubVoice.limit ? (hubVoice.limitAt || 1) : 0; };
 const pendingVoice = new Map();
 function hubVoiceReq(op, extra = {}, timeout = 95000) {
   return new Promise((resolve) => {
@@ -642,30 +644,44 @@ function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
       headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length } }, (res) => {
       let data = ''; res.setEncoding('utf8');
       res.on('data', (c) => { data += c; });
-      res.on('end', () => { let j = {}; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, text: j.text, error: j.error && j.error.message }); });
+      res.on('end', () => { let j = {}; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, text: j.text, error: j.error && j.error.message, code: j.error && (j.error.code || j.error.type) }); });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', (e) => resolve({ status: 0, error: e.message }));
     req.end(body);
   });
 }
+// 💸 OpenAI spending limit (2.0.60). A key with a budget (the user set $5) answers 429 "insufficient_quota" once it is
+// used up; plain 429 rate limits are different and pass by themselves. We remember the time it happened (in voice.json,
+// next to the key; never the amount spent: a normal key can't read that) so every device shows it until it works again.
+const LIMIT_MSG = 'Your OpenAI spending limit is reached, so voice is paused. Raise it at platform.openai.com → Settings → Limits (or wait for next month).';
+const isQuota = (status, code, msg) => status === 429 && /insufficient_quota|billing|quota/i.test(`${code || ''} ${msg || ''}`);
+function voiceLimit(hit) {
+  const cfg = voiceConfig(); if (!cfg || !cfg.key) return;
+  const was = !!cfg.limitAt;
+  if (hit && !was) { saveJSON(VOICE_FILE, { ...cfg, limitAt: Date.now() }); console.log('Voice: OpenAI spending limit reached'); voiceChanged(); }
+  if (!hit && was) { const { limitAt, ...rest } = cfg; saveJSON(VOICE_FILE, rest); console.log('Voice: OpenAI works again'); voiceChanged(); }
+}
 async function transcribe(audio, type) {
   // tests only: CLAUDE_GRID_TEST_STT = a file of lines, each recording "hears" the next one (no OpenAI)
   if (process.env.CLAUDE_GRID_TEST_STT) {
     const f = process.env.CLAUDE_GRID_TEST_STT, lines = fs.readFileSync(f, 'utf8').split('\n');
     const text = lines.shift() || ''; fs.writeFileSync(f, lines.join('\n'));
+    if (text.trim() === '!quota') { voiceLimit(true); return { status: 402, error: LIMIT_MSG, limit: true }; } // as OpenAI at the limit
+    voiceLimit(false);
     return { status: 200, text: text.trim() };
   }
   const cfg = voiceConfig();
   if ((!cfg || !cfg.key) && viaHub()) {
     const r = await hubVoiceReq('stt', { type, data: audio.toString('base64') });
-    return r.status === 200 ? { status: 200, text: String(r.text || '').trim() } : { status: r.status === 503 || r.status === 504 ? 503 : 502, error: r.error || 'The hub could not turn it into text' };
+    return r.status === 200 ? { status: 200, text: String(r.text || '').trim() } : { status: r.limit ? 402 : r.status === 503 || r.status === 504 ? 503 : 502, error: r.error || 'The hub could not turn it into text', limit: !!r.limit };
   }
   if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up yet: add your OpenAI key in Settings → Voice' };
   let r = await openaiTranscribe(cfg, audio, type);
   // the language hint (he, en) is optional: if OpenAI refuses it, let the model detect the language
   if (r.status === 400 && /language/i.test(r.error || '')) r = await openaiTranscribe(cfg, audio, type, { languages: false });
-  if (r.status === 200 && typeof r.text === 'string') return { status: 200, text: r.text.trim() };
+  if (r.status === 200 && typeof r.text === 'string') { voiceLimit(false); return { status: 200, text: r.text.trim() }; }
+  if (isQuota(r.status, r.code, r.error)) { voiceLimit(true); return { status: 402, error: LIMIT_MSG, limit: true }; }
   const why = r.status === 401 ? 'The OpenAI key was refused. Add it again in Settings → Voice.'
     : r.status === 429 ? 'OpenAI says the quota is used up or too many requests. Check your OpenAI billing.'
     : r.status === 0 ? `Could not reach OpenAI (${r.error})` : `OpenAI error ${r.status}: ${r.error || 'unknown'}`;
@@ -692,7 +708,7 @@ async function setVoiceKey(key) {
   return { ok: true, last4: key.slice(-4) };
 }
 function removeVoiceKey() { try { fs.unlinkSync(VOICE_FILE); } catch {} voiceChanged(); }
-const voiceInfo = () => { const k = (voiceConfig() || {}).key; return { on: !!k, last4: k ? k.slice(-4) : '' }; };
+const voiceInfo = () => { const c = voiceConfig() || {}, k = c.key; return { on: !!k, last4: k ? k.slice(-4) : '', limit: !!(k && c.limitAt), limitAt: k && c.limitAt || 0 }; };
 // the hub tells every Mac whether it has a key (and its last 4 characters, nothing more)
 function voiceChanged() {
   sendList();
@@ -706,7 +722,7 @@ async function handleVoiceReq(a, m) {
     const audio = Buffer.from(String(m.data || ''), 'base64');
     if (!audio.length || audio.length > 24 * 1024 * 1024) return reply({ status: 400, error: 'Recording missing or too long' });
     const r = await transcribe(audio, String(m.type || '').slice(0, 60));
-    return reply(r.status === 200 ? { status: 200, text: r.text } : { status: r.status, error: r.error });
+    return reply(r.status === 200 ? { status: 200, text: r.text } : { status: r.status, error: r.error, limit: !!r.limit });
   }
   if (m.op === 'tts') {
     const cfg = voiceConfig();
@@ -714,8 +730,11 @@ async function handleVoiceReq(a, m) {
     const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
     if (!text) return reply({ status: 400, error: 'Nothing to say' });
     const r = await speakOpenAI(cfg, text, m.lang === 'he' ? 'he' : 'en');
+    if (isQuota(r.status, r.code)) { voiceLimit(true); return reply({ status: 402, error: LIMIT_MSG, limit: true }); }
+    if (r.status === 200) voiceLimit(false);
     return reply(r.status === 200 && r.audio && r.audio.length ? { status: 200, audio: r.audio.toString('base64') } : { status: 502, error: r.status === 401 ? 'OpenAI refused the key' : 'OpenAI could not make the voice' });
   }
+  if (m.op === 'retry') { voiceLimit(false); return reply({ status: 200, ...voiceInfo() }); }
   if (m.op === 'key') {
     if (m.remove) removeVoiceKey();
     else { const r = await setVoiceKey(m.key); if (r.error) return reply({ status: 400, error: r.error }); }
@@ -731,7 +750,11 @@ function speakOpenAI(cfg, text, lang) {
     const req = https.request('https://api.openai.com/v1/audio/speech', { method: 'POST', timeout: 60000,
       headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       const chunks = []; res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, audio: Buffer.concat(chunks) }));
+      res.on('end', () => {
+        const audio = Buffer.concat(chunks); let code = '';
+        if (res.statusCode !== 200) { try { const e = JSON.parse(audio.toString()).error || {}; code = `${e.code || e.type || ''} ${e.message || ''}`; } catch {} }
+        resolve({ status: res.statusCode, audio, code });
+      });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', () => resolve({ status: 0 }));
@@ -941,15 +964,22 @@ const server = http.createServer(async (req, res) => {
     if (!audio) return json(res, 413, { error: 'Recording is too long' });
     if (!audio.length) return json(res, 400, { error: 'Nothing was recorded' });
     const r = await transcribe(audio, String(req.headers['content-type'] || '').split(';')[0]);
-    return json(res, r.status, r.status === 200 ? { text: r.text } : { error: r.error });
+    return json(res, r.status, r.status === 200 ? { text: r.text } : { error: r.error, limit: !!r.limit });
   }
   if (url.pathname === '/api/voice-key') {
     if (!authed) return json(res, 403, {});
     // where the key is: 'here' (this machine), 'hub' (a Mac using its hub's key), or nowhere
     const linked = !HUB && !!hubVoice && !!hubLink && hubLink.readyState === 1;
     const info = () => { const own = voiceInfo(); return { set: own.on || (linked && hubVoice.on), last4: own.on ? own.last4 : linked && hubVoice.on ? hubVoice.last4 : '',
-      where: own.on ? 'here' : linked && hubVoice.on ? 'hub' : '', linked, hubSet: linked && hubVoice.on, hubLast4: linked && hubVoice.on ? hubVoice.last4 : '' }; };
+      where: own.on ? 'here' : linked && hubVoice.on ? 'hub' : '', linked, hubSet: linked && hubVoice.on, hubLast4: linked && hubVoice.on ? hubVoice.last4 : '',
+      limitAt: own.on ? own.limitAt : linked && hubVoice.on && hubVoice.limit ? (hubVoice.limitAt || 1) : 0 }; };
     if (req.method === 'GET') return json(res, 200, info());
+    if (req.method === 'POST' && url.searchParams.get('retry') === '1') { // 💸 "I raised the limit": clear the note; the next try tells
+      if (!sameOrigin()) return json(res, 403, {});
+      if (ownVoiceKey() || !linked) voiceLimit(false);
+      else { const r = await hubVoiceReq('retry', {}, 30000); if (r.status === 200) hubVoice = { ...hubVoice, limit: false, limitAt: 0 }; sendList(); }
+      return json(res, 200, info());
+    }
     if (!sameOrigin()) return json(res, 403, {});
     if (req.method === 'DELETE') {
       if (ownVoiceKey() || !linked) { removeVoiceKey(); return json(res, 200, info()); }
@@ -987,13 +1017,15 @@ const server = http.createServer(async (req, res) => {
     if (!text) return json(res, 400, { error: 'Nothing to say' });
     if ((!cfg || !cfg.key) && viaHub()) {
       const h = await hubVoiceReq('tts', { text, lang: body.lang === 'he' ? 'he' : 'en' }, 70000);
-      if (h.status !== 200 || !h.audio) return json(res, 502, { error: h.error || 'The hub could not make the voice' });
+      if (h.status !== 200 || !h.audio) return json(res, h.limit ? 402 : 502, { error: h.error || 'The hub could not make the voice', limit: !!h.limit });
       const audio = Buffer.from(h.audio, 'base64');
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
       return res.end(audio);
     }
     if (!cfg || !cfg.key) return json(res, 404, { error: 'No OpenAI key: add it in Settings → Voice' });
     const r = await speakOpenAI(cfg, text, body.lang === 'he' ? 'he' : 'en');
+    if (isQuota(r.status, r.code)) { voiceLimit(true); return json(res, 402, { error: LIMIT_MSG, limit: true }); }
+    if (r.status === 200) voiceLimit(false);
     if (r.status !== 200 || !r.audio || !r.audio.length) { console.error(`Voice: speech failed (HTTP ${r.status})`); return json(res, 502, { error: r.status === 401 ? 'OpenAI refused the key' : r.status === 429 ? 'OpenAI quota used up or too many requests' : 'OpenAI could not make the voice' }); }
     res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': r.audio.length, 'Cache-Control': 'no-store' });
     return res.end(r.audio);
@@ -1773,7 +1805,7 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
-      case 'hubVoice': if (ws.isHubLink && ws === hubLink) { hubVoice = { on: !!m.on, last4: String(m.last4 || '').slice(-4) }; sendList(); } break;
+      case 'hubVoice': if (ws.isHubLink && ws === hubLink) { hubVoice = { on: !!m.on, last4: String(m.last4 || '').slice(-4), limit: !!m.limit, limitAt: Number(m.limitAt) || 0 }; sendList(); } break;
       case 'voiceRes': if (ws.isHubLink) { const done = pendingVoice.get(m.rid); if (done) { pendingVoice.delete(m.rid); done(m); } } break;
       case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break;
       // ⏻ All sessions: memory per session + Claude Code running outside Claude Grid (this machine's own windows only)

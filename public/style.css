@@ -1161,3 +1161,5 @@ body.phone #vbar .vb-bot, body.phone #vbar .vb-you { font-size: 20px; max-height
 body.phone #vbar .vb-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 body.phone #vbar .vb-btns .vb-talk { grid-column: 1 / -1; height: 72px; font-size: 20px; border-radius: 36px; }
 body.phone #vbar .vb-btns button:not(.vb-talk) { height: 48px; }
+/* 💸 OpenAI spending limit reached (2.0.60) */
+.st-warn { color: var(--needs-text); }

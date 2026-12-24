@@ -399,6 +399,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `hubVoiceReq()`; only while connected). Settings on a connected Mac saves/removes the key **on the hub**; a Mac's own
   key from 2.0.57 is offered "Move to the hub" / "Use the hub's key". Never send the key to a Mac. **Hebrew is gender-
   neutral** (the user asked): no masculine/feminine "you" in `VP.he`/labels; commands accept every form (עצור/עצרי/לעצור).
+- **💸 Spending limit (2.0.60)**: OpenAI answers a used-up budget with 429 `insufficient_quota` (`isQuota`; plain rate
+  limits are not it). Then `voiceLimit(true)` saves `limitAt` in voice.json, `list` carries `voiceLimit` (a Mac using the
+  hub's key gets it in `hubVoice`), and the UI shows `limitNotice()` (toast + "Open OpenAI limits"; Voice mode says it
+  and stops) and a Settings row until a call works again or **Try again** (`POST /api/voice-key?retry=1`, hub op `retry`).
+  We never know the amount spent (a normal key can't read it). Test: a line `!quota` in the `CLAUDE_GRID_TEST_STT` file.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
