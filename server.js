@@ -612,7 +612,22 @@ function readBuffer(req, limit) { // binary body; null if larger than limit
 // 🔊 With the same key, the app may also ask for OpenAI's voice to read text aloud (/api/speak, a per-device
 // choice in Settings → Voice; the default is the device's own voice, which sends nothing anywhere).
 const voiceConfig = () => loadJSON(VOICE_FILE, null);
-const voiceOn = () => !!(voiceConfig() || {}).key;
+const ownVoiceKey = () => !!(voiceConfig() || {}).key;
+// 🔑 one key for everything (2.0.59): on a Mac connected to a hub that has the key, voice goes through the hub over
+// the Mac's link (signed in with its pairing token, TLS to the hub). The key is never copied to the Mac.
+let hubVoice = null; // Mac: what its hub said ({ on, last4 }); null = no link, or a hub older than 2.0.59
+const viaHub = () => !HUB && !ownVoiceKey() && !!hubVoice && hubVoice.on && !!hubLink && hubLink.readyState === 1;
+const voiceOn = () => ownVoiceKey() || viaHub();
+const pendingVoice = new Map();
+function hubVoiceReq(op, extra = {}, timeout = 95000) {
+  return new Promise((resolve) => {
+    if (!hubLink || hubLink.readyState !== 1) return resolve({ status: 503, error: 'Not connected to the hub' });
+    const rid = crypto.randomBytes(6).toString('hex');
+    pendingVoice.set(rid, resolve);
+    hubLink.send(JSON.stringify({ ...extra, t: 'voiceReq', rid, op }));
+    setTimeout(() => { if (pendingVoice.delete(rid)) resolve({ status: 504, error: 'The hub did not answer in time' }); }, timeout);
+  });
+}
 const VOICE_HINT = 'Claude Code, terminal, git, GitHub, npm, Node.js, TypeScript, JavaScript, Python, React, API, JSON, commit, push, pull request, deploy, server, hub, iPad.';
 function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
   return new Promise((resolve) => {
@@ -642,6 +657,10 @@ async function transcribe(audio, type) {
     return { status: 200, text: text.trim() };
   }
   const cfg = voiceConfig();
+  if ((!cfg || !cfg.key) && viaHub()) {
+    const r = await hubVoiceReq('stt', { type, data: audio.toString('base64') });
+    return r.status === 200 ? { status: 200, text: String(r.text || '').trim() } : { status: r.status === 503 || r.status === 504 ? 503 : 502, error: r.error || 'The hub could not turn it into text' };
+  }
   if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up yet: add your OpenAI key in Settings → Voice' };
   let r = await openaiTranscribe(cfg, audio, type);
   // the language hint (he, en) is optional: if OpenAI refuses it, let the model detect the language
@@ -661,6 +680,48 @@ function checkOpenAIKey(key) {
     https.get('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, timeout: 15000 }, (r) => { r.resume(); resolve(r.statusCode); })
       .on('timeout', function () { this.destroy(); }).on('error', () => resolve(0));
   });
+}
+async function setVoiceKey(key) {
+  key = String(key || '').trim();
+  if (!KEY_RE.test(key)) return { error: 'That does not look like an OpenAI API key (it starts with "sk-")' };
+  const st = await checkOpenAIKey(key);
+  if (st !== 200) return { error: st === 401 ? 'OpenAI refused this key' : st === 0 ? 'Could not reach OpenAI to check the key' : `OpenAI answered ${st} when checking the key` };
+  saveVoiceKey(key);
+  console.log('Voice: OpenAI key saved'); // never the key itself
+  voiceChanged();
+  return { ok: true, last4: key.slice(-4) };
+}
+function removeVoiceKey() { try { fs.unlinkSync(VOICE_FILE); } catch {} voiceChanged(); }
+const voiceInfo = () => { const k = (voiceConfig() || {}).key; return { on: !!k, last4: k ? k.slice(-4) : '' }; };
+// the hub tells every Mac whether it has a key (and its last 4 characters, nothing more)
+function voiceChanged() {
+  sendList();
+  if (HUB) for (const a of agents.values()) if (a.online && a.ws && a.ws.readyState === 1) a.ws.send(JSON.stringify({ t: 'hubVoice', ...voiceInfo() }));
+}
+// hub: a Mac asks for voice with the hub's key. Only over that Mac's own link; nothing is stored or logged.
+async function handleVoiceReq(a, m) {
+  const reply = (o) => { if (a.ws && a.ws.readyState === 1) a.ws.send(JSON.stringify({ t: 'voiceRes', rid: m.rid, ...o })); };
+  if (!HUB || typeof m.rid !== 'string') return;
+  if (m.op === 'stt') {
+    const audio = Buffer.from(String(m.data || ''), 'base64');
+    if (!audio.length || audio.length > 24 * 1024 * 1024) return reply({ status: 400, error: 'Recording missing or too long' });
+    const r = await transcribe(audio, String(m.type || '').slice(0, 60));
+    return reply(r.status === 200 ? { status: 200, text: r.text } : { status: r.status, error: r.error });
+  }
+  if (m.op === 'tts') {
+    const cfg = voiceConfig();
+    if (!cfg || !cfg.key) return reply({ status: 404, error: 'No OpenAI key on the hub' });
+    const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
+    if (!text) return reply({ status: 400, error: 'Nothing to say' });
+    const r = await speakOpenAI(cfg, text, m.lang === 'he' ? 'he' : 'en');
+    return reply(r.status === 200 && r.audio && r.audio.length ? { status: 200, audio: r.audio.toString('base64') } : { status: 502, error: r.status === 401 ? 'OpenAI refused the key' : 'OpenAI could not make the voice' });
+  }
+  if (m.op === 'key') {
+    if (m.remove) removeVoiceKey();
+    else { const r = await setVoiceKey(m.key); if (r.error) return reply({ status: 400, error: r.error }); }
+    return reply({ status: 200, ...voiceInfo() });
+  }
+  reply({ status: 400, error: 'unknown' });
 }
 function saveVoiceKey(key) { saveJSON(VOICE_FILE, { ...(voiceConfig() || {}), provider: 'openai', model: (voiceConfig() || {}).model || 'gpt-transcribe', languages: ['he', 'en'], key }); }
 function speakOpenAI(cfg, text, lang) {
@@ -884,30 +945,54 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/voice-key') {
     if (!authed) return json(res, 403, {});
-    const cfg = voiceConfig() || {};
-    if (req.method === 'GET') return json(res, 200, { set: !!cfg.key, last4: cfg.key ? cfg.key.slice(-4) : '' });
+    // where the key is: 'here' (this machine), 'hub' (a Mac using its hub's key), or nowhere
+    const linked = !HUB && !!hubVoice && !!hubLink && hubLink.readyState === 1;
+    const info = () => { const own = voiceInfo(); return { set: own.on || (linked && hubVoice.on), last4: own.on ? own.last4 : linked && hubVoice.on ? hubVoice.last4 : '',
+      where: own.on ? 'here' : linked && hubVoice.on ? 'hub' : '', linked, hubSet: linked && hubVoice.on, hubLast4: linked && hubVoice.on ? hubVoice.last4 : '' }; };
+    if (req.method === 'GET') return json(res, 200, info());
     if (!sameOrigin()) return json(res, 403, {});
-    if (req.method === 'DELETE') { try { fs.unlinkSync(VOICE_FILE); } catch {} sendList(); return json(res, 200, { ok: true }); }
+    if (req.method === 'DELETE') {
+      if (ownVoiceKey() || !linked) { removeVoiceKey(); return json(res, 200, info()); }
+      const r = await hubVoiceReq('key', { remove: true }, 30000);
+      if (r.status !== 200) return json(res, 502, { error: r.error || 'The hub did not remove the key' });
+      hubVoice = { on: false, last4: '' }; sendList();
+      return json(res, 200, info());
+    }
     if (req.method !== 'POST') return json(res, 405, {});
     let body = {}; try { body = JSON.parse(await readBody(req, 2000)); } catch {}
-    const key = String(body.key || '').trim();
-    if (!KEY_RE.test(key)) return json(res, 400, { error: 'That does not look like an OpenAI API key (it starts with "sk-")' });
-    const st = await checkOpenAIKey(key);
-    if (st !== 200) return json(res, 400, { error: st === 401 ? 'OpenAI refused this key' : st === 0 ? 'Could not reach OpenAI to check the key' : `OpenAI answered ${st} when checking the key` });
-    saveVoiceKey(key);
-    console.log('Voice: OpenAI key saved'); // never the key itself
-    sendList();
-    return json(res, 200, { ok: true, last4: key.slice(-4) });
+    if (linked && body.move && ownVoiceKey()) { // this Mac's own key (from 2.0.57) → the hub, then removed here
+      const r = await hubVoiceReq('key', { key: voiceConfig().key }, 30000);
+      if (r.status !== 200) return json(res, 400, { error: r.error || 'The hub did not save the key' });
+      hubVoice = { on: !!r.on, last4: String(r.last4 || '') }; removeVoiceKey();
+      return json(res, 200, { ok: true, ...info() });
+    }
+    if (linked) { // a connected Mac: the key goes to the hub (one copy, shared), and this Mac keeps none
+      if (!KEY_RE.test(String(body.key || '').trim())) return json(res, 400, { error: 'That does not look like an OpenAI API key (it starts with "sk-")' });
+      const r = await hubVoiceReq('key', { key: String(body.key).trim() }, 30000);
+      if (r.status !== 200) return json(res, 400, { error: r.error || 'The hub did not save the key' });
+      hubVoice = { on: !!r.on, last4: String(r.last4 || '') };
+      if (ownVoiceKey()) removeVoiceKey(); else sendList();
+      return json(res, 200, { ok: true, ...info() });
+    }
+    const r = await setVoiceKey(body.key);
+    return json(res, r.error ? 400 : 200, r.error ? r : { ok: true, ...info() });
   }
   if (url.pathname === '/api/speak') { // 🔊 optional OpenAI voice (the device's own voice is the default)
     if (!authed) return json(res, 403, {});
     if (req.method !== 'POST') return json(res, 405, {});
     if (!sameOrigin()) return json(res, 403, {});
     const cfg = voiceConfig();
-    if (!cfg || !cfg.key) return json(res, 404, { error: 'No OpenAI key: add it in Settings → Voice' });
     let body = {}; try { body = JSON.parse(await readBody(req, 20000)); } catch {}
     const text = String(body.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
     if (!text) return json(res, 400, { error: 'Nothing to say' });
+    if ((!cfg || !cfg.key) && viaHub()) {
+      const h = await hubVoiceReq('tts', { text, lang: body.lang === 'he' ? 'he' : 'en' }, 70000);
+      if (h.status !== 200 || !h.audio) return json(res, 502, { error: h.error || 'The hub could not make the voice' });
+      const audio = Buffer.from(h.audio, 'base64');
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
+      return res.end(audio);
+    }
+    if (!cfg || !cfg.key) return json(res, 404, { error: 'No OpenAI key: add it in Settings → Voice' });
     const r = await speakOpenAI(cfg, text, body.lang === 'he' ? 'he' : 'en');
     if (r.status !== 200 || !r.audio || !r.audio.length) { console.error(`Voice: speech failed (HTTP ${r.status})`); return json(res, 502, { error: r.status === 401 ? 'OpenAI refused the key' : r.status === 429 ? 'OpenAI quota used up or too many requests' : 'OpenAI could not make the voice' }); }
     res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': r.audio.length, 'Cache-Control': 'no-store' });
@@ -1351,6 +1436,7 @@ function onAgentMessage(a, m) {
       for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1 && (m.t === 'cbState' || v.bufferedAmount < 1.5e6)) v.send(str);
       break;
     }
+    case 'voiceReq': handleVoiceReq(a, m); break; // 🔑 a Mac uses the hub's OpenAI key (2.0.59)
     case 'rpcResult': { const done = pendingRpc.get(m.rid); if (done) { pendingRpc.delete(m.rid); done(m.result); } break; }
     case 'todos': { // ☑ that Mac's whole list, sent after every change there
       const e = hubTodos[a.key] || (hubTodos[a.key] = { list: [], pending: [], q: 0 });
@@ -1501,6 +1587,7 @@ function attachAgent(ws, rec, nameHint, version = '') {
     for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1) v.send(JSON.stringify({ t: 'cbState', offline: true, machine: a.name }));
   });
   sendList();
+  ws.send(JSON.stringify({ t: 'hubVoice', ...voiceInfo() })); // 🔑 does the hub have a voice key (last 4 only)
   // ☑ todo changes made here while that Mac was away (or not confirmed by it yet)
   for (const op of (hubTodos[a.key] || { pending: [] }).pending) ws.send(JSON.stringify({ t: 'todo', ...op }));
   sendTodos();
@@ -1609,6 +1696,7 @@ function connectHub() {
   ws.on('close', () => {
     clients.delete(ws);
     if (hubLink !== ws) return;
+    if (hubVoice) { hubVoice = null; sendList(); } // 🔑 the hub's key is usable only while connected
     if (cbHubWatching) { cbHubWatching = false; cbWatchChanged(); } // the hub asks again after reconnecting
     if (hubState.state === 'connected' || hubState.state === 'connecting') hubState = { state: 'disconnected', url: cfg.url };
     broadcastHubState();
@@ -1685,6 +1773,8 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
+      case 'hubVoice': if (ws.isHubLink && ws === hubLink) { hubVoice = { on: !!m.on, last4: String(m.last4 || '').slice(-4) }; sendList(); } break;
+      case 'voiceRes': if (ws.isHubLink) { const done = pendingVoice.get(m.rid); if (done) { pendingVoice.delete(m.rid); done(m); } } break;
       case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break;
       // ⏻ All sessions: memory per session + Claude Code running outside Claude Grid (this machine's own windows only)
       case 'procs': if (!ws.isHubLink && CAN_PROCS) sendProcs(ws); break;

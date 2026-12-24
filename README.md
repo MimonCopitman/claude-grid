@@ -274,8 +274,10 @@ On the iPhone the whole screen becomes the voice screen, with one big **Talk** b
 
 Set it up in **Settings → Voice**:
 - **OpenAI key** (for 🎤 and 🎧): an API key from [platform.openai.com → API keys](https://platform.openai.com/api-keys), not your
-  ChatGPT sign-in. Paste it and press **Save**: it's checked with OpenAI, then kept only on the computer that serves the
-  page (this Mac, or your hub on the hub page) and never shown again (only its last 4 characters). **Remove** deletes it.
+  ChatGPT sign-in. Paste it and press **Save**: it's checked with OpenAI and never shown again (only its last 4
+  characters). **With a hub, you add it once**: it's kept only on the hub, and the hub and every Mac connected to it use
+  it (a Mac's voice goes to the hub over its own signed-in link; the key is never copied to the Macs). Pasting it on a
+  connected Mac saves it on the hub. Without a hub it's kept on that Mac. **Remove** deletes it (on the hub: for all).
   Speech-to-text costs about $0.006 per minute of talking.
 - **Reading voice**: **Device voice** (the default: free, nothing leaves the device) or **OpenAI voice** (more natural;
   the text it reads goes to OpenAI).

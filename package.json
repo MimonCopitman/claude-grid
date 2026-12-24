@@ -1,7 +1,7 @@
 {
   "name": "claude-grid",
   "productName": "Claude Grid",
-  "version": "2.0.58",
+  "version": "2.0.59",
   "license": "MIT",
   "private": true,
   "description": "One window with all your Claude Code terminals, highlighted when they need you",

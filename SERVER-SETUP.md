@@ -122,7 +122,8 @@ The tunnel is remembered too: later updates keep it.
 6. **Voice (🎤 talk, 🔊 listen):** speech-to-text uses OpenAI (`gpt-transcribe`, English and Hebrew, about $0.006 per
    minute). Create an API key at **platform.openai.com → API keys**, then on the hub page open **Settings → Voice**,
    paste it and press **Save**: it's checked with OpenAI, then stored only on the server (readable only by Claude Grid,
-   mode 600) and never shown again. **🎤** then appears in the key bar: tap, speak, tap **■**. The text appears in the
+   mode 600) and never shown again. Every Mac connected to the hub uses this same key (their recordings go to the hub
+   over their signed-in link); you don't add it on each Mac. **🎤** then appears in the key bar: tap, speak, tap **■**. The text appears in the
    prompt (not sent), so you can check it and press ↩. Only the recording goes to OpenAI; it is not stored or logged on
    the server. **Remove** in the same place deletes the key. (From a terminal instead:
    `ssh -t root@YOUR.SERVER.IP 'runuser -u cgrid -- env HOME=/var/lib/claude-grid node /opt/claude-grid/server.js set-voice-key'`.)

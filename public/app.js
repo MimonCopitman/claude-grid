@@ -2033,7 +2033,7 @@
     }
     if (f.meta.mode !== 'claude' && f.meta.mode !== 'codex') return { text: `${name}: ${STATUS_LABEL[shownStatus(f)] || st}.` };
     if (st === 'working' || st === 'starting') return { text: `${name} is still working.` };
-    const lead = (he) => (st === 'done' ? (he ? `${name}, תורך.` : `${name}, your turn.`) : `${name}.`);
+    const lead = (he) => (st === 'done' ? (he ? `${name} מחכה לתשובה.` : `${name}, your turn.`) : `${name}.`);
     try {
       const r = await fetch(withToken(`/api/speech?id=${encodeURIComponent(f.id)}${sumOn() ? '' : '&sum=0'}`));
       const j = await r.json().catch(() => ({}));
@@ -2072,47 +2072,48 @@
       working: (n) => (n.length ? `Working: ${n.join(', ')}.` : 'Nothing is working right now.'), noSuch: (n) => `I couldn't find a session called ${n}.`,
       idleTalk: 'Nothing is waiting. Say "go to" and a name, or "what\'s working".', moving: 'Moving on.',
     },
-    he: {
+    he: { // gender-neutral throughout: no "you" forms that are masculine or feminine (the user asked)
       start: (n, w) => (n ? `מצב קולי. ${n} מחכים${w ? `, ${w} בעבודה` : ''}.` : `מצב קולי. אין שום דבר שמחכה${w ? `, עוד ${w} בעבודה` : ''}.`),
-      clear: (w) => `הכול נקי${w ? `. עוד ${w} בעבודה` : ''}.`, hidden: 'סשן מוסתר מחכה לך.',
-      sending: (t) => `שולח: ${t}`, sent: 'נשלח.', again: 'אפשר לומר שוב.', cancelled: 'בוטל.',
-      notCaught: 'לא שמעתי. אפשר לומר שוב, או "הבא".', tapOnly: 'את האפשרות הזאת בוחרים רק בנגיעה. אפשר לבחור מספר אחר.',
+      clear: (w) => `הכול נקי${w ? `. עוד ${w} בעבודה` : ''}.`, hidden: 'סשן מוסתר מחכה לתשובה.',
+      sending: (t) => `לשליחה: ${t}`, sent: 'נשלח.', again: 'אפשר לומר שוב.', cancelled: 'בוטל.',
+      notCaught: 'לא נשמע כלום. אפשר לומר שוב, או "הבא".', tapOnly: 'את האפשרות הזאת בוחרים רק בנגיעה. אפשר לבחור מספר אחר.',
       sayNumber: (n) => `מספר בין 1 ל-${n}, בבקשה.`, chose: (n, l) => `${n}: ${l}.`,
       onScreen: 'יש כאן כמה שאלות: עונים על המסך.', noMenu: 'על זה עונים על המסך.',
-      skipped: 'דילגתי.', snoozed: 'נודניק לשעה.', done: 'סומן כבוצע.', bye: 'המצב הקולי כבוי.',
-      working: (n) => (n.length ? `עובדים: ${n.join(', ')}.` : 'כרגע אין שום דבר שעובד.'), noSuch: (n) => `לא מצאתי סשן בשם ${n}.`,
-      idleTalk: 'אין שום דבר שמחכה. אפשר לומר "עבור ל" ושם, או "מה עובד".', moving: 'ממשיכים.',
+      skipped: 'דילגנו.', snoozed: 'נודניק לשעה.', done: 'סומן כבוצע.', bye: 'המצב הקולי כבוי.',
+      working: (n) => (n.length ? `בעבודה: ${n.join(', ')}.` : 'כרגע אין שום דבר בעבודה.'), noSuch: (n) => `אין סשן בשם ${n}.`,
+      idleTalk: 'אין שום דבר שמחכה. אפשר לומר "לעבור ל" ושם, או "מה בעבודה".', moving: 'ממשיכים.',
     },
   };
   const vmNorm = (t) => String(t || '').toLowerCase().replace(/[.,!?;:"“”'׳״]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Hebrew commands in every form people use: masculine, feminine, infinitive (עצור / עצרי / לעצור)
   const VM_CMDS = [
-    ['stop', /^(stop( voice( mode)?)?|exit|quit|turn off voice mode|עצור|די|תפסיק|כבה|צא)$/],
-    ['next', /^(next|skip|next one|skip it|move on|הבא|דלג|תדלג|הלאה)$/],
-    ['repeat', /^(repeat|say (that|it) again|again|what|pardon|חזור|שוב|תחזור|מה)$/],
-    ['working', /^(what s working|whats working|what is working|status|מה עובד|מה רץ|סטטוס)$/],
-    ['snooze', /^(snooze( it)?( for)?( (one|an|1) hour)?|remind me (later|in an hour)|נודניק|תזכיר לי( בעוד שעה)?|דחה)$/],
-    ['done', /^(mark (it )?(as )?done|that s done|סמן כבוצע|בוצע|סמן שבוצע)$/],
+    ['stop', /^(stop( voice( mode)?)?|exit|quit|turn off voice mode|עצור|עצרי|לעצור|עצירה|די|תפסיק|תפסיקי|להפסיק|כבה|כבי|לכבות|צא|צאי|לצאת)$/],
+    ['next', /^(next|skip|next one|skip it|move on|הבא|הבאה|דלג|דלגי|תדלג|תדלגי|לדלג|הלאה|להמשיך|תמשיך|תמשיכי)$/],
+    ['repeat', /^(repeat|say (that|it) again|again|what|pardon|חזור|חזרי|תחזור|תחזרי|לחזור|שוב|עוד פעם|מה)$/],
+    ['working', /^(what s working|whats working|what is working|status|מה עובד|מה בעבודה|מה רץ|סטטוס|מצב)$/],
+    ['snooze', /^(snooze( it)?( for)?( (one|an|1) hour)?|remind me (later|in an hour)|נודניק|תזכיר לי( בעוד שעה)?|תזכירי לי( בעוד שעה)?|להזכיר( בעוד שעה)?|דחה|דחי|לדחות)$/],
+    ['done', /^(mark (it )?(as )?done|that s done|סמן כבוצע|סמני כבוצע|לסמן כבוצע|בוצע|סמן שבוצע|סמני שבוצע)$/],
   ];
   function vmCommand(text) {
     const t = vmNorm(text);
     for (const [cmd, re] of VM_CMDS) if (re.test(t)) return { cmd };
-    const g = t.match(/^(?:go to|open|switch to|עבור ל|לך ל|פתח את|פתח)\s*-?\s*(.+)$/);
+    const g = t.match(/^(?:go to|open|switch to|עבור ל|עברי ל|לעבור ל|מעבר ל|לך ל|לכי ל|ללכת ל|פתח את|פתחי את|לפתוח את|פתח|פתחי|לפתוח)\s*-?\s*(.+)$/);
     return g ? { cmd: 'goto', name: g[1] } : null;
   }
   const VM_NUM = { one: 1, first: 1, two: 2, second: 2, to: 2, too: 2, three: 3, third: 3, four: 4, for: 4, fourth: 4, five: 5, fifth: 5, six: 6, seven: 7, eight: 8, nine: 9,
     'אחת': 1, 'אחד': 1, 'ראשון': 1, 'ראשונה': 1, 'שתיים': 2, 'שתים': 2, 'שניים': 2, 'שני': 2, 'שנייה': 2, 'שלוש': 3, 'שלושה': 3, 'שלישי': 3, 'ארבע': 4, 'ארבעה': 4, 'חמש': 5, 'חמישה': 5, 'שש': 6, 'שבע': 7, 'שמונה': 8, 'תשע': 9 };
   function vmOption(text, opts) {
-    let t = vmNorm(text).replace(/^(option|number|choose|pick|אפשרות|מספר|תבחר|בחר)\s+/, '').replace(/^ה/, (x) => (VM_NUM[t?.slice(1)] ? '' : x));
+    let t = vmNorm(text).replace(/^(option|number|choose|pick|אפשרות|מספר|תבחר|תבחרי|בחר|בחרי|לבחור)\s+/, '').replace(/^ה/, (x) => (VM_NUM[t?.slice(1)] ? '' : x));
     const d = t.match(/^(\d{1,2})\b/); if (d) return +d[1];
     if (VM_NUM[t]) return VM_NUM[t];
-    const yes = /^(yes|yeah|yep|sure|ok|okay|go ahead|do it|כן|בטח|אוקיי|סבבה|יאללה)$/.test(t), no = /^(no|nope|don t|לא|אל תעשה)$/.test(t);
+    const yes = /^(yes|yeah|yep|sure|ok|okay|go ahead|do it|כן|בטח|אוקיי|סבבה|יאללה)$/.test(t), no = /^(no|nope|don t|לא|אל תעשה|אל תעשי|לא לעשות)$/.test(t);
     const pick = (re) => opts.find((o) => re.test(o.label) && !isAlways(o.label));
     if (yes) return (pick(/^yes\b|^כן/i) || {}).n || null;
     if (no) return (pick(/^no\b|^לא/i) || {}).n || null;
     const byLabel = opts.find((o) => vmNorm(o.label) === t);
     return byLabel ? byLabel.n : null;
   }
-  const VM_CANCEL = /^(cancel|no|stop|again|wait|don t send|בטל|לא|עצור|שוב|רגע|חכה|אל תשלח)$/;
+  const VM_CANCEL = /^(cancel|no|stop|again|wait|don t send|בטל|בטלי|לבטל|ביטול|לא|עצור|עצרי|לעצור|שוב|רגע|חכה|חכי|לחכות|אל תשלח|אל תשלחי|לא לשלוח)$/;
 
   let vmEl = null, wakeLock = null;
   function vmBuild() {
@@ -2139,18 +2140,18 @@
     const he = vm.lang === 'he';
     vmEl.dir = he ? 'rtl' : 'ltr';
     vmEl.dataset.st = vm.state;
-    const ST = he ? { speaking: 'מדבר', listening: 'מקשיב', thinking: 'רגע…', confirm: 'שולח…', idle: 'הכול נקי', waiting: 'מחכה' }
+    const ST = he ? { speaking: 'הקראה', listening: 'הקשבה', thinking: 'רגע…', confirm: 'לשליחה…', idle: 'הכול נקי', waiting: 'המתנה' }
       : { speaking: 'Speaking', listening: 'Listening', thinking: 'One moment…', confirm: 'Sending…', idle: 'All clear', waiting: 'Waiting' };
     vmEl.querySelector('.vb-st').textContent = ST[vm.state] || '';
     const n = turboIds().length, f = vm.cur && frames.get(vm.cur);
     vmEl.querySelector('.vb-lab').textContent = `Claude Grid${f && isVisible(f.id) ? ` · ${f.meta.name}` : ''} · ${n ? (he ? `${n} מחכים` : `${n} waiting`) : (he ? 'אין המתנה' : 'nothing waiting')}`;
     vmEl.querySelector('.vb-bot').textContent = vm.bot || '';
     vmEl.querySelector('.vb-you').hidden = !vm.you;
-    vmEl.querySelector('.vb-l').textContent = he ? 'את/ה' : 'You';
+    vmEl.querySelector('.vb-l').textContent = he ? 'מה שנאמר' : 'You';
     vmEl.querySelector('.vb-yt').textContent = vm.you ? `“${vm.you}”` : '';
     const s = vmEl.querySelector('.vb-send'); s.hidden = vm.state !== 'confirm';
     s.querySelector('.vb-sl').textContent = he ? 'נשלח בעוד 2 שניות…' : 'Sending in 2 s…';
-    s.querySelector('.vb-sh').textContent = he ? 'אפשר לומר "בטל" או "שוב"' : 'say “cancel” or “again” to stop it';
+    s.querySelector('.vb-sh').textContent = he ? 'אפשר לומר "ביטול" או "שוב"' : 'say “cancel” or “again” to stop it';
     const talk = vmEl.querySelector('.vb-talk span');
     talk.textContent = vm.state === 'listening' ? (he ? 'סיימתי' : 'Done') : vm.state === 'speaking' ? (he ? 'לדבר עכשיו' : 'Talk now') : (he ? 'לדבר' : 'Talk');
     vmEl.querySelector('.vb-next span').textContent = he ? 'הבא' : 'Next';
@@ -4049,40 +4050,59 @@
       b.appendChild(stRow('What leaves your computer', el('span', '', 'Your sessions stay on your own machines and your own hub. Notifications carry only a session’s name and status, end-to-end encrypted. Voice is sent to OpenAI only when you press the microphone.')));
     },
     voice(b) {
-      const where = isHub ? 'the hub' : native || IS_MAC ? 'this Mac' : 'this computer';
-      b.appendChild(el('p', 'st-lead', `Talk to your sessions and hear what they need. Your voice is turned into text by OpenAI with your own key, kept on ${where}. Replies are read by this device's own voice unless you pick OpenAI's.`));
-      // the key: saved on the server of this page, checked with OpenAI first, never shown again (only its end)
+      // 🔑 one key for everything: on the hub, used by the hub and every Mac connected to it (2.0.59)
+      const vi = vkInfo || {}, here = isHub ? 'the hub' : native || IS_MAC ? 'this Mac' : 'this computer';
+      const shared = isHub || vi.linked;
+      b.appendChild(el('p', 'st-lead', `Talk to your sessions and hear what they need. Your voice is turned into text by OpenAI with your own key${shared ? ', kept once on your hub and used by the hub and every Mac connected to it' : `, kept on ${here}`}. Replies are read by this device's own voice unless you pick OpenAI's.`));
+      // the key: checked with OpenAI first, never shown again (only its end)
       if (!vkInfo) { vkInfo = { loading: true }; fetch(withToken('/api/voice-key')).then((r) => r.json()).then((j) => { vkInfo = j; }, () => { vkInfo = { set: false }; }).then(() => { if (stOpen('voice')) renderSettings(); }); }
+      const post = async (body, okMsg) => {
+        const r = await fetch(withToken('/api/voice-key'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        vkInfo = j; vkEdit = false; toast(okMsg);
+      };
       const keyBox = () => {
         const w = el('div', 'st-key');
         const inp = el('input'); inp.type = 'password'; inp.placeholder = 'sk-…'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.setAttribute('aria-label', 'OpenAI API key');
         const save = stBtn('Save', async () => {
           save.disabled = true; save.textContent = 'Checking…';
-          try {
-            const r = await fetch(withToken('/api/voice-key'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: inp.value }) });
-            const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-            vkInfo = { set: true, last4: j.last4 }; vkEdit = false; toast('Key checked and saved');
-          } catch (e) { toast(e.message, true); }
+          try { await post({ key: inp.value }, shared ? 'Key checked and saved on your hub' : 'Key checked and saved'); } catch (e) { toast(e.message, true); }
           renderSettings();
         }, true);
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
         w.append(inp, save);
-        if (vkInfo?.set) w.appendChild(stBtn('Cancel', () => { vkEdit = false; renderSettings(); }));
+        if (vi.set) w.appendChild(stBtn('Cancel', () => { vkEdit = false; renderSettings(); }));
         setTimeout(() => inp.focus(), 0);
         return w;
       };
-      if (vkInfo?.loading) b.appendChild(stRow('OpenAI key', 'Checking…'));
-      else if (vkInfo?.set && !vkEdit) {
-        const sub = el('span'); sub.append(`Saved on ${where} · sk-…`, el('code', '', vkInfo.last4 || ''), ' · never shown again');
+      const code = (t) => { const c = el('code', '', t || ''); return c; };
+      if (vi.loading) b.appendChild(stRow('OpenAI key', 'Checking…'));
+      else if (vi.set && !vkEdit) {
+        const sub = el('span');
+        if (vi.where === 'hub') sub.append('Saved on your hub · sk-…', code(vi.last4), ' · used by the hub and every Mac connected to it');
+        else if (isHub) sub.append('Saved on the hub · sk-…', code(vi.last4), ' · used by every Mac connected to it too');
+        else sub.append(`Saved on ${here} only · sk-…`, code(vi.last4));
+        const from = vi.where === 'hub' || isHub ? 'your hub' : here;
         b.appendChild(stRow('OpenAI key', sub, stBtn('Replace', () => { vkEdit = true; renderSettings(); }),
           stBtn('Remove', async () => {
-            if (!ask(`Remove the OpenAI key from ${where}? Voice typing stops working until you add one again.`)) return;
-            await fetch(withToken('/api/voice-key'), { method: 'DELETE' }).catch(() => {});
-            vkInfo = { set: false }; renderSettings();
+            if (!ask(from === 'your hub' ? 'Remove the OpenAI key from your hub? Voice stops on the hub and on every Mac connected to it, until you add a key again.' : `Remove the OpenAI key from ${here}? Voice typing stops here until you add one again.`)) return;
+            const r = await fetch(withToken('/api/voice-key'), { method: 'DELETE' }).catch(() => null);
+            const j = r ? await r.json().catch(() => ({})) : {};
+            if (!r || !r.ok) toast(j.error || 'Could not remove the key', true); else vkInfo = j;
+            renderSettings();
+          })));
+        // a key kept on this Mac (2.0.57) while connected to a hub: one copy is enough
+        if (vi.where === 'here' && vi.linked) b.appendChild(stRow('Share it', vi.hubSet ? `Your hub has a key too (sk-…${vi.hubLast4}). Use that one, and remove this Mac's copy?` : 'Move this key to your hub, so the hub and all your Macs use it (this Mac keeps no copy).',
+          stBtn(vi.hubSet ? 'Use the hub’s key' : 'Move to the hub', async () => {
+            try {
+              if (vi.hubSet) { const r = await fetch(withToken('/api/voice-key'), { method: 'DELETE' }); vkInfo = await r.json(); toast('Using your hub’s key'); }
+              else await post({ move: true }, 'Moved to your hub');
+            } catch (e) { toast(e.message, true); }
+            renderSettings();
           })));
       } else {
-        const sub = el('span'); sub.append('An API key from platform.openai.com (not your ChatGPT sign-in). ');
+        const sub = el('span'); sub.append(`An API key from platform.openai.com (not your ChatGPT sign-in)${shared ? '. Saved on your hub, for the hub and every Mac connected to it' : ''}. `);
         const a = el('a', '', 'Get a key'); a.href = '#'; a.onclick = (e) => { e.preventDefault(); openLink('https://platform.openai.com/api-keys'); }; sub.appendChild(a);
         b.appendChild(stRow('OpenAI key', sub));
         b.appendChild(keyBox());

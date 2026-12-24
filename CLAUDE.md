@@ -120,7 +120,7 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
   cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `hub-todos.json` (☑ a copy of each
   Mac's todos + the changes waiting for it; mode 600), `push-vapid.json` (push signing
-  key), `push-subs.json` (devices + each device's hidden list; mode 600). Any machine: `voice.json` (OpenAI key
+  key), `push-subs.json` (devices + each device's hidden list; mode 600). Any machine: `voice.json` (OpenAI key; with a hub only on the hub, Macs use it over the link
   for 🎤/🔊, set in Settings → Voice or `node server.js set-voice-key`; mode 600; never sent to clients, only its last 4).
 - `~/.claude-grid/uploads/` (every machine): images/videos attached from the iPad/browser (`POST /api/upload`,
   login/token + same-origin; type checked by magic bytes; images 20 MB, videos 95 MB = under
@@ -393,6 +393,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   whole screen on phones. Tests: `CLAUDE_GRID_TEST_STT=<file>` makes `/api/voice` return the file's next line (no
   OpenAI), stub `speechSynthesis.speak` in the page, and Chromium's `--use-fake-device-for-media-stream`.
   dev/fake-claude.sh `...menu...` draws a real-looking permission menu (a digit answers it).
+- **🔑 One voice key (2.0.59)**: with a hub, the OpenAI key lives **only on the hub**. The hub tells each Mac
+  `{t:'hubVoice', on, last4}` (at connect and after every change; never the key). A Mac without its own key uses it
+  over its link: `{t:'voiceReq', rid, op:'stt'|'tts'|'key'}` → hub `handleVoiceReq` → `{t:'voiceRes', rid}` (`viaHub()`,
+  `hubVoiceReq()`; only while connected). Settings on a connected Mac saves/removes the key **on the hub**; a Mac's own
+  key from 2.0.57 is offered "Move to the hub" / "Use the hub's key". Never send the key to a Mac. **Hebrew is gender-
+  neutral** (the user asked): no masculine/feminine "you" in `VP.he`/labels; commands accept every form (עצור/עצרי/לעצור).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
