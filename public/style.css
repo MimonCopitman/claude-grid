@@ -1089,3 +1089,26 @@ body.touch .aprow button, body.touch .ap-tools button { padding: 8px 12px; font-
 .agent-seg label span { display: block; padding: 5px 14px; color: var(--muted); }
 .agent-seg input:checked + span { background: var(--seg-on); color: var(--text); font-weight: 600; }
 .agent-seg input:focus-visible + span { outline: 2px solid var(--accent, #c96442); outline-offset: -2px; }
+
+/* ---------- 🎤 talk / 🔊 read aloud (2.0.57) ---------- */
+body:not(.has-voice) .fhead .fbtns .fmic { display: none; }
+.frame:not(.agent) .fhead .fbtns .fsay { display: none; }
+body.phone .fhead .fbtns .fmic, body.phone .fhead .fbtns .fsay { display: none; }
+.fhead .fbtns button.fmic.rec { background: var(--needs); border-color: var(--needs); color: #fff; }
+.fhead .fbtns button.fsay.say { background: var(--working); border-color: var(--working); color: #fff; }
+.vrec { position: absolute; z-index: 7; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  max-width: calc(100% - 24px); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 7px 16px 7px 12px; font-size: 13px; white-space: nowrap; overflow: hidden; }
+.vrec .r { width: 10px; height: 10px; border-radius: 50%; background: var(--needs); flex: none; animation: vrec-pulse 1.2s ease-in-out infinite; }
+.vrec .m { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+@keyframes vrec-pulse { 50% { opacity: .35; } }
+.vtip { position: absolute; z-index: 7; top: 34px; left: 10px; right: 10px; max-width: 520px; margin-left: auto; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.3); padding: 10px 12px 12px; font-size: 13.5px; line-height: 1.45; }
+.vtip.fixed { position: fixed; top: auto; bottom: calc(var(--foot-h, 56px) + env(safe-area-inset-bottom) + 10px); left: 10px; right: 10px; margin: 0 auto; z-index: 60; }
+.vtip .h { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.vtip .h .s { margin-left: auto; color: var(--muted); font-size: 12px; }
+.vtip .h button { height: 24px; min-width: 24px; padding: 0 4px; background: transparent; border-color: transparent; }
+.vtip .tx { max-height: 9.5em; overflow: auto; white-space: pre-wrap; }
+.vtip .tx:empty { display: none; }
+.st-key { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.st-key input { width: auto; flex: 1 1 260px; min-width: 0; font-family: ui-monospace, Menlo, monospace; }

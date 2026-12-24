@@ -1,6 +1,6 @@
 // Claude Grid — macOS app shell (Electron).
 // Runs the same server in-process and shows the UI in a native window.
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, nativeTheme, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -96,6 +96,18 @@ async function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url); // never open dropped local files
   });
 
+  // 🎤 the microphone, only for our own pages (this Mac's server or your hub), only audio; macOS asks once
+  // (Info.plist NSMicrophoneUsageDescription). Every other permission stays as Electron's default (allowed).
+  const ours = (u) => { try { const o = new URL(u).origin; const hub = hubUrl(); return o === `http://127.0.0.1:${PORT}` || (hub && o === new URL(hub).origin); } catch { return false; } };
+  win.webContents.session.setPermissionRequestHandler((wc, permission, done, details) => {
+    if (permission !== 'media') return done(true);
+    const types = (details && details.mediaTypes) || [];
+    if (!ours(details && (details.requestingUrl || details.securityOrigin)) || types.includes('video')) return done(false);
+    if (process.platform !== 'darwin') return done(true);
+    if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return done(true);
+    systemPreferences.askForMediaAccess('microphone').then(done, () => done(false));
+  });
+
   win.on('focus', () => buildMenu(themePrefForMenu)); // picks up a newly connected hub
   const saveBounds = () => { try { fs.writeFileSync(boundsFile(), JSON.stringify(win.getBounds())); } catch {} };
   win.on('resize', saveBounds);
@@ -188,6 +200,9 @@ function buildMenu(themePref = 'auto') {
         { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' },
         { label: 'Find in Session…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
+        { type: 'separator' },
+        { label: 'Talk to This Session', accelerator: 'Alt+Space', click: () => send('talk') },
+        { label: 'Read Aloud', accelerator: 'Alt+Shift+Space', click: () => send('readAloud') },
       ],
     },
     {

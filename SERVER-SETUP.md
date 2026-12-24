@@ -119,16 +119,15 @@ The tunnel is remembered too: later updates keep it.
    Attached images are kept for 7 days in `~/.claude-grid/uploads` on that computer, never in your project.
    In a browser on a computer you can also paste (⌘V) or drop an image onto a terminal.
 
-6. **Speak instead of typing (🎤):** uses OpenAI's speech-to-text (`gpt-transcribe`, very accurate,
-   English and Hebrew, about $0.006 per minute). Create an API key at **platform.openai.com → API keys**,
-   then on your Mac run (it asks for the key and hides what you type; the key is checked, then stored
-   only on the server, readable only by Claude Grid):
-   ```bash
-   ssh -t root@YOUR.SERVER.IP 'runuser -u cgrid -- env HOME=/var/lib/claude-grid node /opt/claude-grid/server.js set-voice-key && systemctl restart claude-grid'
-   ```
-   Then **🎤** appears in the key bar: tap, speak, tap **■**. The text appears in the prompt (not sent),
-   so you can check it and press ↩. Only the recording goes to OpenAI; it is not stored or logged on the
-   server. To remove the key: same command with `remove-voice-key`.
+6. **Voice (🎤 talk, 🔊 listen):** speech-to-text uses OpenAI (`gpt-transcribe`, English and Hebrew, about $0.006 per
+   minute). Create an API key at **platform.openai.com → API keys**, then on the hub page open **Settings → Voice**,
+   paste it and press **Save**: it's checked with OpenAI, then stored only on the server (readable only by Claude Grid,
+   mode 600) and never shown again. **🎤** then appears in the key bar: tap, speak, tap **■**. The text appears in the
+   prompt (not sent), so you can check it and press ↩. Only the recording goes to OpenAI; it is not stored or logged on
+   the server. **Remove** in the same place deletes the key. (From a terminal instead:
+   `ssh -t root@YOUR.SERVER.IP 'runuser -u cgrid -- env HOME=/var/lib/claude-grid node /opt/claude-grid/server.js set-voice-key'`.)
+   **Read aloud** summaries of the server's own sessions are made by the server's Claude Code (Haiku) / Codex, signed in
+   as the `claude` user, like the sessions themselves.
 
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the

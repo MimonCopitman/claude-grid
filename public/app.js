@@ -11,7 +11,7 @@
   const EMOJI_IC = { '💤': 'moon', '☑': 'todo', '✎': 'pencil', '🏷': 'tag', '🙈': 'eye-off', '↻': 'restart', '✕': 'x', '✓': 'check',
     '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt',
     '🌆': 'sunset', '🌅': 'sun', '📅': 'calendar', '🗓': 'clock', '🔗': 'link', '📎': 'clip', '📁': 'folder', '🏠': 'home', '✋': 'hand',
-    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⌕': 'search', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard' };
+    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⌕': 'search', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard', '🔊': 'speaker', '🎧': 'headphones' };
   // text that may start with one of those emoji → escaped HTML with the line icon instead (safe for names: escaped first)
   const EMOJI_RE = new RegExp(`(${Object.keys(EMOJI_IC).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})[\uFE0E\uFE0F]?`, 'gu');
   const icx = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -132,6 +132,8 @@
   // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
   const apDlg = document.getElementById('all-dialog');
   let canProcs = false, apData = null, apTimer = 0;
+  let vkInfo = null, vkEdit = false; // Settings → Voice: the key's state ({set, last4}), fetched when shown
+  let voiceMode = null; // 🎧 Voice mode state (2.0.58); declared early: status changes look at it
   let kindsMap = {}; // which agents each machine can start: { local: ['claude','codex'], <machine>: [...] } (2.0.56)
   const apSel = new Set();
   // ☀ Keep the screen awake: the Mac's server runs `caffeinate -d` while on; it tells every window of this Mac
@@ -239,7 +241,7 @@
         if ('canProcs' in m) canProcs = !!m.canProcs;
         if (m.kinds) kindsMap = m.kinds;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
-        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); document.body.classList.toggle('has-voice', !!m.voice); }
+        if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); if (document.body.classList.contains('has-voice') !== !!m.voice) { document.body.classList.toggle('has-voice', !!m.voice); vkInfo = null; if (stOpen('voice')) renderSettings(); } }
         syncList(m.sessions);
         if (isHub) { setupPush(); if (!hubUpdTimer) pollHubUpdate(); }
         if (focusFromUrl) { const id = focusFromUrl; focusFromUrl = null; history.replaceState(null, '', '/'); if (frames.has(id)) { showSession(id); setTimeout(() => openSession(id), 50); } }
@@ -286,6 +288,7 @@
       f.meta = { ...f.meta, ...s };
       f.el.querySelector('.fname').textContent = s.name;
       f.el.querySelector('.fkind').hidden = s.mode !== 'codex';
+      f.el.classList.toggle('agent', s.mode === 'claude' || s.mode === 'codex');
       f.el.querySelector('.fcwd').textContent = shortPath(s.cwd);
       f.el.querySelector('.fcwd').title = s.cwd;
       paintTag(f);
@@ -321,6 +324,8 @@
         <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="fname"></span><span class="fcwd"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
+          <button data-act="mic" class="fmic" title="Talk: your words are typed into the prompt, not sent (⌥Space)" aria-label="Talk">${ic('mic')}</button>
+          <button data-act="say" class="fsay" title="Read aloud (⌥⇧Space)" aria-label="Read aloud">${ic('speaker')}</button>
           <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">${ic('check')}Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">${ic('moon')}</button>
@@ -371,7 +376,7 @@
     term.textarea.addEventListener('focus', () => { setFocused(s.id); if (Date.now() - lastUserInput < 1500) claimSize(f); });
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
-      if (isShortcut(e) || isFindKey(e)) return false; // handled by the window listener
+      if (isShortcut(e) || isFindKey(e) || isTalkKey(e)) return false; // handled by the window listener
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         send({ t: 'input', id: s.id, data: '\x1b\r' }); // new line inside Claude's prompt
         e.preventDefault();
@@ -383,6 +388,8 @@
     el.querySelector('.fbtns').addEventListener('click', (e) => {
       const act = e.target.closest('button')?.dataset.act;
       if (act === 'ack') send({ t: 'ack', id: s.id });
+      if (act === 'mic') toggleMic(s.id);
+      if (act === 'say') readAloud(s.id);
       if (act === 'todos') showTodos(s.id);
       if (act === 'snooze') snoozeSheet(s.id);
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
@@ -1635,6 +1642,14 @@
     return true;
   }
   window.addEventListener('keydown', (e) => { if (handleShortcut(e)) e.preventDefault(); });
+  // 🎤 ⌥Space: talk to the session (again: done) · ⌥⇧Space: read it aloud. The Mac app's Edit menu has both.
+  const isTalkKey = (e) => e.altKey && e.code === 'Space' && !e.ctrlKey && !e.metaKey;
+  window.addEventListener('keydown', (e) => {
+    if (!isTalkKey(e)) return;
+    e.preventDefault();
+    if (native) return; // the menu sends it (talk / readAloud)
+    if (e.shiftKey) readAloud(); else voiceKey();
+  });
   // ⌘F (Mac) / Ctrl+F (Windows, Linux): find in the session. The Mac app's Edit menu sends 'find' itself.
   window.addEventListener('keydown', (e) => {
     if (!isFindKey(e) || (native && e.metaKey)) return;
@@ -1773,8 +1788,11 @@
       if (t && !title && !/^[─╌━]+$/.test(t)) title = t;
     }
     // Codex puts details (folder, reason, the command) between its question and the options: use the question
-    let asked = false;
-    for (let i = first - 1; i >= Math.max(0, first - 8); i--) { const t = lines[i].trim(); if (/\?$/.test(t)) { title = t; asked = true; break; } }
+    let asked = false, ti = -1;
+    for (let i = first - 1; i >= Math.max(0, first - 8); i--) { const t = lines[i].trim(); if (/\?$/.test(t)) { title = t; asked = true; ti = i; break; } }
+    // 🔊 what it is about (the command, the file): a few lines above the question, for reading aloud
+    const det = [], clean = (x) => x.replace(/[│╭╮╰╯─╌━┃]/g, '').trim();
+    for (let i = ti - 1; ti > 0 && i >= Math.max(0, ti - 6) && det.length < 3; i--) { const t = clean(lines[i]); if (!t) { if (det.length) break; continue; } if (/^←.*→$/.test(t)) break; det.unshift(t); }
     if (!asked && f.meta.mode === 'codex') { // no question: Codex's heading, the top line of the block above the options
       let i = first - 1;
       while (i > 0 && !lines[i].trim()) i--;
@@ -1783,7 +1801,7 @@
     }
     for (const o of opts) o.label = o.label.replace(/\s+\((y|n|p|a|esc)\)$/i, ''); // Codex's key hints
     for (const o of opts) { const c = o.label.match(/^\[([ ✔✓xX])\]\s*(.*)$/); if (c) { o.box = true; o.on = c[1] !== ' '; o.label = c[2]; } }
-    return { title, opts, tabs, multi: opts.some((o) => o.box) };
+    return { title, opts, tabs, multi: opts.some((o) => o.box), detail: det.join('. ').slice(0, 300) };
   }
   function renderChoices() {
     const f = frames.get(currentSessionId());
@@ -1823,44 +1841,78 @@
     document.body.classList.add('has-choices');
   }
 
-  // ---------- 🎤 speak instead of typing (hub with an OpenAI key) ----------
-  // Tap: record. Tap again: the hub turns the recording into text (OpenAI), and the text is typed
-  // into the prompt without Enter, so you can check it first.
-  let rec = null; // { mr, chunks, id, timer, started }
+  // ---------- 🎤 speak instead of typing (needs your own OpenAI key on the server of this page) ----------
+  // Click/tap the mic: record. Again: the server turns the recording into text (OpenAI), and the text is typed
+  // into the prompt without Enter, so you can check it first. On the Mac: the mic in a session's header or ⌥Space.
+  // Voice mode (2.0.58) records with opts.done instead: the text goes there and nothing is typed.
+  const vEl = (tag, cls) => { const n = document.createElement(tag); n.className = cls; return n; };
+  const withToken = (p) => (TOKEN ? `${p}${p.includes('?') ? '&' : '?'}token=${encodeURIComponent(TOKEN)}` : p);
+  const hasVoiceKey = () => document.body.classList.contains('has-voice');
+  let rec = null; // { mr, chunks, id, timer, started, stream, done, silence }
   const micBtn = () => document.querySelector('#touchkeys [data-k=mic]');
   function micLabel() {
+    for (const fr of frames.values()) fr.el.querySelector('.fmic')?.classList.toggle('rec', !!rec && !rec.done && rec.id === fr.id);
+    document.querySelectorAll('.vrec').forEach((x) => { if (!rec || rec.done || x.dataset.id !== rec.id) x.remove(); });
+    if (rec && !rec.done && !isPhone()) {
+      const fr = frames.get(rec.id);
+      if (fr && !fr.el.querySelector('.vrec')) {
+        const p = vEl('div', 'vrec'); p.dataset.id = rec.id;
+        p.innerHTML = '<span class="r"></span><span class="t">Listening…</span><span class="m">click the mic or press ⌥Space when you are done · typed, not sent</span>';
+        fr.el.querySelector('.fterm').appendChild(p);
+      }
+    }
     const b = micBtn(); if (!b) return;
-    if (!rec) { b.classList.remove('rec'); b.innerHTML = ic('mic'); return; }
+    if (!rec || rec.done) { b.classList.remove('rec'); b.innerHTML = ic('mic'); return; }
     const s = Math.floor((Date.now() - rec.started) / 1000);
     b.classList.add('rec'); b.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
-  async function startVoice(id) {
+  async function startVoice(id, opts = {}) {
+    if (rec) return;
+    if (!hasVoiceKey()) { toast('Voice typing needs your OpenAI key: Settings → Voice', true); return openSettings('voice'); }
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('This browser cannot record audio.', true);
+    stopSpeaking();
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } // asks for the microphone (first time)
-    catch { return toast('Microphone blocked. Allow it in Settings → Safari (or the app) → Microphone.', true); }
+    catch { return toast(native ? 'Microphone blocked. Allow Claude Grid in System Settings → Privacy & Security → Microphone.' : 'Microphone blocked. Allow it in Settings → Safari (or the app) → Microphone.', true); }
     const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
     const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-    rec = { mr, chunks: [], id, started: Date.now(), stream };
+    rec = { mr, chunks: [], id, started: Date.now(), stream, done: opts.done || null };
     mr.ondataavailable = (e) => { if (e.data.size) rec?.chunks.push(e.data); };
     mr.start(1000);
-    rec.timer = setInterval(() => { micLabel(); if (Date.now() - rec.started > 5 * 60e3) stopVoice(); }, 500); // 5 min max
+    if (opts.silence) rec.silence = watchSilence(stream, opts.silence, () => stopVoice());
+    rec.timer = setInterval(() => { micLabel(); if (rec && Date.now() - rec.started > (opts.max || 5 * 60e3)) stopVoice(); }, 500); // 5 min max
     micLabel();
-    toast('Listening… tap ■ when you are done');
+    if (!opts.done && isTouch) toast('Listening… tap ■ when you are done');
+  }
+  // stop after `ms` of quiet once you have started talking (Voice mode). Level from an AnalyserNode; never stored.
+  function watchSilence(stream, ms, stop) {
+    let ctx; try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
+    const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize); let spoke = false, quietSince = 0;
+    const t = setInterval(() => {
+      an.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += (v - 128) * (v - 128);
+      const loud = Math.sqrt(sum / buf.length) > 6;
+      if (loud) { spoke = true; quietSince = 0; } else if (spoke) { quietSince = quietSince || Date.now(); if (Date.now() - quietSince > ms) stop(); }
+      else if (Date.now() - (rec?.started || 0) > 8000) stop(); // nothing said at all
+    }, 100);
+    return { stop: () => { clearInterval(t); ctx.close().catch(() => {}); }, spoke: () => spoke };
   }
   async function stopVoice() {
     if (!rec) return;
     const r = rec; rec = null;
-    clearInterval(r.timer); micLabel();
+    clearInterval(r.timer); r.silence?.stop(); micLabel();
     await new Promise((ok) => { r.mr.onstop = ok; r.mr.stop(); });
     r.stream.getTracks().forEach((t) => t.stop()); // release the microphone
     const blob = new Blob(r.chunks, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
-    if (Date.now() - r.started < 600 || !blob.size) return toast('Too short. Tap the microphone, speak, then tap ■.', true);
-    toast('Turning your voice into text…');
+    if (r.done && r.silence && !r.silence.spoke()) return r.done('');
+    if (Date.now() - r.started < 600 || !blob.size) { if (r.done) return r.done(''); return toast('Too short. Click the microphone, speak, then click it again.', true); }
+    if (!r.done) toast('Turning your voice into text…');
     try {
-      const res = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+      const res = await fetch(withToken('/api/voice'), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || typeof j.text !== 'string') throw new Error(j.error || `HTTP ${res.status}`);
+      if (r.done) return r.done(j.text);
       if (!j.text) return toast('No speech was recognised. Try again a bit closer to the mic.', true);
       const f = frames.get(r.id) || frames.get(currentSessionId());
       if (!f) return;
@@ -1868,7 +1920,127 @@
       f.term.paste(j.text);
       toast('Check the text, then press ↩');
       focusFrame(f.id);
-    } catch (e) { toast(`Voice: ${e.message}`, true); }
+    } catch (e) { toast(`Voice: ${e.message}`, true); if (r.done) r.done(null); }
+  }
+  const toggleMic = (id) => { if (rec && !rec.done) stopVoice(); else if (!rec && id) startVoice(id); };
+  // ⌥Space: in Voice mode it is the Talk button, otherwise the mic of the session you are in
+  const voiceKey = () => toggleMic(currentSessionId());
+
+  // ---------- 🔊 read aloud (2.0.57) ----------
+  // What a session would say: a question/permission is read off the screen (readMenu); a finished reply comes from
+  // the machine that runs the session (/api/speech: short as it is, long ones as a 2–3 sentence summary by that
+  // session's Claude/Codex). Spoken by this device's own voice (nothing leaves it), or by OpenAI's voice if you
+  // chose that in Settings → Voice. Hidden sessions are never read: "A hidden session needs you".
+  const isHebrew = (t) => /[\u0590-\u05FF]/.test(t);
+  const ttsMode = () => (localStorage.getItem('cg-voice-tts') === 'openai' && hasVoiceKey() ? 'openai' : 'device');
+  const sumOn = () => localStorage.getItem('cg-voice-sum') !== 'off';
+  let speaking = null; // { id, text, end, audio, loading }
+  let player = null;   // one <audio>, unlocked by a click (iOS plays sound only after a tap)
+  function unlockAudio() {
+    try { if (window.speechSynthesis && !speechSynthesis.speaking) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch {}
+    if (!player) { player = new Audio(); player.preload = 'auto'; }
+    try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; player.play().catch(() => {}); } catch {}
+  }
+  function pickVoice(lang) {
+    const vs = (window.speechSynthesis?.getVoices() || []).filter((v) => v.lang.toLowerCase().replace('_', '-').startsWith(lang));
+    return vs.find((v) => /premium|enhanced/i.test(v.name)) || vs.find((v) => /siri/i.test(v.name)) || vs.find((v) => v.localService) || vs[0] || null;
+  }
+  function deviceSay(text, lang, mine) {
+    if (!window.speechSynthesis) { toast('This browser cannot read aloud.', true); return mine.end(); }
+    // one sentence at a time: browsers stop long utterances after ~15 s
+    const parts = (text.match(/[^.!?\n]+[.!?]*/g) || [text]).map((x) => x.trim()).filter(Boolean);
+    let i = 0;
+    const next = () => {
+      if (speaking !== mine) return;
+      if (i >= parts.length) return mine.end();
+      const u = new SpeechSynthesisUtterance(parts[i++]);
+      u.lang = lang === 'he' ? 'he-IL' : 'en-US';
+      const v = pickVoice(lang); if (v) u.voice = v;
+      u.onend = next; u.onerror = next;
+      mine.utter = u; // keep a reference: Chrome drops callbacks of collected utterances
+      speechSynthesis.speak(u);
+    };
+    try { speechSynthesis.cancel(); } catch {}
+    next();
+  }
+  // speak(text) → resolves when it has been said (or stopped)
+  function speak(text, id = null) {
+    stopSpeaking();
+    const lang = isHebrew(text) ? 'he' : 'en';
+    return new Promise((resolve) => {
+      const mine = { id, text, end: null };
+      mine.end = () => { if (speaking === mine) { speaking = null; paintSpeaking(); } resolve(); };
+      mine.resolve = resolve;
+      speaking = mine; paintSpeaking();
+      if (ttsMode() !== 'openai') return deviceSay(text, lang, mine);
+      fetch(withToken('/api/speak'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang }) })
+        .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`); return r.blob(); })
+        .then((b) => {
+          if (speaking !== mine) return;
+          if (!player) player = new Audio();
+          const url = URL.createObjectURL(b);
+          player.onended = player.onerror = () => { URL.revokeObjectURL(url); mine.end(); };
+          player.src = url; mine.audio = player;
+          return player.play();
+        })
+        .catch((e) => { if (speaking !== mine) return; toast(`OpenAI voice: ${e.message}. Using this device's voice.`, true); deviceSay(text, lang, mine); });
+    });
+  }
+  function stopSpeaking() {
+    const s = speaking; if (!s) return;
+    speaking = null;
+    try { window.speechSynthesis?.cancel(); } catch {}
+    if (s.audio) try { s.audio.pause(); } catch {}
+    paintSpeaking();
+    s.resolve && s.resolve();
+  }
+  function paintSpeaking() {
+    for (const fr of frames.values()) fr.el.querySelector('.fsay')?.classList.toggle('say', !!speaking && speaking.id === fr.id);
+    document.querySelectorAll('.vtip').forEach((x) => x.remove());
+    if (!speaking || !speaking.id || voiceMode) return; // Voice mode shows its own bar
+    const fr = frames.get(speaking.id); if (!fr) return;
+    const c = vEl('div', 'vtip');
+    c.innerHTML = `<div class="h">${ic('speaker')}<b></b><span class="s"></span><button type="button" class="vt-x" title="Stop" aria-label="Stop">${ic('x')}</button></div><div class="tx"></div>`;
+    c.querySelector('b').textContent = speaking.loading ? 'Getting the reply…' : 'Reading aloud';
+    c.querySelector('.s').textContent = speaking.loading ? '' : `${ttsMode() === 'openai' ? 'OpenAI voice' : 'Device voice'} · ${isHebrew(speaking.text) ? 'עברית' : 'English'}`;
+    c.querySelector('.tx').textContent = speaking.loading ? '' : speaking.text;
+    c.querySelector('.vt-x').onclick = (e) => { e.stopPropagation(); stopSpeaking(); };
+    if (isPhone()) { c.classList.add('fixed'); document.body.appendChild(c); } else fr.el.appendChild(c);
+  }
+  // "always allow" options are never chosen by voice: Voice mode marks them, and only a tap picks them
+  const isAlways = (label) => /don.t ask again|always|for this session|every time|אל תשאל/i.test(label);
+  async function sessionSpeech(f) {
+    if (!isVisible(f.id)) return { text: 'A hidden session needs you.', hidden: true };
+    const name = f.meta.name, st = f.meta.status;
+    if (st === 'needs') {
+      const m = readMenu(f);
+      if (m) {
+        const opts = m.opts.map((o) => `${o.n}: ${o.label.replace(/[`*_]/g, '')}${isAlways(o.label) ? ' (tap only)' : ''}.`).join(' ');
+        return { text: `${name} needs you. ${m.detail ? m.detail + '. ' : ''}${m.title ? m.title.replace(/[.?!]?$/, '?') : ''} ${opts}`.replace(/\s+/g, ' ').trim(), menu: m };
+      }
+      return { text: `${name} needs you. ${msgOf(f.meta)}` };
+    }
+    if (f.meta.mode !== 'claude' && f.meta.mode !== 'codex') return { text: `${name}: ${STATUS_LABEL[shownStatus(f)] || st}.` };
+    if (st === 'working' || st === 'starting') return { text: `${name} is still working.` };
+    try {
+      const r = await fetch(withToken(`/api/speech?id=${encodeURIComponent(f.id)}${sumOn() ? '' : '&sum=0'}`));
+      const j = await r.json().catch(() => ({}));
+      if (!j.text) return { text: `${name}. ${j.error || 'There is no reply to read yet.'}`, none: true };
+      const he = isHebrew(j.text);
+      const lead = st === 'done' ? (he ? `${name}, תורך.` : `${name}, your turn.`) : `${name}.`;
+      return { text: `${lead} ${j.text}`, summary: !!j.summary };
+    } catch { return { text: `${name}. I could not get the reply.`, none: true }; }
+  }
+  async function readAloud(id) {
+    const f = frames.get(id || currentSessionId()); if (!f) return;
+    if (speaking && speaking.id === f.id) return stopSpeaking(); // the speaker again = stop
+    unlockAudio();
+    stopSpeaking();
+    const wait = { id: f.id, text: '', loading: true }; speaking = wait; paintSpeaking();
+    const s = await sessionSpeech(f);
+    if (speaking !== wait) return; // stopped (or something else started) meanwhile
+    speaking = null;
+    speak(s.text, f.id);
   }
 
   // ---------- touch: key bar + swipe ----------
@@ -1884,7 +2056,7 @@
     if (k === 'text') return textSheet(f);
     if (k === 'write') return writeSheet(f, lastPointer === 'pen');
     if (k === 'attach') { pickFor = f.id; imagePicker.click(); return; } // must open straight from the tap
-    if (k === 'mic') { if (rec) stopVoice(); else startVoice(f.id); return; } // the mic prompt needs the tap too
+    if (k === 'mic') { toggleMic(f.id); return; } // the mic prompt needs the tap too
     if (k === 'paste') {
       // Only one clipboard request per tap works on iOS (a second one, after waiting, is refused).
       // Other apps often copy as rich text (HTML) or a link, not plain text: take any of them.
@@ -2029,6 +2201,8 @@
       allDone: markAllDone,
       snooze: () => snoozeSheet(currentSessionId()),
       find: () => openFind(),
+      talk: () => voiceKey(),
+      readAloud: () => readAloud(),
       allSessions: () => (apDlg.open ? apDlg.close() : openAll()),
       todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
       theme: () => setTheme(arg),
@@ -2599,6 +2773,7 @@
         const key = isHub ? f.meta.machineKey : 'local', m = chromeMachines().find((x) => x.key === key);
         return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
       })(),
+      (f.meta.mode === 'claude' || f.meta.mode === 'codex') && { icon: '🔊', label: 'Read aloud', run: () => readAloud(id) },
       { icon: '⌕', label: 'Find in this session', run: () => { if (isPhone()) openSession(id); setTimeout(() => openFind(id), 350); } },
       { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
       { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
@@ -3564,10 +3739,58 @@
       b.appendChild(stRow('What leaves your computer', el('span', '', 'Your sessions stay on your own machines and your own hub. Notifications carry only a session’s name and status, end-to-end encrypted. Voice is sent to OpenAI only when you press the microphone.')));
     },
     voice(b) {
-      b.appendChild(el('p', 'st-lead', 'Speak instead of typing: tap the microphone on the key bar, talk, tap again. The text is typed into Claude’s prompt without sending it, so you can check it first.'));
-      if (isHub) b.appendChild(stRow('Voice typing', document.body.classList.contains('has-voice') ? 'On (uses your own OpenAI key on this server)' : 'Off: there is no OpenAI key on this server yet',
-        !document.body.classList.contains('has-voice') && stBtn('How to turn it on', () => openLink(`${REPO_URL}/blob/main/SERVER-SETUP.md`))));
-      else b.appendChild(stRow('Voice typing', 'Works on the hub page on an iPhone or iPad, with your own OpenAI key on the hub.'));
+      const where = isHub ? 'the hub' : native || IS_MAC ? 'this Mac' : 'this computer';
+      b.appendChild(el('p', 'st-lead', `Talk to your sessions and hear what they need. Your voice is turned into text by OpenAI with your own key, kept on ${where}. Replies are read by this device's own voice unless you pick OpenAI's.`));
+      // the key: saved on the server of this page, checked with OpenAI first, never shown again (only its end)
+      if (!vkInfo) { vkInfo = { loading: true }; fetch(withToken('/api/voice-key')).then((r) => r.json()).then((j) => { vkInfo = j; }, () => { vkInfo = { set: false }; }).then(() => { if (stOpen('voice')) renderSettings(); }); }
+      const keyBox = () => {
+        const w = el('div', 'st-key');
+        const inp = el('input'); inp.type = 'password'; inp.placeholder = 'sk-…'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.setAttribute('aria-label', 'OpenAI API key');
+        const save = stBtn('Save', async () => {
+          save.disabled = true; save.textContent = 'Checking…';
+          try {
+            const r = await fetch(withToken('/api/voice-key'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: inp.value }) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+            vkInfo = { set: true, last4: j.last4 }; vkEdit = false; toast('Key checked and saved');
+          } catch (e) { toast(e.message, true); }
+          renderSettings();
+        }, true);
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+        w.append(inp, save);
+        if (vkInfo?.set) w.appendChild(stBtn('Cancel', () => { vkEdit = false; renderSettings(); }));
+        setTimeout(() => inp.focus(), 0);
+        return w;
+      };
+      if (vkInfo?.loading) b.appendChild(stRow('OpenAI key', 'Checking…'));
+      else if (vkInfo?.set && !vkEdit) {
+        const sub = el('span'); sub.append(`Saved on ${where} · sk-…`, el('code', '', vkInfo.last4 || ''), ' · never shown again');
+        b.appendChild(stRow('OpenAI key', sub, stBtn('Replace', () => { vkEdit = true; renderSettings(); }),
+          stBtn('Remove', async () => {
+            if (!ask(`Remove the OpenAI key from ${where}? Voice typing stops working until you add one again.`)) return;
+            await fetch(withToken('/api/voice-key'), { method: 'DELETE' }).catch(() => {});
+            vkInfo = { set: false }; renderSettings();
+          })));
+      } else {
+        const sub = el('span'); sub.append('An API key from platform.openai.com (not your ChatGPT sign-in). ');
+        const a = el('a', '', 'Get a key'); a.href = '#'; a.onclick = (e) => { e.preventDefault(); openLink('https://platform.openai.com/api-keys'); }; sub.appendChild(a);
+        b.appendChild(stRow('OpenAI key', sub));
+        b.appendChild(keyBox());
+      }
+      b.appendChild(stRow('Voice typing', hasVoiceKey()
+        ? (isTouch ? 'The microphone on the key bar: tap, talk, tap again. The text is typed into the prompt, not sent.' : 'The microphone in each session’s header, or ⌥Space: talk, then again. The text is typed into the prompt, not sent.')
+        : 'Needs the OpenAI key above'));
+      const tts = localStorage.getItem('cg-voice-tts') === 'openai' ? 'openai' : 'device';
+      b.appendChild(stRow('Reading voice', tts === 'openai' ? 'OpenAI’s voice sounds more natural; it sends the text it reads to OpenAI.' : 'This device’s own voice: free, and the text stays here.',
+        stSeg([['device', 'Device voice'], ['openai', 'OpenAI voice']], tts, (v) => {
+          if (v === 'openai' && !hasVoiceKey()) return toast('OpenAI’s voice needs the key above', true);
+          localStorage.setItem('cg-voice-tts', v);
+        }),
+        stBtn('Try', () => { unlockAudio(); speak(isHebrew(navigator.language || '') || /^he/i.test(navigator.language || '') ? 'שלום! כך נשמעת ההקראה.' : 'Hello! This is how reading aloud sounds.'); })));
+      b.appendChild(stRow('Summaries', 'Long replies become 2–3 spoken sentences, made by the session’s own Claude (Haiku) or Codex with your account. Off: the start of the reply is read.',
+        stSeg([['on', 'On'], ['off', 'Off']], sumOn() ? 'on' : 'off', (v) => localStorage.setItem('cg-voice-sum', v))));
+      b.appendChild(stRow('Read aloud', isTouch ? 'A session’s ⋯ menu → Read aloud' : 'The speaker in each session’s header, or ⌥⇧Space'));
+      b.appendChild(stRow('Hidden sessions', 'Never read aloud: you only hear “A hidden session needs you”.'));
     },
     keys(b) {
       b.appendChild(el('p', 'st-lead', native ? 'Every shortcut is also in the menus at the top of the screen.' : 'In the browser, shortcuts use Ctrl+Shift.'));

@@ -234,7 +234,121 @@ function cleanUploads() { // keep a week
   } catch {}
 }
 
-// One entry point for both ways of calling this file. Returns plain JSON-able objects.
+// ---------- 🔊 the session's last reply, for reading aloud (2.0.57) ----------
+// Read-only: the end of the conversation file of one session (found by its id, never by a path from outside).
+// Only the final text of the newest turn; nothing is stored. Long replies can be summarized (below) by the
+// session's own Claude (Haiku) or Codex, with the user's own account, on this machine.
+const ID_RE = /^[\w-]{6,80}$/;
+function tailLines(full, max = 2 * 1024 * 1024) {
+  const fd = fs.openSync(full, 'r');
+  try {
+    const size = fs.fstatSync(fd).size, start = Math.max(0, size - max), buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift(); // cut in the middle of a line
+    return lines;
+  } finally { fs.closeSync(fd); }
+}
+function claudeTranscript(id, cwd) {
+  const root = path.join(HOME, '.claude', 'projects');
+  const slug = expandHome(cwd || '').replace(/[^a-zA-Z0-9]/g, '-');
+  const direct = path.join(root, slug, `${id}.jsonl`);
+  if (slug && fs.existsSync(direct)) return direct;
+  let dirs = []; try { dirs = fs.readdirSync(root); } catch { return null; }
+  for (const d of dirs) { const p = path.join(root, d, `${id}.jsonl`); if (fs.existsSync(p)) return p; }
+  return null;
+}
+function claudeReply(id, cwd) {
+  const full = claudeTranscript(id, cwd);
+  if (!full) return null;
+  const lines = tailLines(full);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let j; try { j = JSON.parse(lines[i]); } catch { continue; }
+    if (j.isSidechain) continue;
+    const c = j.message && j.message.content;
+    if (j.type === 'assistant' && Array.isArray(c)) {
+      const t = c.filter((x) => x && x.type === 'text' && typeof x.text === 'string').map((x) => x.text).join('\n').trim();
+      if (t) return t;
+    }
+    if (j.type === 'user' && !j.isMeta) { // a real prompt (not a tool result): the turn began here, no text after it
+      const real = typeof c === 'string' || (Array.isArray(c) && c.some((x) => x && x.type === 'text'));
+      if (real) return null;
+    }
+  }
+  return null;
+}
+function codexReply(id) {
+  const f = codexFiles(2000).find((x) => x.full.endsWith(`-${id}.jsonl`));
+  if (!f) return null;
+  const lines = tailLines(f.full);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let j; try { j = JSON.parse(lines[i]); } catch { continue; }
+    const p = j.payload || {};
+    if (j.type === 'event_msg' && p.type === 'task_complete' && typeof p.last_agent_message === 'string' && p.last_agent_message.trim()) return p.last_agent_message.trim();
+    if (j.type === 'response_item' && p.type === 'message' && p.role === 'assistant' && Array.isArray(p.content)) {
+      const t = p.content.filter((x) => x && x.type === 'output_text').map((x) => x.text).join('\n').trim();
+      if (t) return t;
+    }
+    if (j.type === 'event_msg' && p.type === 'user_message') return null;
+  }
+  return null;
+}
+// Text a voice can read: no code blocks, tables, markdown signs or long links.
+function speakable(md) {
+  return String(md)
+    .replace(/```[\s\S]*?(```|$)/g, '\n')
+    .replace(/^\s*\|.*\|\s*$/gm, '')                 // table rows
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, 'a link')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_~]{1,3}([^*_~\n]+)[*_~]{1,3}/g, '$1')
+    .replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+}
+const words = (t) => (t.match(/\S+/g) || []).length;
+function reply({ kind, id, cwd } = {}) {
+  if (!ID_RE.test(String(id || ''))) return { error: 'No conversation yet' };
+  let raw = null;
+  try { raw = kind === 'codex' ? codexReply(id) : claudeReply(id, cwd); } catch { raw = null; }
+  if (!raw) return { error: 'No reply to read yet' };
+  const text = speakable(raw).slice(0, 12000);
+  if (!text) return { error: 'The reply is only code' };
+  const all = text.split(/\s+/);
+  return { text, words: all.length, short: all.slice(0, 45).join(' ') + (all.length > 45 ? '…' : ''),
+    hash: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) };
+}
+const SUMMARY_PROMPT = 'Turn this coding assistant\'s reply into 2-3 short spoken sentences for someone listening on headphones. ' +
+  'Plain words, no code, no file paths, no markdown. Keep any question it asks. Same language as the reply. Answer with only those sentences.';
+// cmd = the full path of claude/codex (the server finds it with the login shell). Runs in a temp folder, no
+// tools, no hooks, nothing saved (Claude: --no-session-persistence; Codex: --ephemeral, read-only sandbox).
+function summarize({ kind, text, cmd } = {}) {
+  const { execFile } = require('child_process');
+  if (!cmd || !path.isAbsolute(cmd) || typeof text !== 'string' || !text.trim()) return Promise.resolve({ error: 'Cannot summarize' });
+  const env = { ...process.env, PATH: `${path.dirname(cmd)}:${process.env.PATH || '/usr/bin:/bin'}` };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-say-'));
+  const done = (r) => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} return r; };
+  return new Promise((resolve) => {
+    if (kind === 'codex') {
+      const out = path.join(tmp, 'out.txt');
+      const child = execFile(cmd, ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--color', 'never', '-o', out,
+        `${SUMMARY_PROMPT}\n\nThe reply:\n"""\n${text.slice(0, 12000)}\n"""`], { cwd: tmp, env, timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, () => {
+        let t = ''; try { t = fs.readFileSync(out, 'utf8').trim(); } catch {}
+        resolve(done(t ? { text: t.slice(0, 1500) } : { error: 'Codex gave no summary' }));
+      });
+      child.stdin && child.stdin.end();
+      return;
+    }
+    const child = execFile(cmd, ['-p', '--model', 'haiku', '--no-session-persistence', '--tools', '', '--settings', '{"disableAllHooks":true}', SUMMARY_PROMPT],
+      { cwd: tmp, env, timeout: 45000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+        const t = String(stdout || '').trim();
+        resolve(done(!err && t ? { text: t.slice(0, 1500) } : { error: 'Claude gave no summary' }));
+      });
+    child.stdin.end(text.slice(0, 12000));
+  });
+}
+
+// One entry point for both ways of calling this file. Returns plain JSON-able objects (or a promise of one).
 function run(method, arg, data) {
   switch (method) {
     case 'dirs': return { home: HOME, dirs: listDirs(arg) };
@@ -243,11 +357,13 @@ function run(method, arg, data) {
     case 'search': return { conversations: searchConversations(arg) };
     case 'upload': try { return { path: saveUpload(arg, data) }; } catch (e) { return { error: e.message }; }
     case 'clean': cleanUploads(); return {};
+    case 'reply': return reply(arg);
+    case 'summarize': return summarize(arg);
     default: return { error: 'unknown method' };
   }
 }
 
-module.exports = { run, fileKind, UPLOAD_MAX, IMAGE_MAX };
+module.exports = { run, fileKind, speakable, UPLOAD_MAX, IMAGE_MAX };
 
 // Called as the session user by the hub: node files.js <method>, {"arg":…, "data":base64} on stdin
 if (require.main === module) {
@@ -258,6 +374,6 @@ if (require.main === module) {
     let req = {};
     try { req = JSON.parse(input || '{}'); } catch {}
     const data = req.data ? Buffer.from(req.data, 'base64') : null;
-    process.stdout.write(JSON.stringify(run(process.argv[2], req.arg, data)));
+    Promise.resolve(run(process.argv[2], req.arg, data)).then((r) => process.stdout.write(JSON.stringify(r)));
   });
 }

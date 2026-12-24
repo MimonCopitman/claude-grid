@@ -310,12 +310,16 @@ function watchInterrupt(s, d) {
 let hasCodex = !!process.env.CLAUDE_GRID_CODEX_CMD;
 const HAS_CODEX = () => hasCodex;
 const KINDS = () => (hasCodex ? ['claude', 'codex'] : ['claude']);
+// Which programs this machine has, and where (full paths, found with the login shell like a session would):
+// codex → may start Codex sessions; claude/codex paths → 🔊 summaries run them directly.
+const toolPath = { claude: '', codex: '' };
 function detectCodex() {
-  if (process.env.CLAUDE_GRID_CODEX_CMD) return;
-  const look = 'command -v codex';
+  const look = 'for c in claude codex; do p=$(whence -p $c 2>/dev/null || type -P $c 2>/dev/null); echo "cg-tool $c=$p"; done';
   const [cmd, args] = SESSION_USER ? ['sudo', ['-n', '-u', SESSION_USER, '-H', '--', SESSION_SHELL, '-lic', look]] : [USER_SHELL, ['-lic', look]];
   const child = execFile(cmd, args, { timeout: 20000, env: { ...process.env, ZDOTDIR: process.env.ZDOTDIR || os.homedir() } }, (err, out) => {
-    const has = !err && /\/codex\s*$/m.test(String(out));
+    for (const m of String(out || '').matchAll(/^cg-tool (claude|codex)=(\/\S*)\s*$/gm)) toolPath[m[1]] = m[2];
+    if (process.env.CLAUDE_GRID_CODEX_CMD) return;
+    const has = !!toolPath.codex;
     if (has !== hasCodex) { hasCodex = has; sendList(); }
   });
   child.stdin && child.stdin.end();
@@ -601,11 +605,13 @@ function readBuffer(req, limit) { // binary body; null if larger than limit
   });
 }
 
-// ---------- 🎤 voice to text (hub only, opt-in: needs an OpenAI key set on the server) ----------
-// The app records your voice and sends it here; the hub forwards it to OpenAI's transcription API
-// (the key never leaves the server) and returns the text, which the app types into the prompt.
+// ---------- 🎤 voice to text (opt-in: needs the user's own OpenAI key, on the hub or on a Mac) ----------
+// The app records your voice and sends it to the server that serves the page; that server forwards it to
+// OpenAI's transcription API (the key never leaves it) and returns the text, which the app types into the prompt.
 // Only the recording goes out, only to api.openai.com; it is neither stored nor logged here.
-const voiceConfig = () => (HUB ? loadJSON(VOICE_FILE, null) : null);
+// 🔊 With the same key, the app may also ask for OpenAI's voice to read text aloud (/api/speak, a per-device
+// choice in Settings → Voice; the default is the device's own voice, which sends nothing anywhere).
+const voiceConfig = () => loadJSON(VOICE_FILE, null);
 const voiceOn = () => !!(voiceConfig() || {}).key;
 const VOICE_HINT = 'Claude Code, terminal, git, GitHub, npm, Node.js, TypeScript, JavaScript, Python, React, API, JSON, commit, push, pull request, deploy, server, hub, iPad.';
 function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
@@ -630,16 +636,63 @@ function openaiTranscribe(cfg, audio, type, { languages = true } = {}) {
 }
 async function transcribe(audio, type) {
   const cfg = voiceConfig();
-  if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up on the hub yet' };
+  if (!cfg || !cfg.key) return { status: 404, error: 'Voice is not set up yet: add your OpenAI key in Settings → Voice' };
   let r = await openaiTranscribe(cfg, audio, type);
   // the language hint (he, en) is optional: if OpenAI refuses it, let the model detect the language
   if (r.status === 400 && /language/i.test(r.error || '')) r = await openaiTranscribe(cfg, audio, type, { languages: false });
   if (r.status === 200 && typeof r.text === 'string') return { status: 200, text: r.text.trim() };
-  const why = r.status === 401 ? 'The OpenAI key was refused. Set it again on the server.'
+  const why = r.status === 401 ? 'The OpenAI key was refused. Add it again in Settings → Voice.'
     : r.status === 429 ? 'OpenAI says the quota is used up or too many requests. Check your OpenAI billing.'
     : r.status === 0 ? `Could not reach OpenAI (${r.error})` : `OpenAI error ${r.status}: ${r.error || 'unknown'}`;
   console.error(`Voice: transcription failed (HTTP ${r.status})`); // never the audio, text or key
   return { status: 502, error: why };
+}
+
+// the key: checked with OpenAI before it is saved (mode 600); afterwards only its last 4 characters are ever shown
+const KEY_RE = /^sk-[A-Za-z0-9_-]{20,300}$/;
+function checkOpenAIKey(key) {
+  return new Promise((resolve) => {
+    https.get('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, timeout: 15000 }, (r) => { r.resume(); resolve(r.statusCode); })
+      .on('timeout', function () { this.destroy(); }).on('error', () => resolve(0));
+  });
+}
+function saveVoiceKey(key) { saveJSON(VOICE_FILE, { ...(voiceConfig() || {}), provider: 'openai', model: (voiceConfig() || {}).model || 'gpt-transcribe', languages: ['he', 'en'], key }); }
+function speakOpenAI(cfg, text, lang) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ model: cfg.ttsModel || 'gpt-4o-mini-tts', voice: cfg.ttsVoice || 'alloy', input: text, response_format: 'mp3',
+      instructions: lang === 'he' ? 'Speak natural Israeli Hebrew, calm and clear.' : 'Speak calm and clear.' });
+    const req = https.request('https://api.openai.com/v1/audio/speech', { method: 'POST', timeout: 60000,
+      headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      const chunks = []; res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, audio: Buffer.concat(chunks) }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ status: 0 }));
+    req.end(body);
+  });
+}
+
+// ---------- 🔊 what a session would say: its last reply, short as it is or summarized (2.0.57) ----------
+// Runs on the machine that runs the session (a hub asks the Mac over its link, rpc "speech"). The reply is read from
+// the session's own conversation file (files.js, as the session user) and, when long, summarized by that session's
+// own program (Claude Haiku / Codex) with the user's own account: the same place the conversation already goes.
+// Nothing is stored except a small in-memory cache of summaries (by text hash), so "repeat" is instant.
+const speechCache = new Map();
+async function speechFor(s, { sum = true } = {}) {
+  if (!s) return { error: 'No such session' };
+  if (s.mode !== 'claude' && s.mode !== 'codex') return { error: 'Only Claude and Codex sessions can be read aloud' };
+  if (!s.claudeSessionId) return { error: 'No reply to read yet' };
+  const r = await asSessionUser('reply', { kind: s.mode, id: s.claudeSessionId, cwd: s.cwd });
+  if (!r || !r.text) return { error: (r && r.error) || 'No reply to read yet' };
+  if (r.words <= 60) return { text: r.text };
+  if (!sum) return { text: r.short, cut: true };
+  const key = `${s.id}:${r.hash}`;
+  if (speechCache.has(key)) return speechCache.get(key);
+  const cmd = process.env.CLAUDE_GRID_SUMMARY_CMD || toolPath[s.mode];
+  const sm = cmd ? await asSessionUser('summarize', { kind: s.mode, text: r.text, cmd }) : null;
+  const out = sm && sm.text ? { text: sm.text, summary: true } : { text: r.short, cut: true };
+  if (sm && sm.text) { speechCache.set(key, out); if (speechCache.size > 60) speechCache.delete(speechCache.keys().next().value); }
+  return out;
 }
 
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
@@ -811,15 +864,60 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // ----- 🎤 voice → text, 🔊 text → voice, the key, and what a session would say -----
+  const sameOrigin = () => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } };
   if (url.pathname === '/api/voice') {
-    if (!authed || !HUB) return json(res, 403, {});
+    if (!authed) return json(res, 403, {});
     if (req.method !== 'POST') return json(res, 405, {});
-    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    if (!sameOrigin()) return json(res, 403, {});
     const audio = await readBuffer(req, 24 * 1024 * 1024); // OpenAI's limit is 25 MB
     if (!audio) return json(res, 413, { error: 'Recording is too long' });
     if (!audio.length) return json(res, 400, { error: 'Nothing was recorded' });
     const r = await transcribe(audio, String(req.headers['content-type'] || '').split(';')[0]);
     return json(res, r.status, r.status === 200 ? { text: r.text } : { error: r.error });
+  }
+  if (url.pathname === '/api/voice-key') {
+    if (!authed) return json(res, 403, {});
+    const cfg = voiceConfig() || {};
+    if (req.method === 'GET') return json(res, 200, { set: !!cfg.key, last4: cfg.key ? cfg.key.slice(-4) : '' });
+    if (!sameOrigin()) return json(res, 403, {});
+    if (req.method === 'DELETE') { try { fs.unlinkSync(VOICE_FILE); } catch {} sendList(); return json(res, 200, { ok: true }); }
+    if (req.method !== 'POST') return json(res, 405, {});
+    let body = {}; try { body = JSON.parse(await readBody(req, 2000)); } catch {}
+    const key = String(body.key || '').trim();
+    if (!KEY_RE.test(key)) return json(res, 400, { error: 'That does not look like an OpenAI API key (it starts with "sk-")' });
+    const st = await checkOpenAIKey(key);
+    if (st !== 200) return json(res, 400, { error: st === 401 ? 'OpenAI refused this key' : st === 0 ? 'Could not reach OpenAI to check the key' : `OpenAI answered ${st} when checking the key` });
+    saveVoiceKey(key);
+    console.log('Voice: OpenAI key saved'); // never the key itself
+    sendList();
+    return json(res, 200, { ok: true, last4: key.slice(-4) });
+  }
+  if (url.pathname === '/api/speak') { // 🔊 optional OpenAI voice (the device's own voice is the default)
+    if (!authed) return json(res, 403, {});
+    if (req.method !== 'POST') return json(res, 405, {});
+    if (!sameOrigin()) return json(res, 403, {});
+    const cfg = voiceConfig();
+    if (!cfg || !cfg.key) return json(res, 404, { error: 'No OpenAI key: add it in Settings → Voice' });
+    let body = {}; try { body = JSON.parse(await readBody(req, 20000)); } catch {}
+    const text = String(body.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
+    if (!text) return json(res, 400, { error: 'Nothing to say' });
+    const r = await speakOpenAI(cfg, text, body.lang === 'he' ? 'he' : 'en');
+    if (r.status !== 200 || !r.audio || !r.audio.length) { console.error(`Voice: speech failed (HTTP ${r.status})`); return json(res, 502, { error: r.status === 401 ? 'OpenAI refused the key' : r.status === 429 ? 'OpenAI quota used up or too many requests' : 'OpenAI could not make the voice' }); }
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': r.audio.length, 'Cache-Control': 'no-store' });
+    return res.end(r.audio);
+  }
+  if (url.pathname === '/api/speech') { // 🔊 the session's last reply, or a short summary of it
+    if (!authed) return json(res, 403, {});
+    if (req.method !== 'GET') return json(res, 405, {});
+    const id = String(url.searchParams.get('id') || '');
+    const remote = HUB ? splitId(id) : null;
+    if (remote) {
+      const r = await agentRpc(remote[0], 'speech', remote[1], { sum: url.searchParams.get('sum') !== '0' }, 75000);
+      return json(res, r && r.text ? 200 : 404, r || { error: 'That Mac did not answer (offline, or older than 2.0.57)' });
+    }
+    const r = await speechFor(sessions.get(id), { sum: url.searchParams.get('sum') !== '0' });
+    return json(res, r.text ? 200 : 404, r);
   }
 
   // ----- hub: push notifications (this device's subscription) -----
@@ -1634,6 +1732,7 @@ function handleClientMessage(m, ws) {
         macBrowser.op(m);
         break;
       case 'rpc': { // a hub asking this machine for folders / conversations, or to save an attachment
+        if (m.method === 'speech') { speechFor(sessions.get(String(m.path || '')), { sum: m.sum !== false }).then((result) => ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result }))); break; }
         if (!['dirs', 'conversations', 'projects', 'search', 'upload'].includes(m.method)) { ws.send(JSON.stringify({ t: 'rpcResult', rid: m.rid, result: null })); break; }
         const data = m.method === 'upload' ? Buffer.from(String(m.data || ''), 'base64') : null;
         asSessionUser(m.method, m.method === 'upload' ? m.name : m.path, data)
@@ -1731,13 +1830,11 @@ async function cli(cmd, arg) {
         });
       });
     }
-    if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) { console.log('That does not look like an OpenAI API key (it starts with "sk-"). Nothing was saved.'); return true; }
-    const ok = await new Promise((resolve) => {
-      https.get('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, timeout: 15000 }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', () => resolve(0));
-    });
+    if (!KEY_RE.test(key)) { console.log('That does not look like an OpenAI API key (it starts with "sk-"). Nothing was saved.'); return true; }
+    const ok = await checkOpenAIKey(key);
     if (ok !== 200) { console.log(ok === 401 ? 'OpenAI refused this key. Nothing was saved.' : `Could not check the key (HTTP ${ok}). Nothing was saved.`); return true; }
-    saveJSON(VOICE_FILE, { provider: 'openai', model: 'gpt-transcribe', languages: ['he', 'en'], key });
-    console.log('Key checked and saved. 🎤 appears in Claude Grid after a restart: systemctl restart claude-grid');
+    saveVoiceKey(key);
+    console.log('Key checked and saved. 🎤 appears in Claude Grid after a restart (or set it in Settings → Voice instead).');
     return true;
   }
   if (cmd === 'remove-voice-key') { try { fs.unlinkSync(VOICE_FILE); } catch {} console.log('Voice key removed.'); return true; }

@@ -44,7 +44,7 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
   - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
-- on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** (OpenAI speech-to-text, set up on the server).
+- on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots and videos** to any session, and **🎤 speak instead of typing** / **🔊 hear what a session needs** (see [Voice](#voice-talk-and-listen)).
 
 ### Set up the hub, step by step (about 30 minutes, mostly waiting)
 
@@ -249,6 +249,29 @@ in one place:
 The buttons use one set of line icons with a word next to them (Grid · Focus · Turbo · Todos · Hub · Chrome ·
 Settings · New session). On a session's header: todos · ✓ Done · snooze (moon) · rename (pencil) · hide (crossed-out
 eye) · focus · restart · close.
+
+## Voice: talk and listen
+
+**Talk instead of typing (🎤):** click the microphone in a session's header (or press **⌥Space**), talk, then click it
+again. Your words are typed into the prompt but **not sent**, so you can check them and press ↩. On the iPhone/iPad the
+microphone is on the key bar. English and Hebrew both work.
+
+**Hear what a session needs (🔊):** click the speaker in a session's header (or **⌥⇧Space**; on the iPhone: the session's
+⋯ menu → **Read aloud**). A question or permission is read with its options; a finished reply is read as it is when
+it's short, and as a 2–3 sentence summary when it's long. Click the speaker again to stop.
+
+Set it up in **Settings → Voice**:
+- **OpenAI key** (for 🎤): an API key from [platform.openai.com → API keys](https://platform.openai.com/api-keys), not your
+  ChatGPT sign-in. Paste it and press **Save**: it's checked with OpenAI, then kept only on the computer that serves the
+  page (this Mac, or your hub on the hub page) and never shown again (only its last 4 characters). **Remove** deletes it.
+  Speech-to-text costs about $0.006 per minute of talking.
+- **Reading voice**: **Device voice** (the default: free, nothing leaves the device) or **OpenAI voice** (more natural;
+  the text it reads goes to OpenAI).
+- **Summaries**: long replies are summarized by the session's own Claude (Haiku) or Codex with your own account, on the
+  computer that runs the session: the same place the conversation already goes. Off: the start of the reply is read.
+
+What leaves your computer: only your recording (to OpenAI, to turn it into text), and with OpenAI voice the text being
+read. Nothing is stored or logged. Hidden sessions are never read aloud: you only hear "A hidden session needs you".
 
 ## Codex sessions (OpenAI) next to Claude
 

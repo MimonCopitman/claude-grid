@@ -120,8 +120,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
   cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `hub-todos.json` (☑ a copy of each
   Mac's todos + the changes waiting for it; mode 600), `push-vapid.json` (push signing
-  key), `push-subs.json` (devices + each device's hidden list; mode 600), `voice.json` (OpenAI key
-  for 🎤, set with `node server.js set-voice-key`; mode 600; never sent to clients).
+  key), `push-subs.json` (devices + each device's hidden list; mode 600). Any machine: `voice.json` (OpenAI key
+  for 🎤/🔊, set in Settings → Voice or `node server.js set-voice-key`; mode 600; never sent to clients, only its last 4).
 - `~/.claude-grid/uploads/` (every machine): images/videos attached from the iPad/browser (`POST /api/upload`,
   login/token + same-origin; type checked by magic bytes; images 20 MB, videos 95 MB = under
   Cloudflare's 100 MB; deleted after 7 days; the Mac link accepts messages up to 256 MB). For a Mac's
@@ -157,7 +157,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    line, end-to-end encrypted (RFC 8291), only to push services in `push.js` ALLOWED_HOSTS,
    hidden sessions without name. Never put terminal output in a push.
    Voice (🎤) is the other opt-in exception: only the user's recording, only to api.openai.com,
-   only when a key is set on the hub; audio/text/key are never stored or logged by the hub.
+   only when the user set a key (Settings → Voice, on the machine serving the page); audio/text/key are never stored or
+   logged. 🔊 Optional **OpenAI voice** (a per-device choice, default off) sends only the text being read, to the same API.
+   🔊 **Summaries** run the session's own `claude -p --model haiku` / `codex exec` on the session's machine (the
+   provider that already gets that conversation), no tools, no hooks, nothing saved. Nothing else, nowhere else.
 9. **Hub: keep sessions and the hub apart.** Sessions run as `claude`, the hub as `cgrid`; sessions
    only ever hold their own hook token; the app code and Claude Code rules stay root-owned.
 
@@ -367,6 +370,18 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `/etc/codex/config.toml` (workspace-write, on-request, no update check, Playwright MCP on :9222); on the hub
   `codexArgs` adds no hooks (they come from the policy). Tests: `CLAUDE_GRID_CODEX_CMD`, and a scratch `CODEX_HOME`
   with a link to auth.json so trust answers don't land in the user's real Codex settings.
+- **🎤🔊 Voice (2.0.57)**: the key lives on the server of the page (`/api/voice-key`: GET → set/last4, POST checks it with
+  OpenAI's /v1/models first, DELETE; login/token + same origin). `/api/voice` (speech → text) and `/api/speak` (OpenAI
+  voice) run there too. **What a session would say** comes from the session's machine: `/api/speech?id=` → `speechFor()`
+  → files.js `reply` (as the session user: the last assistant text of the newest turn from the conversation file, found
+  by the session's id, never by a path from outside; markdown/code stripped) and, over 60 words, `summarize`
+  (`toolPath` = full paths of claude/codex found with the login shell in `detectCodex`; Codex: `--ephemeral -s read-only`,
+  no `-m`: a ChatGPT sign-in refuses other models). A hub asks a Mac with rpc `speech` (Macs older than 2.0.57: 404).
+  Summaries are cached in memory by text hash. Questions/permissions are read off the screen (`readMenu`, now with
+  `detail` = the command/file lines above the question). The UI speaks with `speechSynthesis` one sentence at a time
+  (browsers cut long utterances), `unlockAudio()` on the click (iOS plays sound only after a tap, and the summary
+  arrives later). Mac app: `NSMicrophoneUsageDescription` + a permission handler that allows only audio, only for our own
+  pages; Edit menu **Talk** (⌥Space) / **Read Aloud** (⌥⇧Space). Tests: `CLAUDE_GRID_SUMMARY_CMD` = a stand-in summarizer.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
