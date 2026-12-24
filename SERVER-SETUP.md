@@ -133,6 +133,8 @@ The tunnel is remembered too: later updates keep it.
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
 > Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.
+> The **Mac app** (View → All Machines) also has its own sign-in, separate from Chrome: do it in the app's window
+> (2.0.62 or newer; before, the app sent the sign-in to Chrome and stayed signed out).
 
 ## 4. Sign Claude in on the server (once)
 

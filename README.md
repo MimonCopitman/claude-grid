@@ -87,7 +87,7 @@ link; open it, sign in, and paste the code back.
 Running `bash hub.sh setup …` again later is safe: it updates the server to the newest release and keeps your password,
 sessions and connected Macs. Everything the script does by hand, and the security details: **SERVER-SETUP.md**.
 
-Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). See SERVER-SETUP.md.
+Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). The Mac app asks for that code in its own window. See SERVER-SETUP.md.
 
 When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
 

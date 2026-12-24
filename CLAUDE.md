@@ -412,6 +412,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   claude's parents reach the session's terminal (`s.pty.pid`) without passing another claude/codex/node (`ps`, cached per
   pid). No pid / ps fails / process gone → counts, as before. `claude --resume <id>` finds a conversation from any folder,
   and an unknown id is an error (never another conversation), so a wrong id was the only way in.
+- **Cloudflare sign-in in the Mac app (2.0.62)**: the hub *redirects* the window to `*.cloudflareaccess.com` (no
+  `will-navigate` for that), but the sign-in's own steps (Send login code, an identity provider) do fire it, and were sent
+  to Chrome: Chrome got signed in, the app never. `will-navigate` now lets https steps stay in the window while the page
+  on screen isn't ours (`ours()`, compared by origin) in the hub view; links from our own pages still open in the browser.
+  The preload bridge answers only our own pages (`onPage`/`fromOurs`): add new page → app messages with `onPage`.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

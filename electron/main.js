@@ -18,6 +18,8 @@ const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 const viewFile = () => path.join(app.getPath('userData'), 'view.json');
 // "This Mac" shows only local sessions; "All Machines" opens your hub in this window.
 const hubUrl = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude-grid', 'hub.json'), 'utf8')).url || null; } catch { return null; } };
+// our own pages: this Mac's server or your hub (whole origin, so "https://hub.example.com.evil.com" is not ours)
+const ours = (u) => { try { const o = new URL(u).origin; const hub = hubUrl(); return o === `http://127.0.0.1:${PORT}` || !!(hub && o === new URL(hub).origin); } catch { return false; } };
 let viewMode = (() => { try { return JSON.parse(fs.readFileSync(viewFile(), 'utf8')).mode || 'local'; } catch { return 'local'; } })();
 let localUrl = null;
 let themePrefForMenu = 'auto';
@@ -89,16 +91,18 @@ async function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith(`http://127.0.0.1:${PORT}`)) return;
-    const hub = hubUrl();
-    if (hub && url.startsWith(hub)) return; // your hub (login page, etc.)
+    if (ours(url)) return;
+    // Signing in to a hub behind Cloudflare Access: the hub redirected this window to the sign-in page, and its
+    // steps (email code, or an identity provider) must stay here. In Chrome they'd sign in Chrome, not the app.
+    // Our own pages can't get here by a link: from them, every other address still opens in the browser.
+    const here = win.webContents.getURL();
+    if (viewMode === 'hub' && /^https:/i.test(here) && !ours(here) && /^https:/i.test(url)) return;
     e.preventDefault();
     if (/^https?:\/\//i.test(url)) shell.openExternal(url); // never open dropped local files
   });
 
   // 🎤 the microphone, only for our own pages (this Mac's server or your hub), only audio; macOS asks once
   // (Info.plist NSMicrophoneUsageDescription). Every other permission stays as Electron's default (allowed).
-  const ours = (u) => { try { const o = new URL(u).origin; const hub = hubUrl(); return o === `http://127.0.0.1:${PORT}` || (hub && o === new URL(hub).origin); } catch { return false; } };
   win.webContents.session.setPermissionRequestHandler((wc, permission, done, details) => {
     if (permission !== 'media') return done(true);
     const types = (details && details.mediaTypes) || [];
@@ -236,23 +240,26 @@ function buildMenu(themePref = 'auto') {
 }
 
 // ---------- bridge from the page ----------
-ipcMain.on('badge', (_e, text) => { if (app.dock) app.dock.setBadge(text || ''); });
-ipcMain.on('attention', () => { if (app.dock && (!win || !win.isFocused())) app.dock.bounce('informational'); });
-ipcMain.on('show', () => showWindow());
-ipcMain.on('theme', (_e, pref) => {
+// Only our own pages may use it, not a sign-in page shown in the window on the way to the hub.
+const fromOurs = (e) => ours(e.senderFrame && e.senderFrame.url);
+const onPage = (name, fn) => ipcMain.on(name, (e, ...args) => { if (fromOurs(e)) fn(e, ...args); else e.returnValue = false; });
+onPage('badge', (_e, text) => { if (app.dock) app.dock.setBadge(text || ''); });
+onPage('attention', () => { if (app.dock && (!win || !win.isFocused())) app.dock.bounce('informational'); });
+onPage('show', () => showWindow());
+onPage('theme', (_e, pref) => {
   nativeTheme.themeSource = pref === 'light' ? 'light' : pref === 'dark' ? 'dark' : 'system';
   buildMenu(pref);
 });
-ipcMain.on('confirm', (e, q) => {
+onPage('confirm', (e, q) => {
   const r = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['OK', 'Cancel'], defaultId: 0, cancelId: 1, message: q });
   e.returnValue = r === 0;
 });
-ipcMain.on('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
+onPage('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
 // ⬆ updates (see updater.js): the page shows the banner and sends the buttons back
 let reopenAfterUpdate = false;
 // + auto (Download Updates Automatically) and this app's version: the Settings screen shows both
 const sendUpdate = (st) => { if (win && !win.isDestroyed()) win.webContents.send('update', { ...st, auto: updater.auto(), current: app.getVersion() }); };
-ipcMain.on('update', (_e, what) => {
+onPage('update', (_e, what) => {
   if (what === 'state') sendUpdate(updater.state());
   else if (what === 'check') updater.check({ manual: true });
   else if (what === 'auto-on' || what === 'auto-off') { updater.setAuto(what === 'auto-on'); buildMenu(themePrefForMenu); sendUpdate(updater.state()); }
