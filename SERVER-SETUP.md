@@ -133,8 +133,8 @@ The tunnel is remembered too: later updates keep it.
 > **With Cloudflare Access:** the home-screen app keeps its own sign-in, separate from Safari, so it asks
 > for the Cloudflare email code once by itself. When that sign-in expires, the app reloads and shows the
 > Cloudflare page again. If it ever says "Sign-in needed", close the app (swipe it away) and open it again.
-> The **Mac app** (View → All Machines) also has its own sign-in, separate from Chrome: do it in the app's window
-> (2.0.62 or newer; before, the app sent the sign-in to Chrome and stayed signed out).
+> The **Mac app** (Settings → Hub & machines → Sign in…) also has its own sign-in, separate from Chrome: the Cloudflare
+> code and then the hub password, in the app's small sign-in window.
 
 ## 4. Sign Claude in on the server (once)
 
@@ -152,7 +152,8 @@ shows on your phone, sign in to your ChatGPT account and enter the code. The sig
 1. In the hub: **💻 Machines → Add a Mac**. Give it a name (for example "MacBook Pro") and click **Create pairing code**.
 2. On the Mac, in Claude Grid: **☁ Hub**. Paste the **hub address** and the **pairing code**, then click **Connect**.
 3. That's it. The Mac's sessions appear in the hub, each labeled with the computer's name (💻 MacBook Pro).
-4. To see **all** machines in the Mac app's window too: **View → All Machines (Hub)**. To go back: **View → This Mac**.
+4. To see **all** machines in the Mac app's window too: **Settings → Hub & machines → Sign in…** with the hub password (once per Mac).
+   The window then shows every machine's sessions next to this Mac's own. A Mac that is only paired (no sign-in) never sees the others.
 
 > Each Mac gets its own code. To disconnect a computer permanently: **💻 Machines → Remove**, and its code stops working.
 > If a Mac is off or asleep, its terminals show grey with "offline" and reconnect on their own when it's back.

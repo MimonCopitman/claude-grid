@@ -1163,3 +1163,9 @@ body.phone #vbar .vb-btns .vb-talk { grid-column: 1 / -1; height: 72px; font-siz
 body.phone #vbar .vb-btns button:not(.vb-talk) { height: 48px; }
 /* 💸 OpenAI spending limit reached (2.0.60) */
 .st-warn { color: var(--needs-text); }
+/* ⌨ Settings → Shortcuts: the full list, grouped (2.0.63) */
+.st-keys-all { gap: 0; }
+.st-keys-all h4 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.st-keys-all h4:first-child { margin-top: 0; }
+.st-key-row { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.st-key-row > span:last-child { white-space: nowrap; flex: none; }

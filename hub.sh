@@ -96,7 +96,7 @@ after_connect_note() {
   cat <<EOF
 
   The hub:          $ADDR   (sign in with your hub password)
-  On this Mac:      View → All Machines shows every Mac and the server in one window.
+  On this Mac:      Settings → Hub & machines → Sign in… (hub password, once): every machine in one window.
   iPhone / iPad:    open the address in Safari → Share → Add to Home Screen.
   Another Mac:      run  bash hub.sh connect $T  there,
                     or here:  bash hub.sh invite $T "Its name"  and paste the result in its Claude Grid → Hub.

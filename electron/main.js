@@ -1,6 +1,6 @@
 // Claude Grid — macOS app shell (Electron).
 // Runs the same server in-process and shows the UI in a native window.
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog, nativeTheme, systemPreferences } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, nativeTheme, systemPreferences, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -15,25 +15,54 @@ let grid = null;     // server module when we host it ourselves
 let quitting = false;
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
-const viewFile = () => path.join(app.getPath('userData'), 'view.json');
-// "This Mac" shows only local sessions; "All Machines" opens your hub in this window.
+// 🪟 2.0.63: one window shows every machine. This Mac's sessions come from its own server; the hub's and the other
+// Macs' come through it too, once you signed in to the hub (Hub → Sign in, a small window). No more view switch.
 const hubUrl = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude-grid', 'hub.json'), 'utf8')).url || null; } catch { return null; } };
-// our own pages: this Mac's server or your hub (whole origin, so "https://hub.example.com.evil.com" is not ours)
-const ours = (u) => { try { const o = new URL(u).origin; const hub = hubUrl(); return o === `http://127.0.0.1:${PORT}` || !!(hub && o === new URL(hub).origin); } catch { return false; } };
-let viewMode = (() => { try { return JSON.parse(fs.readFileSync(viewFile(), 'utf8')).mode || 'local'; } catch { return 'local'; } })();
+const hubOriginOf = () => { try { return new URL(hubUrl()).origin; } catch { return ''; } };
+// our own page: this Mac's server (whole origin, so "http://127.0.0.1:7681.evil.com" is not ours)
+const ours = (u) => { try { return new URL(u).origin === `http://127.0.0.1:${PORT}`; } catch { return false; } };
 let localUrl = null;
 let themePrefForMenu = 'auto';
-function setViewMode(mode) {
-  viewMode = mode;
-  try { fs.writeFileSync(viewFile(), JSON.stringify({ mode })); } catch {}
-  loadCurrentView();
-  buildMenu(themePrefForMenu);
+
+// the hub sign-in (cookie cg_hub, + Cloudflare's if the hub is behind Access) → this Mac's server, in memory only
+let lastCookie = null;
+async function passHubLogin() {
+  if (!grid || !grid.setHubView) return; // a server started from Terminal: it shows this Mac only
+  const origin = hubOriginOf();
+  let cookie = '';
+  if (origin) {
+    try {
+      const list = await session.defaultSession.cookies.get({ url: origin + '/' });
+      if (list.some((c) => c.name === 'cg_hub' && c.value)) cookie = list.map((c) => `${c.name}=${c.value}`).join('; ');
+    } catch {}
+  }
+  if (cookie !== lastCookie) { lastCookie = cookie; grid.setHubView(cookie); }
 }
-function loadCurrentView() {
-  if (!win) return;
-  const hub = hubUrl();
-  if (viewMode === 'hub' && hub) win.loadURL(hub + '/');
-  else if (localUrl) win.loadURL(localUrl);
+let signWin = null;
+function hubSignIn() {
+  const origin = hubOriginOf();
+  if (!origin) { dialog.showMessageBox(win, { type: 'info', message: 'Connect this Mac to a hub first', detail: 'Settings → Hub & machines.' }); return; }
+  if (signWin && !signWin.isDestroyed()) { signWin.focus(); return; }
+  signWin = new BrowserWindow({ parent: win, modal: false, width: 480, height: 680, title: 'Sign in to your hub', backgroundColor: '#0e1013',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } }); // no preload: no bridge to the app
+  const wc = signWin.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e, url) => { if (!/^https:/i.test(url) && !url.startsWith(origin)) e.preventDefault(); }); // the hub + its sign-in (Cloudflare), https only
+  const check = async () => {
+    let u; try { u = new URL(wc.getURL()); } catch { return; }
+    if (u.origin === origin && u.pathname === '/') { // the hub let us in: its page, not /login
+      await passHubLogin();
+      if (signWin && !signWin.isDestroyed()) signWin.close();
+    }
+  };
+  wc.on('did-navigate', check);
+  signWin.on('closed', () => { signWin = null; passHubLogin(); });
+  signWin.loadURL(origin + '/login').catch(() => {});
+}
+async function hubSignOut() {
+  const origin = hubOriginOf();
+  if (origin) try { await session.defaultSession.cookies.remove(origin + '/', 'cg_hub'); } catch {}
+  passHubLogin();
 }
 
 function isUp() {
@@ -92,12 +121,7 @@ async function createWindow() {
   });
   win.webContents.on('will-navigate', (e, url) => {
     if (ours(url)) return;
-    // Signing in to a hub behind Cloudflare Access: the hub redirected this window to the sign-in page, and its
-    // steps (email code, or an identity provider) must stay here. In Chrome they'd sign in Chrome, not the app.
-    // Our own pages can't get here by a link: from them, every other address still opens in the browser.
-    const here = win.webContents.getURL();
-    if (viewMode === 'hub' && /^https:/i.test(here) && !ours(here) && /^https:/i.test(url)) return;
-    e.preventDefault();
+    e.preventDefault(); // the hub sign-in has its own window (hubSignIn), so this one never leaves our page
     if (/^https?:\/\//i.test(url)) shell.openExternal(url); // never open dropped local files
   });
 
@@ -112,7 +136,7 @@ async function createWindow() {
     systemPreferences.askForMediaAccess('microphone').then(done, () => done(false));
   });
 
-  win.on('focus', () => buildMenu(themePrefForMenu)); // picks up a newly connected hub
+  win.on('focus', () => { buildMenu(themePrefForMenu); passHubLogin(); }); // picks up a newly connected hub
   const saveBounds = () => { try { fs.writeFileSync(boundsFile(), JSON.stringify(win.getBounds())); } catch {} };
   win.on('resize', saveBounds);
   win.on('move', saveBounds);
@@ -122,18 +146,12 @@ async function createWindow() {
     if (!quitting) { e.preventDefault(); win.hide(); }
   });
 
-  // if the hub can't be reached, fall back to this Mac's own view
-  win.webContents.on('did-fail-load', (_e, code, _desc, url, isMain) => {
-    const hub = hubUrl();
-    if (isMain && hub && url.startsWith(hub) && localUrl && code !== -3) {
-      win.loadURL(localUrl);
-      dialog.showMessageBox(win, { type: 'warning', message: 'Your hub can’t be reached right now', detail: 'Showing this Mac’s sessions. Choose View → All Machines to try again.' });
-    }
-  });
   try {
     localUrl = await serverUrl();
-    if (viewMode === 'hub' && hubUrl()) await win.loadURL(hubUrl() + '/').catch(() => {});
-    else await win.loadURL(localUrl);
+    await win.loadURL(localUrl);
+    passHubLogin();
+    // the hub login changed (signed in, out, or it ran out): tell this Mac's server
+    session.defaultSession.cookies.on('changed', (_e, c) => { if (c && (c.name === 'cg_hub' || /^CF_/.test(c.name))) setTimeout(passHubLogin, 200); });
   } catch (e) {
     dialog.showErrorBox('Claude Grid could not start', `${e.message}\n\nIs port ${PORT} used by another app?`);
     quitting = true;
@@ -144,10 +162,6 @@ async function createWindow() {
 function buildMenu(themePref = 'auto') {
   themePrefForMenu = themePref;
   const hub = hubUrl();
-  const views = [
-    { label: 'This Mac', type: 'radio', checked: viewMode !== 'hub' || !hub, accelerator: 'CmdOrCtrl+Alt+1', click: () => setViewMode('local') },
-    { label: hub ? 'All Machines (Hub)' : 'All Machines (connect to a hub first: ☁ Hub)', type: 'radio', enabled: !!hub, checked: viewMode === 'hub' && !!hub, accelerator: 'CmdOrCtrl+Alt+2', click: () => setViewMode('hub') },
-  ];
   const appearance = [['auto', 'Auto (follow macOS)'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => ({
     label, type: 'radio', checked: themePref === id, click: () => send('theme', id),
   }));
@@ -161,6 +175,7 @@ function buildMenu(themePref = 'auto') {
         { role: 'about' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') },
         { label: 'Check for Updates…', click: () => updater.check({ manual: true }) },
+        { label: 'Sign in to Your Hub…', click: () => hubSignIn() },
         { label: 'Download Updates Automatically', type: 'checkbox', checked: updater.auto(), click: (it) => { updater.setAuto(it.checked); sendUpdate(updater.state()); } },
         { type: 'separator' },
         { role: 'services' },
@@ -213,8 +228,6 @@ function buildMenu(themePref = 'auto') {
     {
       label: 'View',
       submenu: [
-        ...views,
-        { type: 'separator' },
         { label: 'Grid', accelerator: 'CmdOrCtrl+G', click: () => send('grid') },
         { label: 'Focus on One Terminal', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('focus') },
         { label: 'Toggle Grid / Focus', accelerator: 'CmdOrCtrl+Enter', click: () => send('toggleView') },
@@ -235,6 +248,7 @@ function buildMenu(themePref = 'auto') {
       ],
     },
     { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: () => send('shortcuts') }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -254,6 +268,7 @@ onPage('confirm', (e, q) => {
   const r = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['OK', 'Cancel'], defaultId: 0, cancelId: 1, message: q });
   e.returnValue = r === 0;
 });
+onPage('hub', (_e, what) => { if (what === 'signin') hubSignIn(); else if (what === 'signout') hubSignOut(); });
 onPage('open', (_e, url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
 // ⬆ updates (see updater.js): the page shows the banner and sends the buttons back
 let reopenAfterUpdate = false;

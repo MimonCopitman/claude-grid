@@ -14,4 +14,6 @@ contextBridge.exposeInMainWorld('claudeGridNative', {
   // ⬆ app updates: state changes come in; the banner's buttons go out ('state' | 'check' | 'restart')
   onUpdate: (cb) => ipcRenderer.on('update', (_e, st) => cb(st)),
   update: (what) => ipcRenderer.send('update', String(what)),
+  // 🪟 sign in to / out of your hub, so this window also shows the other machines' sessions ('signin' | 'signout')
+  hub: (what) => ipcRenderer.send('hub', String(what)),
 });

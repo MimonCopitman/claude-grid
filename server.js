@@ -249,8 +249,9 @@ const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
 const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), voiceLimit: voiceLimitNow(), version: APP_VERSION,
   canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
+  ...(HUB ? {} : { hubView: { state: hubView.state, name: hubView.hubName, n: hubView.order.length } }),
   // which agents each machine can start ('local' = this one); a Mac older than 2.0.56 sends none: Claude only
-  kinds: { local: KINDS(), ...(HUB ? Object.fromEntries([...agents.values()].map((a) => [a.key, a.kinds || ['claude']])) : {}) },
+  kinds: { ...(!HUB && hubView.state === 'on' ? hubView.kinds || {} : {}), local: KINDS(), ...(HUB ? Object.fromEntries([...agents.values()].map((a) => [a.key, a.kinds || ['claude']])) : {}) },
   ...(HUB ? { versions: Object.fromEntries([...agents.values()].map((a) => [a.key, a.version || ''])) } : {}) });
 // Machines connected to a hub get the plain local list; UI windows get uiList().
 function sendList() {
@@ -895,6 +896,11 @@ const server = http.createServer(async (req, res) => {
     const p = url.searchParams.get('path');
     const method = url.pathname.slice(5); // dirs | conversations | projects | search (⌘K: past conversations by what you asked)
     if (HUB && machine && machine !== 'local') return json(res, 200, (await agentRpc(machine, method, p)) || {});
+    if (!HUB && machine && machine !== 'local') { // 🪟 another machine, through the hub (the same question the hub page asks)
+      if (!/^(hub|m[0-9a-f]{6})$/.test(machine)) return json(res, 200, {});
+      const r = await hubViewHttp('GET', `/api/${method}?${new URLSearchParams({ ...(p != null ? { path: p } : {}), machine: machine === 'hub' ? 'local' : machine })}`, null, null, 30000);
+      return json(res, 200, r.status === 200 ? r.json : {});
+    }
     return json(res, 200, markOpen(await asSessionUser(method, p)));
   }
 
@@ -923,6 +929,10 @@ const server = http.createServer(async (req, res) => {
     if (Number(req.headers['content-length']) > UPLOAD_MAX) return tooBig();
     const buf = await readBuffer(req, UPLOAD_MAX);
     if (!buf) return tooBig();
+    if (!HUB && isRemote(id)) { // 🪟 another machine's session: the file goes there through the hub
+      const r = await hubViewHttp('POST', `/api/upload?${new URLSearchParams({ id: id.slice(RV.length), name })}`, buf, req.headers['content-type'], 60000 + buf.length / 20);
+      return json(res, r.status === 200 ? 200 : r.status === 413 ? 413 : 400, r.json || { error: 'The hub did not take the file' });
+    }
     const sp = HUB ? splitId(id) : null;
     if (sp) { // a session on a Mac: send the image there, through its link to this hub
       const a = agents.get(sp[0]);
@@ -1070,6 +1080,10 @@ const server = http.createServer(async (req, res) => {
     if (!authed) return json(res, 403, {});
     if (req.method !== 'GET') return json(res, 405, {});
     const id = String(url.searchParams.get('id') || '');
+    if (!HUB && isRemote(id)) { // 🪟 another machine's session: ask the hub
+      const r = await hubViewHttp('GET', `/api/speech?${new URLSearchParams({ id: id.slice(RV.length), sum: url.searchParams.get('sum') === '0' ? '0' : '1' })}`);
+      return json(res, r.status === 200 ? 200 : 404, r.json || { error: 'The hub did not answer' });
+    }
     const remote = HUB ? splitId(id) : null;
     if (remote) {
       const r = await agentRpc(remote[0], 'speech', remote[1], { sum: url.searchParams.get('sum') !== '0' }, 75000);
@@ -1122,10 +1136,10 @@ const server = http.createServer(async (req, res) => {
       const cfId = String(body.cfId || '').trim() || old.cfId || '', cfSecret = String(body.cfSecret || '').trim() || old.cfSecret || '';
       if ((cfId && !/^[\w.-]{10,200}$/.test(cfId)) || (cfSecret && !/^[\w.-]{10,200}$/.test(cfSecret)) || (!cfId !== !cfSecret)) return json(res, 400, { error: 'Enter both the Client ID and the Client Secret of the Cloudflare service token' });
       saveJSON(HUB_CONFIG_FILE, { url: u, token, name: String(body.name || old.name || MACHINE_NAME).slice(0, 40), ...(cfId ? { cfId, cfSecret } : {}) });
-      connectHub();
+      connectHub(); connectHubView();
       return json(res, 200, { ok: true });
     }
-    if (req.method === 'DELETE') { try { fs.unlinkSync(HUB_CONFIG_FILE); } catch {} connectHub(); return json(res, 200, { ok: true }); }
+    if (req.method === 'DELETE') { try { fs.unlinkSync(HUB_CONFIG_FILE); } catch {} connectHub(); connectHubView(); return json(res, 200, { ok: true }); }
     const cfg = hubConfig();
     return json(res, 200, { url: cfg && cfg.url, name: (cfg && cfg.name) || MACHINE_NAME, paired: !!(cfg && cfg.token), cfToken: !!(cfg && cfg.cfId), ...hubState }); // never the secrets
   }
@@ -1655,6 +1669,7 @@ function attachAgent(ws, rec, nameHint, version = '') {
     for (const v of cbViewers.get(a.key) || []) if (v.readyState === 1) v.send(JSON.stringify({ t: 'cbState', offline: true, machine: a.name }));
   });
   sendList();
+  ws.send(JSON.stringify({ t: 'hubHello', key: a.key })); // 🪟 so the Mac can tell its own sessions apart in the hub's list
   ws.send(JSON.stringify({ t: 'hubVoice', ...voiceInfo() })); // 🔑 does the hub have a voice key (last 4 only)
   // ☑ todo changes made here while that Mac was away (or not confirmed by it yet)
   for (const op of (hubTodos[a.key] || { pending: [] }).pending) ws.send(JSON.stringify({ t: 'todo', ...op }));
@@ -1736,6 +1751,150 @@ let hubLink = null, hubTimer = null, hubBackoff = 1000;
 let hubState = { state: 'off' };
 const hubConfig = () => loadJSON(HUB_CONFIG_FILE, null);
 function broadcastHubState() { toUI({ t: 'hubState', ...hubState }); }
+// ---------- 🪟 every machine on a Mac (2.0.63) ----------
+// A Mac signed in to its hub (the hub password, once, in the Mac app's sign-in window) shows the hub's sessions and
+// the other Macs' next to its own: no "This Mac / All machines" switch. Its own sessions stay local (instant, and
+// they work without internet); the others come over a second WebSocket to the hub's normal /ws, signed in with the
+// same login cookie a browser gets (so the hub has no new way in). The cookie stays in the Mac app's cookie store and
+// in memory here: never logged, never saved by us, sent only to the hub. Remote ids are "h~<the hub's id>".
+const RV = 'h~';
+const isRemote = (id) => typeof id === 'string' && id.startsWith(RV);
+const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), hubName: '', timer: null, backoff: 2000 };
+let myHubKey = ''; // this Mac's machine key on the hub (hubHello): its own sessions come back from the hub, skip them
+const hubOrigin = () => { try { return new URL(hubConfig().url).origin; } catch { return ''; } };
+function setHubView(cookie) { // called by the Mac app: '' = not signed in
+  cookie = String(cookie || '');
+  if (HUB) return;
+  if (cookie === hubView.cookie && hubView.ws) return;
+  hubView.cookie = cookie;
+  connectHubView();
+}
+function hubViewState(st) { if (hubView.state !== st) { hubView.state = st; sendList(); } }
+function connectHubView() {
+  clearTimeout(hubView.timer);
+  if (hubView.ws) { const old = hubView.ws; hubView.ws = null; try { old.close(); } catch {} }
+  const cfg = hubConfig(), origin = hubOrigin();
+  if (HUB || !cfg || !cfg.url || !origin) { hubView.sessions.clear(); hubView.order = []; return hubViewState('off'); }
+  if (!hubView.cookie) return hubViewState('signin');
+  const headers = { Cookie: hubView.cookie, Origin: origin, 'User-Agent': `ClaudeGrid/${APP_VERSION}` };
+  if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
+  let ws;
+  try { ws = new WebSocket(origin.replace(/^http/i, 'ws') + '/ws', { headers, handshakeTimeout: 15000, maxPayload: 64 * 1024 * 1024 }); }
+  catch { return hubViewState('error'); }
+  hubView.ws = ws;
+  hubViewState(hubView.state === 'on' ? 'on' : 'connecting');
+  ws.on('open', () => { hubView.backoff = 2000; hubViewState('on'); });
+  ws.on('unexpected-response', (_q, res) => { // the login ran out (or Cloudflare wants a new sign-in): ask again
+    if (hubView.ws !== ws) return;
+    hubView.ws = null;
+    hubViewState([401, 403, 302, 303].includes(res.statusCode) ? 'signin' : 'error');
+    if (hubView.state === 'error') hubView.timer = setTimeout(connectHubView, hubView.backoff = Math.min(hubView.backoff * 2, 60000));
+    sendList();
+  });
+  ws.on('error', () => {});
+  ws.on('message', (raw) => { if (hubView.ws === ws) { let m; try { m = JSON.parse(raw); } catch { return; } onHubView(m); } });
+  ws.on('close', () => {
+    if (hubView.ws !== ws) return;
+    hubView.ws = null;
+    if (hubView.state !== 'signin') { hubViewState('error'); hubView.timer = setTimeout(connectHubView, hubView.backoff = Math.min(hubView.backoff * 2, 60000)); }
+    sendList();
+  });
+}
+// a session the hub lists that is really this Mac's own (it came back through our link): skip
+const mineOnHub = (x) => { const k = String(x.id || '').split('~')[0]; return String(x.id || '').includes('~') && (myHubKey ? k === myHubKey : x.machine === ((hubConfig() || {}).name || MACHINE_NAME)); };
+function onHubView(m) {
+  const mine = (id) => mineOnHub({ id, machine: (hubView.sessions.get(RV + id) || {}).machine });
+  switch (m.t) {
+    case 'list': {
+      if (!Array.isArray(m.sessions)) return;
+      hubView.hubName = String(m.machine || 'Hub').slice(0, 40);
+      if (m.kinds && typeof m.kinds === 'object') { // which agents each machine can start; the hub's own "local" = "hub" here
+        const k = {}; for (const [key, v] of Object.entries(m.kinds)) if (Array.isArray(v) && key !== myHubKey) k[key === 'local' ? 'hub' : key] = v.filter((x) => x === 'claude' || x === 'codex');
+        hubView.kinds = k;
+      }
+      const keep = new Set(), order = [];
+      for (const x of m.sessions) {
+        if (!x || typeof x.id !== 'string' || mineOnHub(x)) continue;
+        const rid = RV + x.id;
+        keep.add(rid); order.push(rid);
+        hubView.sessions.set(rid, { ...x, id: rid, remote: true, machine: x.machine || hubView.hubName, machineKey: x.machineKey && x.machineKey !== 'local' ? x.machineKey : 'hub' }); // the hub's own "local" isn't this Mac
+      }
+      for (const rid of [...hubView.sessions.keys()]) if (!keep.has(rid)) { hubView.sessions.delete(rid); hubView.buffers.delete(rid); toUI({ t: 'closed', id: rid }); }
+      hubView.order = order;
+      sendList();
+      break;
+    }
+    case 'output': case 'snapshot': {
+      if (!m.id || mine(m.id)) return;
+      const rid = RV + m.id;
+      let b = (m.t === 'snapshot' ? '' : hubView.buffers.get(rid) || '') + String(m.data || '');
+      if (b.length > SCROLLBACK_CHARS) b = b.slice(-SCROLLBACK_CHARS);
+      hubView.buffers.set(rid, b);
+      toUI({ ...m, id: rid });
+      break;
+    }
+    case 'status': case 'size': case 'snooze': {
+      if (!m.id || mine(m.id)) return;
+      const rid = RV + m.id, x = hubView.sessions.get(rid);
+      if (x) {
+        if (m.t === 'status') Object.assign(x, { status: m.status, message: m.message, since: m.since || Date.now() });
+        if (m.t === 'size') Object.assign(x, { cols: m.cols, rows: m.rows });
+        if (m.t === 'snooze') x.snoozeUntil = m.until || 0;
+      }
+      toUI({ ...m, id: rid });
+      break;
+    }
+    case 'closed': if (m.id && !mine(m.id)) { hubView.sessions.delete(RV + m.id); hubView.buffers.delete(RV + m.id); toUI({ t: 'closed', id: RV + m.id }); sendList(); } break;
+    case 'error': toUI({ t: 'error', message: `${hubView.hubName || 'Hub'}: ${String(m.message || '').slice(0, 300)}` }); break;
+    default: break; // todos, push, updates… stay the hub page's business
+  }
+}
+function hubViewList() {
+  // next to other machines, this Mac's own sessions are labelled "This Mac" (only in its own windows)
+  const local = hubView.order.length ? localList().map((x) => ({ ...x, machine: 'This Mac' })) : localList();
+  const online = hubView.state === 'on';
+  const remote = hubView.order.map((rid) => hubView.sessions.get(rid)).filter(Boolean).map((x) => (online ? x
+    : { ...x, offline: true, status: 'offline', message: `Can't reach ${hubView.hubName || 'the hub'} right now — it reconnects by itself` }));
+  return [...local, ...remote];
+}
+function hubViewGreet(ws) { for (const rid of hubView.order) if (hubView.buffers.has(rid)) ws.send(JSON.stringify({ t: 'snapshot', id: rid, data: hubView.buffers.get(rid) })); }
+// what this Mac's windows may do to another machine's session: the same as on the hub page
+const VIEW_OPS = new Set(['input', 'resize', 'close', 'restart', 'rename', 'ack', 'snooze']);
+function hubViewRoute(m) {
+  const fwd = (o) => { if (hubView.ws && hubView.ws.readyState === 1) hubView.ws.send(JSON.stringify(o)); };
+  if (m.t === 'create' && m.machine && m.machine !== 'local') { // a new session on the hub or another Mac
+    if (!hubView.ws || hubView.ws.readyState !== 1) { toUI({ t: 'error', message: `Can't reach ${hubView.hubName || 'the hub'} right now` }); return true; }
+    fwd({ ...m, machine: m.machine === 'hub' ? 'local' : m.machine });
+    return true;
+  }
+  if (isRemote(m.id)) { if (VIEW_OPS.has(m.t)) fwd({ ...m, id: m.id.slice(RV.length) }); return true; }
+  if (m.t === 'setTag' && Array.isArray(m.ids) && m.ids.some(isRemote)) {
+    fwd({ ...m, id: undefined, ids: m.ids.filter(isRemote).map((x) => x.slice(RV.length)) });
+    m.ids = m.ids.filter((x) => !isRemote(x));
+  }
+  if (m.t === 'setOrder' && Array.isArray(m.ids)) m.ids = m.ids.filter((x) => !isRemote(x)); // the others keep the hub's order
+  if (m.t === 'ack' && m.all) fwd(m);
+  return false;
+}
+// read aloud / attachments for another machine's session: the hub's own endpoints, with the hub login
+function hubViewHttp(method, pathQ, body, type, timeout = 90000) {
+  return new Promise((resolve) => {
+    const origin = hubOrigin(), cfg = hubConfig() || {};
+    if (!origin || !hubView.cookie) return resolve({ status: 503, json: { error: 'Not signed in to the hub' } });
+    const headers = { Cookie: hubView.cookie, Origin: origin, 'User-Agent': `ClaudeGrid/${APP_VERSION}` };
+    if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
+    if (body) { headers['Content-Type'] = type || 'application/octet-stream'; headers['Content-Length'] = body.length; }
+    const req = (origin.startsWith('https:') ? https : http).request(origin + pathQ, { method, headers, timeout }, (r) => {
+      const chunks = []; r.on('data', (c) => chunks.push(c));
+      r.on('end', () => { let j = {}; try { j = JSON.parse(Buffer.concat(chunks).toString()); } catch {} resolve({ status: r.statusCode, json: j }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ status: 502, json: { error: 'Could not reach the hub' } }));
+    req.end(body || undefined);
+  });
+}
+if (!HUB) { uiListHook = hubViewList; hubGreetHook = hubViewGreet; hubRouteHook = hubViewRoute; }
+
 function connectHub() {
   clearTimeout(hubTimer);
   if (hubLink) { const old = hubLink; hubLink = null; try { old.close(); } catch {} }
@@ -1841,6 +2000,7 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
+      case 'hubHello': if (ws.isHubLink && ws === hubLink && /^m[0-9a-f]{6}$/.test(m.key || '')) { myHubKey = m.key; } break;
       case 'hubVoice': if (ws.isHubLink && ws === hubLink) { hubVoice = { on: !!m.on, last4: String(m.last4 || '').slice(-4), limit: !!m.limit, limitAt: Number(m.limitAt) || 0 }; sendList(); } break;
       case 'voiceRes': if (ws.isHubLink) { const done = pendingVoice.get(m.rid); if (done) { pendingVoice.delete(m.rid); done(m); } } break;
       case 'awake': if (!ws.isHubLink) setAwake(!!m.on); break;
@@ -1950,6 +2110,8 @@ function start() {
                       : `\n  Claude Grid is running:\n  ${link}\n`);
       if (HUB && !loadJSON(AUTH_FILE, null)) console.log('  ⚠ No hub password yet. Run: node server.js set-password\n');
       connectHub();
+      // 🪟 the Mac app hands over its hub sign-in (setHubView); tests and the browser mode can use this variable
+      if (!HUB) { if (process.env.CLAUDE_GRID_TEST_HUB_COOKIE) setHubView(process.env.CLAUDE_GRID_TEST_HUB_COOKIE); else connectHubView(); }
       resolve(link);
     });
   });
@@ -1964,7 +2126,7 @@ function shutdown() {
 
 const summary = () => [...sessions.values()].map((s) => ({ name: s.name, status: s.status }));
 
-module.exports = { start, shutdown, summary, PORT, DATA_DIR };
+module.exports = { start, shutdown, summary, setHubView, PORT, DATA_DIR };
 
 async function cli(cmd, arg) {
   if (cmd === 'set-password') {

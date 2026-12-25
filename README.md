@@ -79,7 +79,7 @@ click **Connect**. (Same thing without Terminal: in the hub, **Machines → Add 
 
 **5. iPhone and iPad.** Open the hub's address in Safari, sign in, then **Share → Add to Home Screen**.
 
-**6. See everything on the Mac.** In Claude Grid: **View → All Machines** shows every Mac and the server in one window.
+**6. See everything on the Mac.** In Claude Grid: **Settings → Hub & machines → Sign in…** (the hub password, once per Mac). From then on the same window shows this Mac's sessions *and* the server's and your other Macs', each labeled with its machine: no switching views. You can type in them, answer them, and start new sessions on any machine (New session → Machine). This Mac's own sessions keep working even when the hub is down.
 
 **7. Sign Claude in on the server (once).** In the hub, start a **New session** on "Server": Claude shows a sign-in
 link; open it, sign in, and paste the code back.
@@ -200,32 +200,37 @@ Type "invoice" and the conversation where you asked to split the invoice generat
 a new session. Hidden sessions are never listed by name, only as a
 count that opens the hidden list. Also at the top of the Sessions list (and on the iPhone's Sessions screen).
 
-## Shortcuts (Mac app)
+## Shortcuts
 
-| Keys | Action |
-|---|---|
-| ⌘J | Jump to the next session that needs you |
-| ⌘↩ | Grid ⇄ Focus |
-| ⌘⇧J | ⚡ Turbo on / off (only what needs you) |
-| ⌘K | Open any session by typing (also finds past conversations by what you asked) |
-| ⌘\\ | Show / hide the Sessions list |
-| ⌘⇧[ / ⌘⇧] | Previous / next session |
-| ⌘⇧← / ⌘⇧→ | Move the current tab left / right |
-| ⌘1 … ⌘9 | Go to session 1–9 |
-| ⌘T | New session |
-| ⌘F (Windows: Ctrl+F) | Find words in the session (↩ next, ⇧↩ previous, Esc closes). Phone/iPad: ⋯ → Find in this session |
-| ⌘⇧A | All sessions: every session (hidden and ended ones too) and other Claude Code on this Mac, with Close / Stop |
-| ⌘R | Rename the current session |
-| ⌘D | Mark as done (stop the green "your turn" highlight) |
-| ⌘⇧T | Set the tag of the current session |
-| ⌘⇧H | Hide the current session |
-| ⌘⇧U | Show all hidden sessions |
-| ⌘⇧D | Mark all as done |
-| ⌘⇧S | Snooze the current session (remind me later) |
-| ⌘⇧O | Todos (opens on the current session's todos) |
-| ⇧↩ or ⌥↩ | New line inside the Claude prompt |
-| ⌘+ / ⌘− / ⌘0 | Bigger / smaller / normal text |
-| ⌘, | Settings (Ctrl+Shift+, in a browser) |
+The full list is in the app: **Settings → Shortcuts** (⌘/). In a browser most of them use Ctrl+Shift instead of ⌘.
+
+| Mac app | Browser | Action |
+|---|---|---|
+| ⌘J | Ctrl+Shift+Space | Jump to the next session that needs you |
+| ⌘↩ | Ctrl+Shift+F | Grid ⇄ Focus (⌘G Grid, ⌘⇧F Focus) |
+| ⌘⇧J | Ctrl+Shift+J | ⚡ Turbo on / off (only what needs you) |
+| ⌘K | Ctrl+Shift+K | Open any session by typing (also finds past conversations by what you asked) |
+| ⌘\\ | Ctrl+Shift+\\ | Show / hide the Sessions list |
+| ⌘⇧[ / ⌘⇧] | Ctrl+Shift+← / → | Previous / next session |
+| ⌘⇧← / ⌘⇧→ | Ctrl+Shift+Alt+← / → | Move the current session left / right |
+| ⌘1 … ⌘9 | Ctrl+Shift+1 … 9 | Go to session 1–9 |
+| ⌘T | Ctrl+Shift+N | New session |
+| ⌘F | ⌘F (Windows: Ctrl+F) | Find words in the session (↩ next, ⇧↩ previous, Esc closes). Phone/iPad: ⋯ → Find in this session |
+| ⌘⇧A | Ctrl+Shift+A | All sessions: every session (hidden and ended ones too) and other Claude Code on this Mac, with Close / Stop |
+| ⌘R | Ctrl+Shift+R | Rename the current session |
+| ⌘D | Ctrl+Shift+D | Mark as done (stop the green "your turn" highlight) |
+| ⌘⇧D | | Mark all as done |
+| ⌘⇧T | Ctrl+Shift+T | Set the tag of the current session |
+| ⌘⇧H / ⌘⇧U | Ctrl+Shift+H / U | Hide the current session / show all hidden |
+| ⌘⇧S | Ctrl+Shift+S | Snooze the current session (remind me later) |
+| ⌘⇧O | Ctrl+Shift+O | Todos (opens on the current session's todos) |
+| ⌥Space | Alt+Space | 🎤 Talk to the session (again: stop) |
+| ⌥⇧Space | Alt+Shift+Space | 🔊 Read it aloud |
+| ⌘⇧V | | 🎧 Voice mode, hands free |
+| ⇧↩ or ⌥↩ | Shift+Enter | New line inside the Claude prompt |
+| ⌘+ / ⌘− / ⌘0 | | Bigger / smaller / normal text |
+| ⌘, | Ctrl+Shift+, | Settings |
+| ⌘/ | Ctrl+Shift+/ | All shortcuts |
 
 ## The first time
 

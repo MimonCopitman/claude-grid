@@ -48,7 +48,7 @@ files.js             Folder lists, Claude projects/conversations, saving attachm
                      as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
 public/sw.js         Service worker: shows push notifications, opens the session on tap. No caching.
 electron/main.js     Mac app shell: runs server.js in-process, window, menus, dock badge,
-                     "This Mac" / "All Machines (Hub)" view
+                     hub sign-in window (cookie → server.js setHubView; no view switch since 2.0.63)
 electron/preload.js  The only bridge page→app (window.claudeGridNative). Keep it tiny.
 install-app.sh       Builds the .app on the Mac (npm install + electron-builder --dir) → /Applications
 server-setup.sh      VPS installer (idempotent; re-run = update). systemd units, Caddy, ufw
@@ -417,6 +417,18 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   to Chrome: Chrome got signed in, the app never. `will-navigate` now lets https steps stay in the window while the page
   on screen isn't ours (`ours()`, compared by origin) in the hub view; links from our own pages still open in the browser.
   The preload bridge answers only our own pages (`onPage`/`fromOurs`): add new page → app messages with `onPage`.
+- **🪟 Every machine in one window (2.0.63)**: no more "This Mac / All Machines" view. The Mac's own server opens a
+  *second* WebSocket to the hub's `/ws` as a signed-in browser would (cookie `cg_hub` + same Origin; + CF service token
+  headers), and merges the hub's list into its own (`hubViewList`, remote ids `h~<hub id>`; the hub's own `local` →
+  machineKey `hub`; this Mac's own sessions are filtered out by `myHubKey` from `{t:'hubHello'}`). Ops on `h~` ids are
+  forwarded (`hubViewRoute`), `create` with `machine` ≠ local too; folders/conversations/speech/upload are proxied with
+  `hubViewHttp`. The cookie comes from the app's sign-in window (`hubSignIn`: no preload, https only, closes when it
+  reaches the hub's `/`) via `grid.setHubView(cookie)`, kept **in memory only** (Electron's cookie store keeps it). Why a
+  login and not the pairing token: a merely paired Mac (someone else's) must never see the other machines. Remote
+  sessions show `offline` while the hub can't be reached; local ones never depend on it. Todos of remote sessions: not
+  yet. Tests: `CLAUDE_GRID_TEST_HUB_COOKIE` (POST /login to a test hub for a cookie).
+- **⌨ Shortcuts** live in one table (`SHORTCUTS` in app.js: label, Mac keys, browser keys, footer?) used by the footer and
+  Settings → Shortcuts (⌘/, Ctrl+Shift+/). A new shortcut goes in the menu/handler **and** that table.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

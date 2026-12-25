@@ -21,24 +21,51 @@
   let uiVersion = '';             // server version this page was loaded with (see 'list')
   let pushSub = null;            // this device's push subscription (hub only), see setupPush()
   let focusFromUrl = qs.get('focus'); // opened by tapping a notification
-  if (native) {
-    document.body.classList.add('native');
-    document.getElementById('keys').innerHTML = [
-      '<span><kbd>⌘</kbd><kbd>J</kbd> next that needs you</span>',
-      '<span><kbd>⌘</kbd><kbd>↩</kbd> grid ⇄ focus</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>J</kbd> turbo</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>[</kbd><kbd>]</kbd> or two-finger swipe: switch</span>',
-      '<span><kbd>⌘</kbd><kbd>1</kbd>–<kbd>9</kbd> go to session</span>',
-      '<span><kbd>⌘</kbd><kbd>D</kbd> mark done</span>',
-      '<span><kbd>⌘</kbd><kbd>R</kbd> rename</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> tag</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>H</kbd> hide · <kbd>U</kbd> show all</span>',
-      '<span><kbd>⌘</kbd><kbd>T</kbd> new session</span>',
-      '<span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> todos</span>',
-      '<span>Drag a header to move · drag the gaps to resize</span>',
-      '<span><kbd>⇧</kbd><kbd>↩</kbd> new line</span>',
-    ].join('');
+  if (native) document.body.classList.add('native');
+  // ⌨ every shortcut, once (2.0.63): the footer shows the starred ones, Settings → Shortcuts (⌘/ · Ctrl+Shift+/) all.
+  // [group, label, Mac app keys, browser keys (null = none), in footer]. Keys: '+'-joined, ' / ' between alternatives.
+  const SHORTCUTS = [
+    ['Sessions', 'New session', '⌘+T', 'Ctrl+Shift+N'],
+    ['Sessions', 'Open any session or past conversation', '⌘+K', 'Ctrl+Shift+K', 1],
+    ['Sessions', 'Rename', '⌘+R', 'Ctrl+Shift+R'],
+    ['Sessions', 'Tag', '⌘+⇧+T', 'Ctrl+Shift+T'],
+    ['Sessions', 'Mark as done', '⌘+D', 'Ctrl+Shift+D', 1],
+    ['Sessions', 'Mark all as done', '⌘+⇧+D', null],
+    ['Sessions', 'Snooze: remind me later', '⌘+⇧+S', 'Ctrl+Shift+S'],
+    ['Sessions', 'Hide this session · show all hidden', '⌘+⇧+H / ⌘+⇧+U', 'Ctrl+Shift+H / Ctrl+Shift+U'],
+    ['Sessions', 'Todos', '⌘+⇧+O', 'Ctrl+Shift+O'],
+    ['Sessions', 'All sessions (close or stop them)', '⌘+⇧+A', 'Ctrl+Shift+A'],
+    ['Sessions', 'Find in the session', '⌘+F', /Mac|iP(hone|ad)/.test(navigator.platform || '') ? '⌘+F' : 'Ctrl+F'],
+    ['Sessions', 'New line in your prompt', '⇧+↩', 'Shift+Enter', 1],
+    ['Moving around', 'Next session that needs you', '⌘+J', 'Ctrl+Shift+Space', 1],
+    ['Moving around', 'Next · previous session (or swipe with two fingers)', '⌘+⇧+] / ⌘+⇧+[', 'Ctrl+Shift+→ / Ctrl+Shift+←', 1],
+    ['Moving around', 'Go to session 1–9', '⌘+1…9', 'Ctrl+Shift+1…9'],
+    ['Moving around', 'Move the session left · right', '⌘+⇧+← / ⌘+⇧+→', 'Ctrl+Shift+Alt+← / Ctrl+Shift+Alt+→'],
+    ['Views', 'Grid ⇄ Focus', '⌘+↩', 'Ctrl+Shift+F', 1],
+    ['Views', 'Grid · Focus', '⌘+G / ⌘+⇧+F', null],
+    ['Views', 'Turbo: only what needs you', '⌘+⇧+J', 'Ctrl+Shift+J', 1],
+    ['Views', 'Sessions list', '⌘+\\', 'Ctrl+Shift+\\'],
+    ['Views', 'Bigger · smaller · normal text', '⌘+= / ⌘+- / ⌘+0', null],
+    ['Views', 'Settings', '⌘+,', 'Ctrl+Shift+,'],
+    ['Views', 'All shortcuts', '⌘+/', 'Ctrl+Shift+/', 1],
+    ['Voice', 'Talk to the session (again: stop)', '⌥+Space', 'Alt+Space', 1],
+    ['Voice', 'Read it aloud', '⌥+⇧+Space', 'Alt+Shift+Space'],
+    ['Voice', 'Voice mode, hands free', '⌘+⇧+V', null],
+    ['Mouse', 'Drag a session’s header to move it · drag the gaps to resize', '', ''],
+  ];
+  const kbdHTML = (k) => k.split(' / ').map((alt) => alt.split('+').map((x) => `<kbd>${esc(x)}</kbd>`).join('')).join(' or ');
+  function keysHTML(all) {
+    const rows = SHORTCUTS.filter((r) => (all || r[4]) && (native ? r[2] !== null : r[3] !== null));
+    if (!all) return rows.map((r) => `<span>${kbdHTML(native ? r[2] : r[3])} ${esc(r[1].toLowerCase())}</span>`).join('') + '<span>Drag a header to move · drag the gaps to resize</span>';
+    let html = '', g = '';
+    for (const r of rows) {
+      if (r[0] !== g) { g = r[0]; html += `<h4>${esc(g)}</h4>`; }
+      const k = native ? r[2] : r[3];
+      html += `<div class="st-key-row"><span>${esc(r[1])}</span><span>${k ? kbdHTML(k) : ''}</span></div>`;
+    }
+    return html;
   }
+  document.getElementById('keys').innerHTML = keysHTML(false);
 
   // ---------------- appearance: themes, auto / light / dark, text size ----------------
   const TH = window.CG_THEMES;
@@ -132,6 +159,7 @@
   // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
   const apDlg = document.getElementById('all-dialog');
   let canProcs = false, apData = null, apTimer = 0;
+  let hubViewInfo = { state: 'off', n: 0, name: '' }, hubViewNoted = false; // 🪟 other machines in this window (Mac app)
   let voiceLimitAt = 0; // 💸 when the OpenAI key in use hit its spending limit (0 = fine); from the server's list
   let vkInfo = null, vkEdit = false; // Settings → Voice: the key's state ({set, last4}), fetched when shown
   let voiceMode = null; // 🎧 Voice mode state (2.0.58); declared early: status changes look at it
@@ -240,6 +268,13 @@
         }
         if (m.versions) macVersions = m.versions;
         if ('canProcs' in m) canProcs = !!m.canProcs;
+        if (m.hubView) { // 🪟 the hub's sessions + the other Macs' in this window (2.0.63)
+          const was = hubViewInfo.state; hubViewInfo = m.hubView;
+          if (was !== hubViewInfo.state && stOpen('hub')) renderSettings();
+          // once per app start: connected to a hub but not signed in → say what it gives, with the button
+          if (native && hubViewInfo.state === 'signin' && !hubViewNoted && native.hub) { hubViewNoted = true;
+            setTimeout(() => toast('Sign in to your hub once to see the hub’s and your other Macs’ sessions here too.', false, { label: 'Sign in…', run: () => native.hub('signin') }), 1500); }
+        }
         if (m.kinds) kindsMap = m.kinds;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); if ((m.voiceLimit || 0) !== voiceLimitAt) { const was = voiceLimitAt; voiceLimitAt = m.voiceLimit || 0; vkInfo = null; if (stOpen('voice')) renderSettings(); if (voiceLimitAt && !was) limitNotice(); } if (document.body.classList.contains('has-voice') !== !!m.voice) { document.body.classList.toggle('has-voice', !!m.voice); vkInfo = null; if (stOpen('voice')) renderSettings(); } }
@@ -1208,6 +1243,8 @@
   async function openLink(uri, id) {
     if (!/^https?:\/\//i.test(uri)) return;
     const f = id && frames.get(id);
+    // 🪟 a localhost link from another machine's session, seen in the Mac app: it points at that machine, not this one
+    if (!isHub && f && f.meta.remote && isLocalhostLink(uri)) return toast(`That link is on ${f.meta.machine || 'another machine'}, not this Mac: open it from there.`, true);
     if (isHub && f && isLocalhostLink(uri)) {
       if ((f.meta.machineKey || 'local') === 'local') {
         if (!document.body.classList.contains('has-browser')) return toast('This link is on the server itself, which has no browser to show it.', true);
@@ -1616,7 +1653,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA', 'Slash'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1628,6 +1665,7 @@
     else if (e.code === 'KeyK') openQuick();
     else if (e.code === 'Backslash') toggleSide();
     else if (e.code === 'Comma') (stDlg.open ? stDlg.close() : openSettings());
+    else if (e.code === 'Slash') (stDlg.open && stSection === 'keys' ? stDlg.close() : openSettings('keys'));
     else if (e.code === 'KeyF' || e.code === 'KeyM') toggleView();
     else if (e.code === 'KeyN') openNew();
     else if (e.code === 'KeyD') markDone(view === 'focus' ? currentId : focusedId);
@@ -2531,6 +2569,7 @@
       groupTags: groupByTag,
       themes: openThemes,
       settings: () => (stDlg.open ? stDlg.close() : openSettings()),
+      shortcuts: () => (stDlg.open && stSection === 'keys' ? stDlg.close() : openSettings('keys')),
       moveLeft: () => moveCurrent(-1),
       moveRight: () => moveCurrent(1),
       fontBigger: () => { localStorage.setItem('cg-font-size', Math.min(20, fontSize() + 1)); applyTheme(); },
@@ -2618,8 +2657,9 @@
     form.reset();
     const msel = form.machine;
     msel.innerHTML = machines.filter(([k]) => !order.some((id) => frames.get(id)?.meta.machineKey === k && frames.get(id)?.meta.offline))
-      .map(([k, n]) => `<option value="${esc(k)}">${esc(n || 'This machine')}</option>`).join('');
+      .map(([k, n]) => `<option value="${esc(k)}">${esc(n || (isHub ? 'This machine' : 'This Mac'))}</option>`).join('');
     if (isHub && !machines.some(([k]) => k === 'local')) msel.insertAdjacentHTML('afterbegin', `<option value="local">${esc(hubName || 'Server')}</option>`);
+    if (!isHub && msel.options.length > 1 && !machines.some(([k]) => k === 'local')) msel.insertAdjacentHTML('afterbegin', '<option value="local">This Mac</option>'); // 🪟 other machines are listed: this one too
     const lastM = localStorage.getItem('cg-last-machine');
     if (lastM && [...msel.options].some((o) => o.value === lastM)) msel.value = lastM;
     document.getElementById('machine-row').hidden = msel.options.length < 2;
@@ -2806,7 +2846,7 @@
         const f = it.f;
         r.classList.add(`s-${shownStatus(f)}`);
         r.querySelector('b').textContent = f.meta.name;
-        r.querySelector('.m').innerHTML = icx([(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, isHub && f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
+        r.querySelector('.m').innerHTML = icx([(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
         r.querySelector('.r').textContent = f.id === currentId ? 'on screen' : '↵ open';
       } else if (it.k === 'h') {
         r.classList.add('s-hidden');
@@ -2953,7 +2993,7 @@
     const meta = c.querySelector('.cmeta');
     if (tg) { const t = document.createElement('span'); t.className = 'ctag'; t.textContent = tg; t.style.setProperty('--tagc', tagColor(tg)); meta.appendChild(t); }
     const nTodo = sessionTodos(f.id).length;
-    meta.insertAdjacentHTML('beforeend', icx([nTodo ? `☑ ${nTodo}` : '', isHub && f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
+    meta.insertAdjacentHTML('beforeend', icx([nTodo ? `☑ ${nTodo}` : '', f.meta.machine ? `💻 ${f.meta.machine}` : '', shortPath(f.meta.cwd)].filter(Boolean).join(' · ')));
     c.onclick = (e) => {
       if (e.target.closest('.cack')) return markDone(f.id);
       if (e.target.closest('.cmore')) return sessionActions(f.id);
@@ -3089,7 +3129,7 @@
       { icon: '💤', label: snoozed(f) ? 'Snoozed' : 'Snooze — remind me later', right: snoozed(f) ? `until ${clock(f.meta.snoozeUntil)}` : '', run: () => snoozeSheet(id) },
       { icon: '☑', label: 'Todos for this session', right: sessionTodos(id).length ? String(sessionTodos(id).length) : '', run: () => showTodos(id) },
       (() => { // 🌐 the Chrome Claude uses on this session's Mac
-        const key = isHub ? f.meta.machineKey : 'local', m = chromeMachines().find((x) => x.key === key);
+        const key = isHub ? f.meta.machineKey : f.meta.remote ? '' : 'local', m = key && chromeMachines().find((x) => x.key === key);
         return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
       })(),
       (f.meta.mode === 'claude' || f.meta.mode === 'codex') && { icon: '🔊', label: 'Read aloud', run: () => readAloud(id) },
@@ -3230,7 +3270,7 @@
       if (snoozed(f)) bits[0] = 'Snoozed';
       if (per && !per.running) bits.push('terminal ended');
       else if (per && per.running && !per.claude && f.meta.status !== 'exited') bits.push('no Claude running');
-      if (isHub && f.meta.machine) bits.push(hid ? '' : `on ${f.meta.machine}`);
+      if (f.meta.machine) bits.push(hid ? '' : `on ${f.meta.machine}`);
       if (!hid && f.meta.cwd) bits.push(shortPath(f.meta.cwd));
       meta.textContent = bits.filter(Boolean).join(' · ');
       if (per?.mem) { mem += per.mem; r.querySelector('.apr').textContent = [fmtMem(per.mem), per.cpu >= 5 ? `${per.cpu}% CPU` : '', fmtFor(per.secs)].filter(Boolean).join(' · '); }
@@ -4025,7 +4065,15 @@
       if (TOKEN) {
         const st = hubSt || { state: 'off' };
         b.appendChild(stRow('Hub', hubStateText(st), stBtn(st.state === 'off' ? 'Connect…' : 'Change…', () => { stDlg.close(); openHubDialog(); }, st.state === 'off')));
-        if (native) b.appendChild(stNote('In the Mac app, View → All Machines (⌥⌘2) shows every machine connected to your hub; View → This Mac (⌥⌘1) goes back.'));
+        // 🪟 the other machines' sessions in this window (2.0.63): signed in to the hub once, with the hub password
+        const hv = hubViewInfo, conn = st.state && st.state !== 'off';
+        if (native && conn) {
+          if (hv.state === 'on') b.appendChild(stRow('Other machines', `Showing ${hv.n} session${hv.n === 1 ? '' : 's'} from ${hv.name || 'your hub'} and your other Macs, next to this Mac's.`,
+            stBtn('Sign out', () => { if (ask('Stop showing the other machines’ sessions here? (Sign in again any time.)')) native.hub('signout'); })));
+          else if (hv.state === 'connecting' || hv.state === 'error') b.appendChild(stRow('Other machines', hv.state === 'error' ? 'Can’t reach the hub right now: it tries again by itself.' : 'Connecting…'));
+          else b.appendChild(stRow('Other machines', 'Sign in to your hub once (its password) to see and use the hub’s sessions and your other Macs’ right here.',
+            stBtn('Sign in…', () => native.hub('signin'), true)));
+        }
         if (!hubSt) api('hub-config', {}).then((x) => { hubSt = x; if (stOpen('hub')) renderSettings(); }).catch(() => {});
       }
       b.appendChild(stRow('Don’t have a hub yet?', 'A small Linux server (VPS) is enough. The guide takes about 20 minutes.', stBtn('Open the guide', () => openLink(`${REPO_URL}/blob/main/SERVER-SETUP.md`))));
@@ -4147,13 +4195,9 @@
       b.appendChild(stRow('Hidden sessions', 'Never read aloud: you only hear “A hidden session needs you”.'));
     },
     keys(b) {
-      b.appendChild(el('p', 'st-lead', native ? 'Every shortcut is also in the menus at the top of the screen.' : 'In the browser, shortcuts use Ctrl+Shift.'));
-      const list = el('div', 'st-keys');
-      list.innerHTML = document.getElementById('keys').innerHTML; // the same list as the footer (static, our own markup)
-      const extra = el('span'); extra.innerHTML = native ? '<kbd>⌘</kbd><kbd>K</kbd> open any session' : ''; if (native) list.prepend(extra);
-      const st = el('span'); st.innerHTML = native ? '<kbd>⌘</kbd><kbd>,</kbd> settings' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>,</kbd> settings'; list.appendChild(st);
-      const al = el('span'); al.innerHTML = native ? '<kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd> all sessions' : '<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd> all sessions'; list.appendChild(al);
-      const fd = el('span'); fd.innerHTML = IS_MAC ? '<kbd>⌘</kbd><kbd>F</kbd> find in the session' : '<kbd>Ctrl</kbd><kbd>F</kbd> find in the session'; list.appendChild(fd);
+      b.appendChild(el('p', 'st-lead', native ? 'Every shortcut is also in the menus at the top of the screen.' : 'In the browser most shortcuts use Ctrl+Shift, so they don’t clash with the terminal.'));
+      const list = el('div', 'st-keys st-keys-all');
+      list.innerHTML = keysHTML(true); // our own fixed markup (esc'd labels)
       b.appendChild(list);
     },
     about(b) {
