@@ -285,6 +285,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   web-links addon. Both must go through `openLink`.
 - **🌐 `--mcp-config` takes several values**: it must come *before* `--settings` in the `claude()` wrapper and in
   `startPty`'s command, so the next option ends its list; after it, your prompt words would be read as config files.
+- 🌐 **One Chrome launch (2.0.70)**: every session's claude runs browser-mcp.sh at start, so after an app restart they all
+  found no Chrome and each launched it; Chrome turns every extra launch into one more blank tab (a user got 6). Only the
+  holder of the `chrome.lock` directory (mkdir is atomic; older than 1 min = left by a crash) starts Chrome; the others wait.
 - 🌐 Claude's Chrome needs `--disable-backgrounding-occluded-windows` (+ renderer/timer flags): covered by other windows,
   Chrome stops drawing and the live view freezes. Playwright needs Node ≥ 20: browser-mcp.sh picks one (nvm/Homebrew).
 - Headless WebKit (Playwright) freezes on a plain-http hub page after login (old versions too); real iPads are fine.

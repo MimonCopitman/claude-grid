@@ -30,12 +30,23 @@ up() { curl -fs -m 1 "http://127.0.0.1:$P/json/version" >/dev/null 2>&1; }
 if ! up; then
   [ -x "$CHROME" ] || { echo "Google Chrome is not installed" >&2; exit 1; }
   mkdir -p "$D"
-  # a separate profile = a separate Chrome next to yours; the DevTools port listens on 127.0.0.1 only.
-  # The 3 --disable-* flags keep it drawing while other windows cover it (or the live view freezes).
-  nohup "$CHROME" --user-data-dir="$D" --remote-debugging-port=$P --remote-debugging-address=127.0.0.1 \\
-    --no-first-run --no-default-browser-check --disable-backgrounding-occluded-windows \\
-    --disable-renderer-backgrounding --disable-background-timer-throttling about:blank >/dev/null 2>&1 &
-  for i in $(seq 1 60); do up && break; sleep 0.25; done
+  # After an app restart every session runs this at the same moment. Only the one holding the lock starts
+  # Chrome; the rest wait for it. Each extra launch used to open one more blank tab (6 sessions → 6 tabs).
+  L="$D.lock"
+  [ -d "$L" ] && [ -n "$(find "$L" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$L" 2>/dev/null # left by a crash
+  if mkdir "$L" 2>/dev/null; then
+    if ! up; then
+      # a separate profile = a separate Chrome next to yours; the DevTools port listens on 127.0.0.1 only.
+      # The 3 --disable-* flags keep it drawing while other windows cover it (or the live view freezes).
+      nohup "$CHROME" --user-data-dir="$D" --remote-debugging-port=$P --remote-debugging-address=127.0.0.1 \\
+        --no-first-run --no-default-browser-check --disable-backgrounding-occluded-windows \\
+        --disable-renderer-backgrounding --disable-background-timer-throttling about:blank >/dev/null 2>&1 &
+    fi
+    for i in $(seq 1 80); do up && break; sleep 0.25; done
+    rmdir "$L" 2>/dev/null
+  else
+    for i in $(seq 1 100); do up && break; sleep 0.25; done
+  fi
 fi
 [ "$1" = "--start" ] && { up; exit $?; }
 # Playwright needs Node 20 or newer: use one if the default node is older
