@@ -79,7 +79,7 @@ click **Connect**. (Same thing without Terminal: in the hub, **Machines → Add 
 
 **5. iPhone and iPad.** Open the hub's address in Safari, sign in, then **Share → Add to Home Screen**.
 
-**6. See everything on the Mac.** In Claude Grid: **Settings → Hub & machines → Sign in…** (the hub password, once per Mac). From then on the same window shows this Mac's sessions *and* the server's and your other Macs', each labeled with its machine: no switching views. You can type in them, answer them, and start new sessions on any machine (New session → Machine). This Mac's own sessions keep working even when the hub is down.
+**6. See everything on the Mac.** In Claude Grid: **Settings → Hub & machines → Sign in…** (the hub password, once per Mac). From then on the same window shows this Mac's sessions *and* the server's and your other Macs', each labeled with its machine: no switching views. You can type in them, answer them, add todos to them, and start new sessions on any machine (New session → Machine). This Mac's own sessions keep working even when the hub is down.
 
 **7. Sign Claude in on the server (once).** In the hub, start a **New session** on "Server": Claude shows a sign-in
 link; open it, sign in, and paste the code back.

@@ -1262,7 +1262,9 @@ let todos = todoLib.cleanList(loadJSON(TODOS_FILE, []));
 // attached todos always carry their session's current name and folder
 const localTodos = () => todos.map((t) => { const s = t.sessionId && sessions.get(t.sessionId); return s ? { ...t, from: { name: s.name, cwd: s.cwd } } : t; });
 function saveTodos() { try { saveJSON(TODOS_FILE, localTodos()); } catch (e) { console.error('todos: save failed', e.message); } }
-const uiTodos = () => (HUB ? hubTodoList() : localTodos().map((t) => ({ ...t, machine: MACHINE_NAME, machineKey: 'local' })));
+const uiTodos = () => (HUB ? hubTodoList() : [...localTodos().map((t) => ({ ...t, machine: MACHINE_NAME, machineKey: 'local' })),
+  // 🪟 the other machines' todos, from the hub (signed in): ids prefixed h~ like their sessions
+  ...(hubView.cookie ? hubView.todos.map((t) => (hubView.state === 'on' ? t : { ...t, offline: true })) : [])]);
 // A hub that this Mac is connected to gets the plain local list; UI windows get uiTodos().
 function sendTodos() {
   const local = JSON.stringify({ t: 'todos', list: localTodos() });
@@ -1759,7 +1761,7 @@ function broadcastHubState() { toUI({ t: 'hubState', ...hubState }); }
 // in memory here: never logged, never saved by us, sent only to the hub. Remote ids are "h~<the hub's id>".
 const RV = 'h~';
 const isRemote = (id) => typeof id === 'string' && id.startsWith(RV);
-const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), hubName: '', timer: null, backoff: 2000 };
+const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), todos: [], hubName: '', timer: null, backoff: 2000 };
 let myHubKey = ''; // this Mac's machine key on the hub (hubHello): its own sessions come back from the hub, skip them
 const hubOrigin = () => { try { return new URL(hubConfig().url).origin; } catch { return ''; } };
 function setHubView(cookie) { // called by the Mac app: '' = not signed in
@@ -1769,7 +1771,7 @@ function setHubView(cookie) { // called by the Mac app: '' = not signed in
   hubView.cookie = cookie;
   connectHubView();
 }
-function hubViewState(st) { if (hubView.state !== st) { hubView.state = st; sendList(); } }
+function hubViewState(st) { if (hubView.state !== st) { hubView.state = st; if (st === 'off' || st === 'signin') hubView.todos = []; sendList(); sendTodos(); } }
 function connectHubView() {
   clearTimeout(hubView.timer);
   if (hubView.ws) { const old = hubView.ws; hubView.ws = null; try { old.close(); } catch {} }
@@ -1805,6 +1807,14 @@ const mineOnHub = (x) => { const k = String(x.id || '').split('~')[0]; return St
 function onHubView(m) {
   const mine = (id) => mineOnHub({ id, machine: (hubView.sessions.get(RV + id) || {}).machine });
   switch (m.t) {
+    case 'todos': { // ☑ every machine's todos as the hub has them; this Mac's own come from itself
+      if (!Array.isArray(m.list)) return;
+      hubView.todos = m.list.filter((t) => t && typeof t.id === 'string' && !(myHubKey && t.machineKey === myHubKey) && !mineOnHub(t))
+        .map((t) => ({ ...t, id: RV + t.id, sessionId: t.sessionId ? RV + t.sessionId : null,
+          machine: t.machine || hubView.hubName, machineKey: t.machineKey && t.machineKey !== 'local' ? t.machineKey : 'hub' }));
+      sendTodos();
+      break;
+    }
     case 'list': {
       if (!Array.isArray(m.sessions)) return;
       hubView.hubName = String(m.machine || 'Hub').slice(0, 40);
@@ -1867,6 +1877,7 @@ function hubViewRoute(m) {
     fwd({ ...m, machine: m.machine === 'hub' ? 'local' : m.machine });
     return true;
   }
+  if (m.t === 'todo') return hubViewTodo(m, fwd);
   if (isRemote(m.id)) { if (VIEW_OPS.has(m.t)) fwd({ ...m, id: m.id.slice(RV.length) }); return true; }
   if (m.t === 'setTag' && Array.isArray(m.ids) && m.ids.some(isRemote)) {
     fwd({ ...m, id: undefined, ids: m.ids.filter(isRemote).map((x) => x.slice(RV.length)) });
@@ -1875,6 +1886,43 @@ function hubViewRoute(m) {
   if (m.t === 'setOrder' && Array.isArray(m.ids)) m.ids = m.ids.filter((x) => !isRemote(x)); // the others keep the hub's order
   if (m.t === 'ack' && m.all) fwd(m);
   return false;
+}
+// ☑ a todo change from this Mac's window: this Mac's own todos stay here, the others go to the hub, which sends
+// them on to their machine (and keeps them for a Mac that sleeps). Attaching across machines moves the todo.
+function hubViewTodo(m, fwd) {
+  const strip = (x) => (isRemote(x) ? x.slice(RV.length) : x);
+  const up = () => { if (hubView.ws && hubView.ws.readyState === 1) return true; toUI({ t: 'error', message: `Can't reach ${hubView.hubName || 'the hub'} right now: try again in a moment` }); return false; };
+  if (m.op === 'add') {
+    if (!isRemote(m.sessionId)) return false; // on this Mac: as before
+    if (up()) fwd({ t: 'todo', op: 'add', text: m.text, sessionId: strip(m.sessionId), tag: m.tag });
+    return true;
+  }
+  if (m.op === 'del' && Array.isArray(m.ids)) {
+    const far = m.ids.filter(isRemote);
+    if (!far.length) return false;
+    if (up()) fwd({ t: 'todo', op: 'del', ids: far.map(strip) });
+    const near = m.ids.filter((x) => !isRemote(x));
+    if (near.length) todoOp({ op: 'del', ids: near });
+    return true;
+  }
+  if (m.op !== 'set' || typeof m.id !== 'string') return false;
+  const here = !isRemote(m.id);
+  const toFar = typeof m.sessionId === 'string' && isRemote(m.sessionId), toNear = typeof m.sessionId === 'string' && m.sessionId && !isRemote(m.sessionId);
+  if (here && !toFar) return false; // all on this Mac
+  if (here && toFar) { // a todo of this Mac attached to another machine's session: it moves there
+    const cur = localTodos().find((t) => t.id === m.id); if (!cur || !up()) return true;
+    fwd({ t: 'todo', op: 'add', text: typeof m.text === 'string' ? m.text : cur.text, sessionId: strip(m.sessionId), tag: typeof m.tag === 'string' ? m.tag : cur.tag || '' });
+    todoOp({ op: 'del', ids: [m.id] });
+    return true;
+  }
+  if (toNear) { // another machine's todo attached to one of this Mac's sessions: it comes here
+    const cur = hubView.todos.find((t) => t.id === m.id); if (!cur || !up()) return true;
+    if (todoOp({ op: 'add', id: todoLib.newId(), text: typeof m.text === 'string' ? m.text : cur.text, done: !!cur.done, created: cur.created, sessionId: m.sessionId, tag: typeof m.tag === 'string' ? m.tag : cur.tag || '' }))
+      fwd({ t: 'todo', op: 'del', ids: [strip(m.id)] });
+    return true;
+  }
+  if (up()) fwd({ ...m, id: strip(m.id), ...('sessionId' in m ? { sessionId: m.sessionId ? strip(m.sessionId) : null } : {}) });
+  return true;
 }
 // read aloud / attachments for another machine's session: the hub's own endpoints, with the hub login
 function hubViewHttp(method, pathQ, body, type, timeout = 90000) {

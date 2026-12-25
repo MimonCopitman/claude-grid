@@ -425,8 +425,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `hubViewHttp`. The cookie comes from the app's sign-in window (`hubSignIn`: no preload, https only, closes when it
   reaches the hub's `/`) via `grid.setHubView(cookie)`, kept **in memory only** (Electron's cookie store keeps it). Why a
   login and not the pairing token: a merely paired Mac (someone else's) must never see the other machines. Remote
-  sessions show `offline` while the hub can't be reached; local ones never depend on it. Todos of remote sessions: not
-  yet. Tests: `CLAUDE_GRID_TEST_HUB_COOKIE` (POST /login to a test hub for a cookie).
+  sessions show `offline` while the hub can't be reached; local ones never depend on it. ☑ Todos (2.0.64): the hub's
+  `todos` list (minus this Mac's own) is merged in with `h~` ids; changes go to the hub (`hubViewTodo`), which keeps them
+  for a sleeping Mac; attaching across machines moves the todo (add there + delete here). Tests: `CLAUDE_GRID_TEST_HUB_COOKIE` (POST /login to a test hub for a cookie).
 - **⌨ Shortcuts** live in one table (`SHORTCUTS` in app.js: label, Mac keys, browser keys, footer?) used by the footer and
   Settings → Shortcuts (⌘/, Ctrl+Shift+/). A new shortcut goes in the menu/handler **and** that table.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
