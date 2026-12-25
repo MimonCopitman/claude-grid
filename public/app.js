@@ -4413,15 +4413,24 @@
   // visualViewport tells how much of the screen is still visible; lift the key bar by the rest.
   if (isTouch && window.visualViewport) {
     const vv = window.visualViewport;
-    let lastKb = -1;
+    let lastKb = -1, lastRaw = -1;
     const onViewport = () => {
       const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       const open = kb > 80; // smaller differences are toolbars, not the keyboard
-      const px = open ? kb : 0;
+      // ⌨ With a hardware keyboard or the Pencil (no on-screen keyboard), iPadOS shows only its floating
+      // shortcut bar while you type. It is small, but it covered the key bar's middle buttons: lift for it too,
+      // only while a text field has the focus (Safari's own toolbars make small differences as well).
+      // The bar floats over the page and may not change the viewport at all: then lift by its size (~70 pt
+      // from the bottom edge on a real iPad). The hub's `kbraw` diag shows what the device reports.
+      const typing = /^(TEXTAREA|INPUT)$/.test((document.activeElement || {}).tagName || '');
+      const bar = !open && typing && !document.body.classList.contains('phone');
+      const px = open ? kb : bar ? Math.max(kb, 70) : 0;
+      if (typing && kb !== lastRaw) { lastRaw = kb; diag('kbraw', { ih: innerHeight, vvh: Math.round(vv.height), vvt: Math.round(vv.offsetTop), kb }); }
       if (px === lastKb) return;
       lastKb = px;
       document.documentElement.style.setProperty('--kb', `${px}px`);
       document.body.classList.toggle('kb-open', open);
+      document.body.classList.toggle('kb-bar', bar);
       if (open && vv.offsetTop) window.scrollTo(0, 0); // Safari scrolled the page up; the bar handles it now
       clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
         layout();
@@ -4443,6 +4452,8 @@
     };
     vv.addEventListener('resize', onViewport);
     vv.addEventListener('scroll', onViewport);
+    // the floating bar comes and goes with the focus, sometimes without a viewport event
+    for (const ev of ['focusin', 'focusout']) addEventListener(ev, () => setTimeout(onViewport, 350), true);
   }
 
   layout();

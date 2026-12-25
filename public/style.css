@@ -371,7 +371,7 @@ body.touch #topbar { padding-top: var(--top-pad); height: calc(var(--head-h) + v
 body.touch #grid { height: calc(100dvh - var(--head-h) - var(--top-pad) - var(--tagbar-h, 0px) - var(--tabs-h) - var(--foot-h) - env(safe-area-inset-bottom) - var(--kb, 0px)); }
 /* iPad on-screen keyboard open (--kb = its height, set from visualViewport in app.js): the key bar sits
    right on top of it, so ⌨︎↓ (hide keyboard) is always reachable, and the terminals shrink to fit. */
-body.touch.kb-open #touchkeys { padding-bottom: 6px; height: var(--foot-h); }
+body.touch.kb-open #touchkeys, body.touch.kb-bar #touchkeys { padding-bottom: 6px; height: var(--foot-h); }
 body.touch #empty, body.touch #all-hidden { top: calc(var(--head-h) + var(--top-pad)); }
 body.touch #browser-panel { top: calc(var(--head-h) + var(--top-pad)); }
 body.touch .tab { padding: 8px 14px; }

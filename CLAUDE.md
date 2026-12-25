@@ -251,6 +251,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - **iPad + on-screen keyboard leaves ~370 pt** (real iPad: 788 → 366): while `kb-open`, the top bar, tags, tabs and
   frame headers hide (CSS, `body.touch:not(.phone).kb-open`) so the terminal keeps ~21 lines instead of 5, and a
   mouse-mode program (Claude Code) gets wheel-down input so it's back at its bottom line, where you type.
+- **iPadOS floating shortcut bar (2.0.69)**: with a hardware keyboard or the Pencil there is no on-screen keyboard, only a
+  small floating bar (undo · EN · ⌃⌄ · mic · ↩) that covered the key bar's middle and can't be moved. While a text field has
+  the focus on an iPad (not phones) and the keyboard isn't open, `kb-bar` lifts the key bar by what visualViewport reports,
+  at least 70 px (the bar may report nothing). The hub logs `diag` `kbraw` (sizes only) to check what a device reports.
 - iPad Safari draws the on-screen keyboard **over** the page (no layout resize). `visualViewport`
   sets `--kb`; the key bar sits on it (⌨︎↓ always reachable) and `#grid` shrinks by it.
 - The "Open the link printed by Claude Grid…" message stops reconnecting: only for the Mac's
