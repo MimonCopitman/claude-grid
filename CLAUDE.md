@@ -310,6 +310,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   makes it say "installing an update"; `cg-updated-to` (sessionStorage, set before the version reload) gives "updated to X".
 - **⚡ All clear** (`playAllClear`): `.go` replays a CSS animation (no JS timers), a saying from `SAYINGS` (built in, never
   the same twice in a row: `cg-saying`) and "N still working" (visible sessions only). Still under prefers-reduced-motion.
+  `layout()` re-adds `#turbo-clear` to `#grid` only when renderRows emptied it: moving a node restarts its animations, so with
+  a `list` every few seconds (the hub view) the saying never appeared and the Go to button flickered (fixed 2.0.66).
 - **Line icons + Settings (2.0.46)**: icons are `<symbol id="i-…">` in index.html, drawn with `ic(name)` (stroke =
   currentColor, so every theme works); sheets still pass the old emoji and `EMOJI_IC` maps them. Any other text that
   may carry an emoji goes in with `el.innerHTML = icx(text)` (escapes first, then emoji → icon), never textContent: a

@@ -1346,8 +1346,10 @@
     document.querySelectorAll('#view-switch button').forEach((b) => b.classList.toggle('on', b.dataset.view === (turbo ? 'turbo' : view)));
     reconcileRows();
     renderRows();
-    grid.appendChild(turboClearEl); // ⚡ "All clear" lies over the terminals (they keep their size)
-    grid.appendChild(turboLookEl);
+    // ⚡ "All clear" lies over the terminals (they keep their size). Put it back only when renderRows emptied the grid:
+    // moving a node restarts its CSS animations, and layout() runs on every list update (the saying never showed).
+    if (turboClearEl.parentElement !== grid) grid.appendChild(turboClearEl);
+    if (turboLookEl.parentElement !== grid) grid.appendChild(turboLookEl);
     for (const f of frames.values()) f.el.classList.toggle('current', f.id === currentId);
     shown.forEach((id, i) => { frames.get(id).el.querySelector('.num').textContent = i < 9 ? String(i + 1) : ''; });
     renderTabs();
