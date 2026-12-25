@@ -144,6 +144,22 @@
   const todoDlg = document.getElementById('todo-dialog');
   const todoForm = document.getElementById('todo-form');
   const todoBox = document.getElementById('todo-list');
+  // 👆 A tap must land on the button it started on. Lists and Settings are rebuilt from scratch on updates (with every
+  // machine in one window, every second or two), and a button replaced between finger-down and the click gets no click:
+  // on the iPad/iPhone most taps did nothing (2.0.68). While a finger, Pencil or mouse is pressed, those redraws wait and run
+  // right after the click (or 400 ms after letting go without one). Declared up here: the first list already renders.
+  let pressOn = false, pressT = 0;
+  const pressQ = new Set();
+  function pressEnd() {
+    if (!pressOn) return;
+    pressOn = false; clearTimeout(pressT);
+    const q = [...pressQ]; pressQ.clear();
+    setTimeout(() => q.forEach((fn) => fn()), 0); // after the click's own handlers
+  }
+  addEventListener('pointerdown', () => { pressOn = true; clearTimeout(pressT); pressT = setTimeout(pressEnd, 5000); }, true);
+  for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { if (pressOn) { clearTimeout(pressT); pressT = setTimeout(pressEnd, 400); } }, true);
+  addEventListener('click', pressEnd, true);
+  function heldBack(fn) { if (!pressOn) return false; pressQ.add(fn); return true; }
   // ⚡ turbo state (see "⚡ turbo"). Declared up here: the first layout() already paints it.
   let turboAuto = localStorage.getItem('cg-turbo-auto') !== 'off';
   let turboClear = false, turboLeft = null, turboTimer = null, viewBeforeTurbo = 'focus';
@@ -178,7 +194,7 @@
       : "Keep this Mac's screen awake (caffeinate -d) until you switch it off or quit";
     if (awakeAsked && was !== awakeOn) toast(awakeOn ? 'The screen stays awake until you switch it off or quit Claude Grid.' : 'The screen can sleep again.');
     awakeAsked = false;
-    if (stDlg.open) renderSettings();
+    if (was !== awakeOn && stDlg.open) renderSettings(); // every list carries it: don't rebuild Settings each time
   }
   function setAwake(on) { awakeAsked = true; send({ t: 'awake', on }); }
   let focusedId = null;   // terminal with keyboard focus
@@ -1020,6 +1036,7 @@
 
   // bar under the top bar: one chip per tag (click = hide/show, ⌥-click = show only this tag)
   function renderTagBar() {
+    if (heldBack(renderTagBar)) return; // 👆 not under a finger
     const bar = document.getElementById('tagbar');
     const list = document.getElementById('taglist');
     const tags = everyTag();
@@ -1438,6 +1455,7 @@
 
   // ---------------- focus-mode tabs ----------------
   function renderTabs() {
+    if (heldBack(renderTabs)) return; // 👆 not under a finger
     if (view !== 'focus') return;
     if (tablist.querySelector('input.rename')) return; // don't redraw while renaming
     if (tabDrag) return;                                 // …or while dragging a tab
@@ -1530,6 +1548,7 @@
   }
 
   function renderAttention() {
+    if (heldBack(renderAttention)) return; // 👆 not under a finger
     const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && isWaiting(f));
     const waiting = allWaiting.filter((f) => isVisible(f.id));
     const hiddenWaiting = allWaiting.length - waiting.length;
@@ -2990,6 +3009,7 @@
 
   function renderShell() { renderHome(); if (apDlg.open) renderAll(); if (isTouch) { renderNav(); scheduleChoices(); } }
   function renderNav() {
+    if (heldBack(renderNav)) return; // 👆 not under a finger
     if (!isPhone()) return;
     const f = frames.get(currentId);
     const st = f ? shownStatus(f) : '';
@@ -3034,6 +3054,7 @@
   }
   // The list: what needs you, your turn, what's working, snoozed, the rest. ⚡ Turbo: its queue first.
   function renderHome() {
+    if (heldBack(renderHome)) return; // 👆 not under a finger
     const side = document.body.classList.contains('side') || document.body.classList.contains('side-over');
     if (!isPhone() && !side) return;
     const homeList = document.getElementById('home-list');
@@ -3283,6 +3304,7 @@
   function onProcs(m) { apData = m; if (apDlg.open) renderAll(); }
   function apRow(cls) { const r = document.createElement('div'); r.className = `aprow ${cls || ''}`; return r; }
   function renderAll() {
+    if (heldBack(renderAll)) return; // 👆 not under a finger
     if (!apDlg.open) return;
     const ids = order.filter((id) => frames.has(id));
     for (const id of [...apSel]) if (!frames.has(id)) apSel.delete(id);
@@ -3476,6 +3498,7 @@
   todoDlg.addEventListener('cancel', (e) => { if (Date.now() - todoEscAt < 400 || todoBox.querySelector('textarea.tedit')) e.preventDefault(); });
 
   function renderTodoList() {
+    if (heldBack(renderTodoList)) return; // 👆 not under a finger
     if (todoBox.querySelector('textarea.tedit')) return; // typing in a todo: don't redraw under the cursor
     fillTodoSessions();
     todoBox.innerHTML = '';
@@ -3649,6 +3672,7 @@
     if (!promptList.length) document.getElementById('prompt-new').open = true;
   }
   function renderPrompts() {
+    if (heldBack(renderPrompts)) return; // 👆 not under a finger
     const f = promptTarget();
     document.getElementById('prompt-into').textContent = f ? `Into: ${f.meta.name}${f.meta.machine && machines.length > 1 ? ` · on ${f.meta.machine}` : ''}` : 'Open a running session to use a prompt in it.';
     promptForm.querySelector('.pr-where').textContent = promptWhere === 'hub' ? 'Saved on your hub: every device has it' : 'Saved on this computer';
@@ -3839,6 +3863,7 @@
       { label: `Back to ${from.meta.name}`, run: () => frames.has(from.id) && turboGo(from.id) });
   }
   function paintTurbo() {
+    if (heldBack(paintTurbo)) return; // 👆 not under a finger
     document.body.classList.toggle('turbo', turbo);
     const allWaiting = order.map((id) => frames.get(id)).filter((f) => f && isWaiting(f));
     const n = allWaiting.filter((f) => isVisible(f.id)).length, hiddenN = allWaiting.length - n;
@@ -4075,6 +4100,7 @@
   const stNote = (text) => el('p', 'st-note', text);
 
   function renderSettings() {
+    if (heldBack(renderSettings)) return; // 👆 not under a finger
     const tabs = document.getElementById('st-tabs'), body = document.getElementById('st-body');
     const secs = stSections();
     tabs.innerHTML = '';

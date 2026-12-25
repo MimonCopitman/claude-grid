@@ -223,6 +223,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   in `done`/`seen`/`idle`; a click pastes the text (never Enter) and ticks the todo off; in `needs` it asks first,
   because typed text can answer Claude's question. The pill lies over the terminal and must never resize it.
   Todos of hidden sessions/machines are not shown (count only). Todo text is never put in a push or a log.
+- **👆 Taps must land (2.0.68)**: iOS sends a tap's click to the element first touched; if it was rebuilt meanwhile, the tap
+  does nothing. Lists/Settings rebuild on every `list` (every second or two with the hub view), so ~1 tap in 3 was lost on the
+  iPad/iPhone. Every function that rebuilds tappable UI starts with `if (heldBack(fn)) return;` (waits while a finger/Pencil/mouse
+  is down, runs right after the click): renderHome/Tabs/TagBar/All/TodoList/Prompts/Settings/Nav, renderAttention, paintTurbo.
+  Add it to any new one. Don't repaint Settings for values that didn't change (every `list` carries `awake`). iPad targets are
+  ≥ 40–44 px (style.css "Finger-sized targets"). Test: hold the touch 120 ms and check the touched element is still connected
+  (Chromium still clicks a replaced button, iOS doesn't).
 - **Frame header**: the buttons never shrink (`flex: none`); in narrow frames the folder gives way first, then the
   machine, then the status text. Before, the buttons were squeezed and ↻ ✕ fell off the edge.
 - **Answer buttons (`#choices`, touch only)** are read off the screen (`readMenu`): a Claude Code menu ends with a line
