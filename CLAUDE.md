@@ -186,8 +186,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   screens: `#home` (session list; `body.at-home`) and the terminal with `#navbar` (‹ Sessions · name/status · ⋯).
   `#home` is an **overlay** that slides over the terminals, so they keep their size. The top bar, tabs, tag bar and
   frame headers are hidden on phones; their actions live in sheets (`sheet()`, `sheetInput()`, `sessionActions()`,
-  `settingsSheet()`). On the iPad in Focus, `#home` is a sidebar: docked (`body.side`, ≥ 1000 px wide) or sliding over
-  (`body.side-over`, ☰). On phones, opening a session doesn't focus the terminal (no surprise keyboard) unless you were typing.
+  `settingsSheet()`). On the iPad in Focus, `#home` is a sidebar sliding over (`body.side-over`, ☰; the scrim closes it on a tap outside), docked
+  (`body.side`, ≥ 1000 px wide) only if chosen (`cg-side-dock`, 2.0.67: the user wanted a tap outside to close it). Apple Pencil taps
+  are logged on the hub as `diag` `pen` (element class/tag, movement, ms, click or not, redrawn; never text). On phones, opening a session doesn't focus the terminal (no surprise keyboard) unless you were typing.
   Phone key bar: one row, `.tk-scroll` scrolls sideways and `.tk-pin` (🎤 ↩ ⌨︎↓) is always visible.
   Dialogs become bottom sheets on phones; inputs are 16 px on touch (smaller makes iOS zoom in).
 - **Never let an old script/style survive an update**: `serveFile` sends `no-store` for .html/.js/.css and

@@ -33,7 +33,7 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
 - shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
 - works from the **iPad** and **iPhone** in Safari, and can be added to the Home Screen, where it feels like an app:
   - **iPhone:** the home screen lists your sessions, with what needs you on top. Tap one to open it full screen. **‹ Sessions** takes you back (or swipe in from the left edge), and swiping left or right switches sessions. **⋯** has rename, tag, hide, restart and close. ⚙︎ holds themes, notifications, machines and the browser.
-  - **iPad:** in Focus mode a **sessions sidebar** sits next to the terminal (☰ shows or hides it; in portrait it slides over), grouped like the Mac's Sessions list.
+  - **iPad:** in Focus mode ☰ slides a **sessions list** over the terminal, grouped like the Mac's Sessions list; tap outside it (or pick a session) to close it. To keep it open beside the session on a wide screen: Settings → Look → *Keep the sessions list open*.
   - Both have a touch key bar (Esc, Tab, arrows, ↩ …), finger scrolling, and sheets instead of small pop-ups.
   - **📄 Text** (or long-press a terminal) shows its text to select and copy, and its links to tap.
   - **🌐 Chrome** shows, live, the Chrome that Claude uses on each Mac: tap 🌐 (or ⋯ on a session → "Claude's Chrome on …").

@@ -152,6 +152,8 @@
   // ☰ the Sessions list beside the terminals. iPad: in Focus. Mac/browser: on in Focus and ⚡ Turbo, off in Grid
   // unless you turn it on there (each remembered on this device). Declared early: layout() reads them.
   let sidePref = localStorage.getItem('cg-side') !== 'off';
+  // iPad: the list slides over the session and a tap outside closes it (2.0.67; the user asked). Docked beside it only if chosen.
+  let touchDock = localStorage.getItem('cg-side-dock') === 'on';
   let sideGridPref = localStorage.getItem('cg-side-grid') === 'on';
   const sessionTodos = (id) => todos.filter((t) => t.sessionId === id && !t.done);
   // Settings screen (see "Settings"). Declared up here: status and update changes repaint it from early on.
@@ -314,6 +316,20 @@
   for (const ev of ['keydown', 'input', 'paste', 'compositionend', 'pointerdown']) document.addEventListener(ev, () => { lastUserInput = Date.now(); }, true);
   let lastPointer = ''; // 'pen' = Apple Pencil, 'touch' = finger, 'mouse'
   document.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; }, true);
+  // ✍ Apple Pencil taps that do nothing (the user: "very hard to click with the pencil", 2.0.67): log what one tap did —
+  // element (class/tag only, never text), movement, duration, whether a click came and whether the element was redrawn.
+  { let pd = null;
+    const what = (t) => t ? `${t.tagName}.${String(t.className?.baseVal ?? t.className ?? '').slice(0, 30)}` : '';
+    document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen') pd = { t: e.target, x: e.clientX, y: e.clientY, at: performance.now(), click: false }; }, true);
+    document.addEventListener('click', (e) => { if (pd && lastPointer === 'pen') { pd.click = true; pd.ct = e.target; } }, true);
+    document.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'pen' || !pd) return;
+      const p = pd, up = { t: e.target, moved: Math.round(Math.hypot(e.clientX - p.x, e.clientY - p.y)), ms: Math.round(performance.now() - p.at) };
+      setTimeout(() => { if (pd === p) pd = null;
+        diag('pen', { down: what(p.t), up: what(up.t), click: p.click ? what(p.ct) : 'none', moved: up.moved, ms: up.ms, redrawn: !p.t.isConnected, dlg: document.querySelector('dialog[open]')?.id || '' });
+      }, 350);
+    }, true);
+  }
   function syncList(list) {
     if (!gotList && !list.length && !localStorage.getItem('cg-welcomed')) setTimeout(() => showWelcome(), 300); // 👋 first run
     gotList = true;
@@ -2925,9 +2941,9 @@
       document.body.classList.toggle('side', window.innerWidth >= 700 && (view === 'focus' ? sidePref : sideGridPref));
       return;
     }
-    const canSide = view === 'focus';
-    document.body.classList.toggle('side', canSide && sideWide() && sidePref);
-    if (!canSide || sideWide()) setOverlay(false);
+    const canSide = view === 'focus', dock = canSide && sideWide() && touchDock;
+    document.body.classList.toggle('side', dock);
+    if (!canSide || dock) setOverlay(false);
   }
   function setOverlay(on) {
     document.body.classList.toggle('side-over', on);
@@ -2941,7 +2957,7 @@
       else { sideGridPref = !sideGridPref; localStorage.setItem('cg-side-grid', sideGridPref ? 'on' : 'off'); }
       return layout();
     }
-    if (sideWide()) { sidePref = !sidePref; localStorage.setItem('cg-side', sidePref ? 'on' : 'off'); layout(); }
+    if (document.body.classList.contains('side')) { touchDock = false; localStorage.setItem('cg-side-dock', 'off'); layout(); } // ☰ on a docked list: put it away
     else setOverlay(!document.body.classList.contains('side-over'));
   }
   document.getElementById('btn-side').onclick = toggleSide;
@@ -4099,7 +4115,7 @@
       rg.oninput = () => { localStorage.setItem('cg-font-size', rg.value); val.textContent = rg.value; applyTheme(); };
       b.appendChild(stRow('Text size', 'In the sessions', rg, val));
       if (!isPhone()) {
-        if (isTouch) b.appendChild(stRow('Sessions list', 'Beside the session in Focus', stToggle(sidePref, (on) => { sidePref = on; localStorage.setItem('cg-side', on ? 'on' : 'off'); layout(); }, 'Sessions list')));
+        if (isTouch) b.appendChild(stRow('Keep the sessions list open', 'Beside the session in Focus, on a wide screen. Off: ☰ slides it over, a tap outside closes it', stToggle(touchDock, (on) => { touchDock = on; localStorage.setItem('cg-side-dock', on ? 'on' : 'off'); layout(); }, 'Keep the sessions list open')));
         else {
           const cur = !sidePref ? 'never' : sideGridPref ? 'always' : 'focus';
           b.appendChild(stRow('Sessions list', `Down the left side. ${native ? '⌘\\' : 'Ctrl+Shift+\\'} shows or hides it`,
