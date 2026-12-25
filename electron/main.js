@@ -199,6 +199,7 @@ function buildMenu(themePref = 'auto') {
         { label: 'Mark as Done', accelerator: 'CmdOrCtrl+D', click: () => send('done') },
         { label: 'Mark All as Done', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('allDone') },
         { label: 'Snooze — Remind Me Later…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('snooze') },
+        { label: 'Saved Prompts…', accelerator: 'CmdOrCtrl+Shift+P', click: () => send('prompts') },
         { label: 'Todos…', accelerator: 'CmdOrCtrl+Shift+O', click: () => send('todos') },
         { label: 'All Sessions…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('allSessions') },
         { type: 'separator' },

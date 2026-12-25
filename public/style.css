@@ -1169,3 +1169,19 @@ body.phone #vbar .vb-btns button:not(.vb-talk) { height: 48px; }
 .st-keys-all h4:first-child { margin-top: 0; }
 .st-key-row { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .st-key-row > span:last-child { white-space: nowrap; flex: none; }
+/* 🔊 Settings → Voice: the voice picker */
+.st-select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); max-width: 200px; }
+/* ✎ Saved prompts (2.0.65): the Todos panel's look, plus a search, "Into:" and the new-prompt form */
+.pr-into { margin: -6px 0 10px; font-size: 12px; color: var(--muted); }
+.pr-search { width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 7px 10px; font: inherit; font-size: 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.prompts .td-list { flex: 1 1 auto; min-height: 60px; }
+.prow .tbody { cursor: pointer; }
+.prow .ttext { font-weight: 600; }
+.prow .tfrom { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-new { flex: none; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.pr-new summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.pr-new[open] summary { margin-bottom: 8px; }
+.pr-new input[name=title] { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.pr-new textarea { min-height: 70px; resize: vertical; }
+.pr-where { flex: 1; font-size: 12px; color: var(--muted); }
+body.touch .pr-search { font-size: 16px; }

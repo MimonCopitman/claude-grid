@@ -62,6 +62,7 @@ const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subs.json');     // on the hub:
 const { UPLOAD_MAX } = files;   // attachments are saved by files.js, as the session user
 const VOICE_FILE = path.join(DATA_DIR, 'voice.json');            // on the hub: OpenAI key for 🎤 (mode 600)
 const TODOS_FILE = path.join(DATA_DIR, 'todos.json');
+const PROMPTS_FILE = path.join(DATA_DIR, 'prompts.json'); // ✎ saved prompts (2.0.65; mode 600)
 // ⬆ hub updates (see /api/update and server-update.sh)
 const UPDATE_REQUEST = path.join(DATA_DIR, 'update-request');                 // written by the hub: "please update"
 const UPDATE_STATUS = '/var/lib/claude-grid-update/status.json';               // written by the root helper
@@ -765,7 +766,7 @@ async function handleVoiceReq(a, m) {
     if (!cfg || !cfg.key) return reply({ status: 404, error: 'No OpenAI key on the hub' });
     const text = String(m.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
     if (!text) return reply({ status: 400, error: 'Nothing to say' });
-    const r = await speakOpenAI(cfg, text, m.lang === 'he' ? 'he' : 'en');
+    const r = await speakOpenAI(cfg, text, m.lang === 'he' ? 'he' : 'en', { voice: m.voice, style: m.style });
     if (isQuota(r.status, r.code)) { voiceLimit(true); return reply({ status: 402, error: LIMIT_MSG, limit: true }); }
     if (r.status === 200) voiceLimit(false);
     return reply(r.status === 200 && r.audio && r.audio.length ? { status: 200, audio: r.audio.toString('base64') } : { status: 502, error: r.status === 401 ? 'OpenAI refused the key' : 'OpenAI could not make the voice' });
@@ -779,10 +780,28 @@ async function handleVoiceReq(a, m) {
   reply({ status: 400, error: 'unknown' });
 }
 function saveVoiceKey(key) { saveJSON(VOICE_FILE, { ...(voiceConfig() || {}), provider: 'openai', model: (voiceConfig() || {}).model || 'gpt-transcribe', languages: ['he', 'en'], key }); }
-function speakOpenAI(cfg, text, lang) {
+// 🔊 how it sounds (2.0.64): a fixed set of voices and two styles, picked per device. Only these names reach OpenAI.
+const TTS_VOICES = ['cedar', 'marin', 'fable', 'onyx', 'ash', 'ballad', 'echo', 'sage', 'verse', 'alloy', 'coral', 'nova', 'shimmer'];
+const TTS_STYLE = {
+  // "Jarvis": a composed AI assistant briefing you; English with a light British accent
+  jarvis: { en: 'You are a composed, highly capable AI assistant briefing the person you work for, in the manner of a refined British butler-AI. ' +
+      'Light British accent (Received Pronunciation). Calm, crisp, confident, warm underneath, with a faint dry wit. Measured pace, clear diction, ' +
+      'small natural pauses between sentences, never rushed, never theatrical.',
+    he: 'Speak natural Israeli Hebrew as a composed, highly capable AI assistant briefing the person you work for. Calm, crisp, confident, ' +
+      'warm underneath, with a faint dry wit. Measured pace, clear diction, small natural pauses, never rushed.' },
+  plain: { en: 'Speak calm and clear.', he: 'Speak natural Israeli Hebrew, calm and clear.' },
+};
+const ttsPick = (o = {}) => ({ voice: TTS_VOICES.includes(o.voice) ? o.voice : '', style: TTS_STYLE[o.style] ? o.style : 'jarvis' });
+function speakOpenAI(cfg, text, lang, pick = {}) {
+  const { voice, style } = ttsPick(pick);
+  const v = voice || cfg.ttsVoice || (style === 'jarvis' ? 'cedar' : 'alloy');
+  return speakOpenAIOnce(cfg, text, lang, v, style).then((r) => (r.status === 400 && v !== 'fable' && !['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(v)
+    ? speakOpenAIOnce(cfg, text, lang, 'fable', style) : r)); // a newer voice this account/model doesn't have: a classic one
+}
+function speakOpenAIOnce(cfg, text, lang, voice, style) {
   return new Promise((resolve) => {
-    const body = JSON.stringify({ model: cfg.ttsModel || 'gpt-4o-mini-tts', voice: cfg.ttsVoice || 'alloy', input: text, response_format: 'mp3',
-      instructions: lang === 'he' ? 'Speak natural Israeli Hebrew, calm and clear.' : 'Speak calm and clear.' });
+    const body = JSON.stringify({ model: cfg.ttsModel || 'gpt-4o-mini-tts', voice, input: text, response_format: 'mp3',
+      instructions: TTS_STYLE[style][lang === 'he' ? 'he' : 'en'] });
     const req = https.request('https://api.openai.com/v1/audio/speech', { method: 'POST', timeout: 60000,
       headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
       const chunks = []; res.on('data', (c) => chunks.push(c));
@@ -1062,14 +1081,14 @@ const server = http.createServer(async (req, res) => {
     const text = String(body.text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
     if (!text) return json(res, 400, { error: 'Nothing to say' });
     if ((!cfg || !cfg.key) && viaHub()) {
-      const h = await hubVoiceReq('tts', { text, lang: body.lang === 'he' ? 'he' : 'en' }, 70000);
+      const h = await hubVoiceReq('tts', { text, lang: body.lang === 'he' ? 'he' : 'en', ...ttsPick(body) }, 70000);
       if (h.status !== 200 || !h.audio) return json(res, h.limit ? 402 : 502, { error: h.error || 'The hub could not make the voice', limit: !!h.limit });
       const audio = Buffer.from(h.audio, 'base64');
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
       return res.end(audio);
     }
     if (!cfg || !cfg.key) return json(res, 404, { error: 'No OpenAI key: add it in Settings → Voice' });
-    const r = await speakOpenAI(cfg, text, body.lang === 'he' ? 'he' : 'en');
+    const r = await speakOpenAI(cfg, text, body.lang === 'he' ? 'he' : 'en', body);
     if (isQuota(r.status, r.code)) { voiceLimit(true); return json(res, 402, { error: LIMIT_MSG, limit: true }); }
     if (r.status === 200) voiceLimit(false);
     if (r.status !== 200 || !r.audio || !r.audio.length) { console.error(`Voice: speech failed (HTTP ${r.status})`); return json(res, 502, { error: r.status === 401 ? 'OpenAI refused the key' : r.status === 429 ? 'OpenAI quota used up or too many requests' : 'OpenAI could not make the voice' }); }
@@ -1303,6 +1322,53 @@ function todosCheckSessions() { // after a start: a session that could not be br
   let n = 0;
   for (const t of todos) if (t.sessionId && !sessions.has(t.sessionId)) { t.sessionId = null; t.from = t.from ? { ...t.from, closed: Date.now() } : null; n++; }
   if (n) saveTodos();
+}
+
+// ---- ✎ saved prompts (2.0.65): prompts you use a lot, one click into a session ----
+// One list for all your devices: on the hub when this Mac is signed in to one (hubView), else on this machine.
+// Text is the user's own; it is never logged or pushed, only typed into a session when they pick it.
+const PROMPT_MAX = 300, PROMPT_LEN = 8000;
+const cleanPromptText = (t) => String(t || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, PROMPT_LEN);
+const cleanPromptTitle = (t) => String(t || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80);
+const PROMPT_ID = /^[a-z0-9]{6,24}$/;
+function cleanPrompts(l) {
+  const seen = new Set(), out = [];
+  for (const p of Array.isArray(l) ? l : []) {
+    if (!p || !PROMPT_ID.test(String(p.id)) || seen.has(p.id)) continue;
+    const text = cleanPromptText(p.text); if (!text) continue;
+    seen.add(p.id);
+    out.push({ id: p.id, title: cleanPromptTitle(p.title), text, uses: Math.max(0, Number(p.uses) || 0), used: Math.max(0, Number(p.used) || 0), created: Math.max(0, Number(p.created) || Date.now()) });
+    if (out.length >= PROMPT_MAX) break;
+  }
+  return out;
+}
+let prompts = cleanPrompts(loadJSON(PROMPTS_FILE, []));
+const savePrompts = () => { try { saveJSON(PROMPTS_FILE, prompts); } catch (e) { console.error('prompts: save failed', e.message); } };
+// what this server's windows see: the hub's list while signed in to it, else our own
+const promptsShown = () => (!HUB && hubView.prompts ? { list: hubView.prompts, where: 'hub', name: hubView.hubName } : { list: prompts, where: HUB ? 'hub' : 'here' });
+const promptsMsg = () => JSON.stringify({ t: 'prompts', ...promptsShown() });
+function sendPrompts() { const m = promptsMsg(); for (const ws of clients) if (!ws.isHubLink && ws.readyState === 1) ws.send(m); }
+function promptOp(m, ws) {
+  const fail = (msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'error', message: msg })); };
+  if (m.op === 'add') {
+    const text = cleanPromptText(m.text);
+    if (!text) return fail('The prompt is empty');
+    if (prompts.length >= PROMPT_MAX) return fail(`You can keep up to ${PROMPT_MAX} prompts: delete some first`);
+    const id = PROMPT_ID.test(String(m.id)) && !prompts.some((p) => p.id === m.id) ? m.id : todoLib.newId();
+    if (prompts.some((p) => p.text === text)) return fail('That prompt is already saved');
+    prompts.unshift({ id, title: cleanPromptTitle(m.title), text, uses: 0, used: 0, created: Date.now() });
+  } else if (m.op === 'set') {
+    const p = prompts.find((x) => x.id === m.id); if (!p) return fail('That prompt is gone');
+    if (typeof m.text === 'string') { const t = cleanPromptText(m.text); if (!t) return fail('The prompt is empty'); p.text = t; }
+    if (typeof m.title === 'string') p.title = cleanPromptTitle(m.title);
+  } else if (m.op === 'used') { // picked: the most used come first
+    const p = prompts.find((x) => x.id === m.id); if (!p) return;
+    p.uses++; p.used = Date.now();
+  } else if (m.op === 'del') {
+    const ids = new Set(Array.isArray(m.ids) ? m.ids.map(String) : []);
+    prompts = prompts.filter((p) => !ids.has(p.id));
+  } else return;
+  savePrompts(); sendPrompts();
 }
 
 // ---- hub: the other machines' todos ----
@@ -1761,7 +1827,7 @@ function broadcastHubState() { toUI({ t: 'hubState', ...hubState }); }
 // in memory here: never logged, never saved by us, sent only to the hub. Remote ids are "h~<the hub's id>".
 const RV = 'h~';
 const isRemote = (id) => typeof id === 'string' && id.startsWith(RV);
-const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), todos: [], hubName: '', timer: null, backoff: 2000 };
+const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), todos: [], prompts: null, hubName: '', timer: null, backoff: 2000 };
 let myHubKey = ''; // this Mac's machine key on the hub (hubHello): its own sessions come back from the hub, skip them
 const hubOrigin = () => { try { return new URL(hubConfig().url).origin; } catch { return ''; } };
 function setHubView(cookie) { // called by the Mac app: '' = not signed in
@@ -1771,7 +1837,7 @@ function setHubView(cookie) { // called by the Mac app: '' = not signed in
   hubView.cookie = cookie;
   connectHubView();
 }
-function hubViewState(st) { if (hubView.state !== st) { hubView.state = st; if (st === 'off' || st === 'signin') hubView.todos = []; sendList(); sendTodos(); } }
+function hubViewState(st) { if (hubView.state !== st) { hubView.state = st; if (st === 'off' || st === 'signin') { hubView.todos = []; hubView.prompts = null; } sendList(); sendTodos(); sendPrompts(); } }
 function connectHubView() {
   clearTimeout(hubView.timer);
   if (hubView.ws) { const old = hubView.ws; hubView.ws = null; try { old.close(); } catch {} }
@@ -1807,6 +1873,17 @@ const mineOnHub = (x) => { const k = String(x.id || '').split('~')[0]; return St
 function onHubView(m) {
   const mine = (id) => mineOnHub({ id, machine: (hubView.sessions.get(RV + id) || {}).machine });
   switch (m.t) {
+    case 'prompts': { // ✎ the hub's saved prompts: one list for every device
+      if (!Array.isArray(m.list)) return;
+      const first = !hubView.prompts;
+      hubView.prompts = cleanPrompts(m.list);
+      if (first && prompts.length && hubView.ws && hubView.ws.readyState === 1) { // the ones saved on this Mac before: up to the hub, once
+        for (const p of prompts.slice().reverse()) if (!hubView.prompts.some((x) => x.text === p.text)) hubView.ws.send(JSON.stringify({ t: 'prompt', op: 'add', id: p.id, title: p.title, text: p.text }));
+        prompts = []; savePrompts();
+      }
+      sendPrompts();
+      break;
+    }
     case 'todos': { // ☑ every machine's todos as the hub has them; this Mac's own come from itself
       if (!Array.isArray(m.list)) return;
       hubView.todos = m.list.filter((t) => t && typeof t.id === 'string' && !(myHubKey && t.machineKey === myHubKey) && !mineOnHub(t))
@@ -1878,6 +1955,11 @@ function hubViewRoute(m) {
     return true;
   }
   if (m.t === 'todo') return hubViewTodo(m, fwd);
+  if (m.t === 'prompt' && hubView.prompts) { // ✎ the list lives on the hub
+    if (hubView.ws && hubView.ws.readyState === 1) fwd(m);
+    else toUI({ t: 'error', message: `Can't reach ${hubView.hubName || 'the hub'} right now: try again in a moment` });
+    return true;
+  }
   if (isRemote(m.id)) { if (VIEW_OPS.has(m.t)) fwd({ ...m, id: m.id.slice(RV.length) }); return true; }
   if (m.t === 'setTag' && Array.isArray(m.ids) && m.ids.some(isRemote)) {
     fwd({ ...m, id: undefined, ids: m.ids.filter(isRemote).map((x) => x.slice(RV.length)) });
@@ -2011,6 +2093,7 @@ function cbViewerLocal(ws) {
 function greet(ws) {
   ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList(), kinds: KINDS() } : uiListMsg()));
   ws.send(JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() }));
+  if (!ws.isHubLink) ws.send(promptsMsg());
   for (const id of order) {
     const s = sessions.get(id);
     ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));
@@ -2048,6 +2131,7 @@ function handleClientMessage(m, ws) {
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
+      case 'prompt': promptOp(m, ws); break; // ✎ saved prompts
       case 'hubHello': if (ws.isHubLink && ws === hubLink && /^m[0-9a-f]{6}$/.test(m.key || '')) { myHubKey = m.key; } break;
       case 'hubVoice': if (ws.isHubLink && ws === hubLink) { hubVoice = { on: !!m.on, last4: String(m.last4 || '').slice(-4), limit: !!m.limit, limitAt: Number(m.limitAt) || 0 }; sendList(); } break;
       case 'voiceRes': if (ws.isHubLink) { const done = pendingVoice.get(m.rid); if (done) { pendingVoice.delete(m.rid); done(m); } } break;

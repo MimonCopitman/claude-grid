@@ -287,8 +287,11 @@ Set it up in **Settings → Voice**:
   Settings → Limits). When it runs out, Claude Grid tells you (a red note, a "Spending limit reached" row in Settings →
   Voice, and Voice mode says so and stops) until you raise it or the month starts again; then press **Try again**.
 - **Reading voice**: **Device voice** (the default: free, nothing leaves the device) or **OpenAI voice** (more natural;
-  the text it reads goes to OpenAI).
-- **Summaries**: long replies are summarized by the session's own Claude (Haiku) or Codex with your own account, on the
+  the text it reads goes to OpenAI). With OpenAI voice, pick a **Speaking style**: **Assistant** (the default: a calm,
+  crisp AI assistant briefing you, with a light British accent in English) or **Plain**. You can also pick the **Voice** itself
+  (Cedar, Marin, Fable…); **Try** plays a sample. If OpenAI doesn't answer, the panel says "Device voice (OpenAI didn't answer)".
+- **Summaries**: long replies become a short spoken briefing (2–3 flowing sentences, numbers said the way a person would,
+  never a list read out line by line). They are summarized by the session's own Claude (Haiku) or Codex with your own account, on the
   computer that runs the session: the same place the conversation already goes. Off: the start of the reply is read.
 
 What leaves your computer: only your recording (to OpenAI, to turn it into text), and with OpenAI voice the text being
@@ -382,6 +385,18 @@ notifying you, and at the time you picked you get a **reminder** and it lights u
 - The reminder is a sound and a message in Claude Grid, and a notification on your iPhone/iPad when notifications
   (Settings → Notifications) are on. A snooze survives quitting and reopening Claude Grid, and it's the same on every device.
 - If the Mac that runs the session is asleep or offline at that time, the hub still sends the reminder.
+
+## Saved prompts: the ones you type again and again
+
+**Prompts** in the top bar (⌘⇧P, Ctrl+Shift+P in a browser; on the iPhone: a session's ⋯ → Saved prompts) keeps the
+prompts you use a lot, for example `/goal complete all the tasks you can do by yourself, leave the rest for tomorrow`.
+- **Use ▸** types it into the session on screen (you press ↩), **Send ↩** types it and sends it. Claude asking a question
+  there? It asks you first, because typed text could answer it.
+- Find one by typing in the panel (↩ types the first match, ⌘↩ sends it), or right from ⌘K.
+- Give it a short name if you like; ⋯ → Edit, Copy or Delete. The ones you use most come first.
+- A todo's ⋯ → **Save as a prompt**.
+- One list for all your devices: with a hub (and the Mac signed in to it), the prompts live on the hub, so the iPhone, iPad
+  and every Mac see the same ones. Prompts saved on a Mac before move up to the hub the first time it signs in.
 
 ## Todos: so you don't forget (☑)
 

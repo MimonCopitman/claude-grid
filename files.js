@@ -318,8 +318,13 @@ function reply({ kind, id, cwd } = {}) {
   return { text, words: all.length, short: all.slice(0, 45).join(' ') + (all.length > 45 ? '…' : ''),
     hash: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) };
 }
-const SUMMARY_PROMPT = 'Turn this coding assistant\'s reply into 2-3 short spoken sentences for someone listening on headphones. ' +
-  'Plain words, no code, no file paths, no markdown. Keep any question it asks. Same language as the reply. Answer with only those sentences.';
+// spoken like a calm assistant briefing you (2.0.64): flowing sentences, not a list read out line by line
+const SUMMARY_PROMPT = 'You are a composed, capable AI assistant briefing the person you work for, who is listening on headphones. ' +
+  'Turn this coding assistant\'s reply into a spoken briefing of 2-3 flowing sentences: the outcome first, then what matters, then anything ' +
+  'that needs their decision. Never a list, no line breaks, no headings. Say numbers the way a person would ("about 225 thousand", ' +
+  '"90 percent", "two and a half seconds"), skip exact figures that do not matter. No code, no file paths, no markdown. Keep any question it asks, ' +
+  'word for word in meaning. Calm and confident, a faint dry wit at most, no greetings, no "sir" or "madam" or other gendered address. ' +
+  'Same language as the reply; in Hebrew use gender-neutral wording. Answer with only those sentences.';
 // cmd = the full path of claude/codex (the server finds it with the login shell). Runs in a temp folder, no
 // tools, no hooks, nothing saved (Claude: --no-session-persistence; Codex: --ephemeral, read-only sandbox).
 function summarize({ kind, text, cmd } = {}) {

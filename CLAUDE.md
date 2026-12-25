@@ -115,7 +115,7 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
-  `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `todos.json` (☑ this machine's todos; mode 600),
+  `token`, `url`, `pid`, `hooks-settings.json`, `zsh/`, `todos.json` (☑ this machine's todos; mode 600), `prompts.json` (✎ saved prompts; mode 600; empty on a Mac signed in to a hub),
   `hub.json` (Mac: hub address +
   pairing token), hub only: `hub-auth.json` (scrypt hash), `hub-logins.json` (hashed
   cookies), `hub-machines.json` (hashed pairing tokens), `hub-order.json`, `hub-todos.json` (☑ a copy of each
@@ -428,6 +428,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   sessions show `offline` while the hub can't be reached; local ones never depend on it. ☑ Todos (2.0.64): the hub's
   `todos` list (minus this Mac's own) is merged in with `h~` ids; changes go to the hub (`hubViewTodo`), which keeps them
   for a sleeping Mac; attaching across machines moves the todo (add there + delete here). Tests: `CLAUDE_GRID_TEST_HUB_COOKIE` (POST /login to a test hub for a cookie).
+- **✎ Saved prompts (2.0.65)**: `prompts.json` on the machine, or on the **hub** while this Mac is signed in to it
+  (`hubView.prompts`: `prompt` ops are forwarded over the hub view socket, `prompts` comes back; the Mac's own list is sent up
+  once at the first sign-in and then emptied). Ops: add/set/del/used (`uses` sorts the list). A pick is a paste (`pasteText`);
+  Send adds `\r` 120 ms later; in `needs` it asks first. Text is never logged or pushed. ⌘⇧P / Ctrl+Shift+P, ⌘K finds them.
+- **🔊 Speaking style (2.0.65)**: `/api/speak` takes `voice` (only names in `TTS_VOICES`) and `style` (`jarvis` | `plain` →
+  fixed `TTS_STYLE` instructions); a newer voice that gets a 400 is retried as `fable`. Per device: `cg-voice-style`,
+  `cg-voice-name`. The summary prompt (files.js `SUMMARY_PROMPT`) asks for a spoken briefing, never a list, no gendered address.
 - **⌨ Shortcuts** live in one table (`SHORTCUTS` in app.js: label, Mac keys, browser keys, footer?) used by the footer and
   Settings → Shortcuts (⌘/, Ctrl+Shift+/). A new shortcut goes in the menu/handler **and** that table.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep

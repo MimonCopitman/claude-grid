@@ -25,6 +25,7 @@
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-prompt" viewBox="0 0 24 24"><path d="M5 5h14v10h-8l-4 4v-4H5z"/><path d="M9 9h6M9 12h3"/></symbol>
     <symbol id="i-todo" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.5 18.5h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7.5 18.5z"/></symbol>
     <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></symbol>
@@ -83,6 +84,7 @@
     <div id="attention"><span class="calm">All quiet — nothing needs you</span></div>
     <div class="actions">
       <button id="btn-voice" class="voice-only" title="Voice mode: hear each waiting session and answer by voice, hands free"><svg class="i"><use href="#i-headphones"/></svg><span class="lbl">Voice</span></button>
+      <button id="btn-prompts" title="Saved prompts: the ones you use a lot, one click into a session (⌘⇧P)"><svg class="i"><use href="#i-prompt"/></svg><span class="lbl">Prompts</span></button>
       <button id="btn-todos" title="Todos: things not to forget, with or without a session"><svg class="i"><use href="#i-todo"/></svg><span class="lbl">Todos</span><span class="tcount" hidden></span></button>
       <button id="btn-hub" class="local-only" title="Connect this Mac to your hub"><svg class="i"><use href="#i-cloud"/></svg><span class="lbl">Hub</span></button>
       <button id="btn-machines" class="hub-only" title="Machines connected to this hub"><svg class="i"><use href="#i-laptop"/></svg><span class="lbl">Machines</span></button>
@@ -168,6 +170,21 @@
     </form>
     <div id="todo-filter" class="td-filter" hidden></div>
     <div id="todo-list" class="td-list"></div>
+  </dialog>
+
+  <dialog id="prompt-dialog" class="todos prompts" aria-label="Saved prompts">
+    <div class="td-head"><h3><svg class="i"><use href="#i-prompt"/></svg> Saved prompts</h3><button type="button" data-close aria-label="Close" title="Close">✕</button></div>
+    <p id="prompt-into" class="pr-into"></p>
+    <input id="prompt-search" class="pr-search" type="text" autocomplete="off" spellcheck="false" placeholder="Find a prompt…  ↩ types it in · ⌘↩ sends it" aria-label="Find a prompt">
+    <div id="prompt-list" class="td-list"></div>
+    <details id="prompt-new" class="pr-new">
+      <summary>Save a new prompt</summary>
+      <form id="prompt-form" class="td-add">
+        <input name="title" maxlength="80" autocomplete="off" placeholder="Name (optional), e.g. Finish what you can" aria-label="Name">
+        <textarea name="text" rows="3" maxlength="8000" autocomplete="off" placeholder="The prompt, e.g. /goal complete all the tasks you can do by yourself; leave the rest for tomorrow" aria-label="Prompt"></textarea>
+        <div class="td-row"><span class="pr-where"></span><button type="submit" class="primary">Save</button></div>
+      </form>
+    </details>
   </dialog>
 
   <div id="empty" hidden>

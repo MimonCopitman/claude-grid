@@ -11,7 +11,7 @@
   const EMOJI_IC = { '💤': 'moon', '☑': 'todo', '✎': 'pencil', '🏷': 'tag', '🙈': 'eye-off', '↻': 'restart', '✕': 'x', '✓': 'check',
     '👁': 'eye', '🌐': 'globe', '🖥': 'desktop', '💻': 'laptop', '🎨': 'palette', '🔔': 'bell', '⎋': 'logout', '↗': 'external', '↺': 'restart', '⚙︎': 'settings', '⚡': 'bolt',
     '🌆': 'sunset', '🌅': 'sun', '📅': 'calendar', '🗓': 'clock', '🔗': 'link', '📎': 'clip', '📁': 'folder', '🏠': 'home', '✋': 'hand',
-    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⌕': 'search', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard', '🔊': 'speaker', '🎧': 'headphones' };
+    '⏩': 'forward', '👀': 'eye', '⬆': 'update', '🎤': 'mic', '✍': 'pen', '📋': 'page', '⏰': 'clock', '⌕': 'search', '⏱': 'clock', '⏳': 'clock', '⌨': 'keyboard', '🔊': 'speaker', '🎧': 'headphones', '💬': 'prompt' };
   // text that may start with one of those emoji → escaped HTML with the line icon instead (safe for names: escaped first)
   const EMOJI_RE = new RegExp(`(${Object.keys(EMOJI_IC).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})[\uFE0E\uFE0F]?`, 'gu');
   const icx = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -33,6 +33,7 @@
     ['Sessions', 'Mark all as done', '⌘+⇧+D', null],
     ['Sessions', 'Snooze: remind me later', '⌘+⇧+S', 'Ctrl+Shift+S'],
     ['Sessions', 'Hide this session · show all hidden', '⌘+⇧+H / ⌘+⇧+U', 'Ctrl+Shift+H / Ctrl+Shift+U'],
+    ['Sessions', 'Saved prompts', '⌘+⇧+P', 'Ctrl+Shift+P', 1],
     ['Sessions', 'Todos', '⌘+⇧+O', 'Ctrl+Shift+O'],
     ['Sessions', 'All sessions (close or stop them)', '⌘+⇧+A', 'Ctrl+Shift+A'],
     ['Sessions', 'Find in the session', '⌘+F', /Mac|iP(hone|ad)/.test(navigator.platform || '') ? '⌘+F' : 'Ctrl+F'],
@@ -290,6 +291,7 @@
       else if (m.t === 'status') updateStatus(m.id, m.status, m.message, m.since);
       else if (m.t === 'snooze') onSnooze(m);
       else if (m.t === 'todos') onTodos(m.list);
+      else if (m.t === 'prompts') onPrompts(m);
       else if (m.t === 'procs') onProcs(m);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
@@ -1653,7 +1655,7 @@
   if (native && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(paintNotify);
 
   // ---------------- shortcuts ----------------
-  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA', 'Slash'];
+  const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA', 'Slash', 'KeyP'];
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
@@ -1673,6 +1675,7 @@
     else if (e.code === 'KeyH') hideSession(currentSessionId());
     else if (e.code === 'KeyS') snoozeSheet(currentSessionId());
     else if (e.code === 'KeyO') (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId()));
+    else if (e.code === 'KeyP') (promptDlg.open ? promptDlg.close() : showPrompts(currentSessionId()));
     else if (e.code === 'KeyU') showAll();
     else if (e.code === 'KeyA') (apDlg.open ? apDlg.close() : openAll());
     else if (e.code === 'KeyT') { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); }
@@ -2023,7 +2026,8 @@
       mine.resolve = resolve;
       speaking = mine; paintSpeaking();
       if (ttsMode() !== 'openai') return deviceSay(text, lang, mine);
-      fetch(withToken('/api/speak'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang }) })
+      fetch(withToken('/api/speak'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, lang, voice: localStorage.getItem('cg-voice-name') || '', style: localStorage.getItem('cg-voice-style') || 'jarvis' }) })
         .then(async (r) => { if (!r.ok) { const j = await r.json().catch(() => ({})); if (j.limit) limitNotice(); throw new Error(j.error || `HTTP ${r.status}`); } return r.blob(); })
         .then((b) => {
           if (speaking !== mine) return;
@@ -2033,7 +2037,7 @@
           player.src = url; mine.audio = player;
           return player.play();
         })
-        .catch((e) => { if (speaking !== mine) return; toast(`OpenAI voice: ${e.message}. Using this device's voice.`, true); deviceSay(text, lang, mine); });
+        .catch((e) => { if (speaking !== mine) return; mine.fallback = true; paintSpeaking(); toast(`OpenAI voice: ${e.message}. Using this device's voice.`, true); deviceSay(text, lang, mine); });
     });
   }
   function stopSpeaking() {
@@ -2052,7 +2056,7 @@
     const c = vEl('div', 'vtip');
     c.innerHTML = `<div class="h">${ic('speaker')}<b></b><span class="s"></span><button type="button" class="vt-x" title="Stop" aria-label="Stop">${ic('x')}</button></div><div class="tx"></div>`;
     c.querySelector('b').textContent = speaking.loading ? 'Getting the reply…' : 'Reading aloud';
-    c.querySelector('.s').textContent = speaking.loading ? '' : `${ttsMode() === 'openai' ? 'OpenAI voice' : 'Device voice'} · ${isHebrew(speaking.text) ? 'עברית' : 'English'}`;
+    c.querySelector('.s').textContent = speaking.loading ? '' : `${ttsMode() === 'openai' && !speaking.fallback ? 'OpenAI voice' : speaking.fallback ? 'Device voice (OpenAI didn’t answer)' : 'Device voice'} · ${isHebrew(speaking.text) ? 'עברית' : 'English'}`;
     c.querySelector('.tx').textContent = speaking.loading ? '' : speaking.text;
     c.querySelector('.vt-x').onclick = (e) => { e.stopPropagation(); stopSpeaking(); };
     if (isPhone()) { c.classList.add('fixed'); document.body.appendChild(c); } else fr.el.appendChild(c);
@@ -2562,6 +2566,7 @@
       voiceMode: () => toggleVoiceMode(),
       allSessions: () => (apDlg.open ? apDlg.close() : openAll()),
       todos: () => (todoDlg.open ? todoDlg.close() : showTodos(currentSessionId())),
+      prompts: () => (promptDlg.open ? promptDlg.close() : showPrompts(currentSessionId())),
       theme: () => setTheme(arg),
       tag: () => { const f = frames.get(currentSessionId()); if (f) startTagEdit(f, f.el.querySelector('.ftag')); },
       hide: () => hideSession(currentSessionId()),
@@ -2832,12 +2837,14 @@
       .filter((f) => quickHit(q, f.meta.name, f.meta.cwd && base(f.meta.cwd), f.meta.tag, f.meta.machine))
       .sort((a, b) => quickRank(a) - quickRank(b));
     const hiddenN = order.length - shownIds().length;
-    quickItems = [...sess.map((f) => ({ k: 's', f })), ...(hiddenN ? [{ k: 'h', n: hiddenN }] : []), ...quickConvs.map((c) => ({ k: 'c', c }))];
+    // ✎ saved prompts that match what you typed: ↩ types one into the session on screen
+    const pr = q ? sortedPrompts().filter((p) => quickHit(q, p.title, p.text)).slice(0, 5) : [];
+    quickItems = [...sess.map((f) => ({ k: 's', f })), ...(hiddenN ? [{ k: 'h', n: hiddenN }] : []), ...pr.map((p) => ({ k: 'p', p })), ...quickConvs.map((c) => ({ k: 'c', c }))];
     quickSel = Math.min(quickSel, Math.max(0, quickItems.length - 1));
     quickList.innerHTML = '';
     let sec = '';
     quickItems.forEach((it, i) => {
-      const s = it.k === 'c' ? 'Past conversations' : 'Sessions';
+      const s = it.k === 'c' ? 'Past conversations' : it.k === 'p' ? 'Saved prompts' : 'Sessions';
       if (s !== sec) { sec = s; const h = document.createElement('div'); h.className = 'qsec'; h.textContent = s; quickList.appendChild(h); }
       const r = document.createElement('div');
       r.className = `qrow${i === quickSel ? ' sel' : ''}`;
@@ -2848,6 +2855,11 @@
         r.querySelector('b').textContent = f.meta.name;
         r.querySelector('.m').innerHTML = icx([(snoozed(f) ? '💤 ' : '') + msgOf(f.meta), f.meta.tag, f.meta.machine, shortPath(f.meta.cwd)].filter(Boolean).join(' · '));
         r.querySelector('.r').textContent = f.id === currentId ? 'on screen' : '↵ open';
+      } else if (it.k === 'p') {
+        r.classList.add('s-prompt');
+        r.querySelector('b').textContent = promptName(it.p);
+        r.querySelector('.m').textContent = it.p.title ? oneLine(it.p.text).slice(0, 80) : '';
+        r.querySelector('.r').textContent = '↵ type it in';
       } else if (it.k === 'h') {
         r.classList.add('s-hidden');
         r.querySelector('b').innerHTML = icx(`🙈 ${it.n} hidden session${it.n === 1 ? '' : 's'}`);
@@ -2875,6 +2887,7 @@
     quickDlg.close();
     if (it.k === 's') openSession(it.f.id);
     else if (it.k === 'h') openHiddenSheet();
+    else if (it.k === 'p') { promptCtx = currentSessionId(); usePrompt(it.p, false); }
     else {
       pendingFocusNew = true;
       send({ t: 'create', cwd: it.c.cwd, name: '', mode: it.c.kind === 'codex' ? 'codex' : 'claude', tag: '', machine: it.c.machine, resumeId: it.c.id });
@@ -3127,6 +3140,7 @@
     sheet(f.meta.name, [
       f.meta.status === 'done' && !snoozed(f) && { icon: '✓', label: 'Mark as done', run: () => markDone(id) },
       { icon: '💤', label: snoozed(f) ? 'Snoozed' : 'Snooze — remind me later', right: snoozed(f) ? `until ${clock(f.meta.snoozeUntil)}` : '', run: () => snoozeSheet(id) },
+      { icon: '💬', label: 'Saved prompts', right: promptList.length ? String(promptList.length) : '', run: () => showPrompts(id) },
       { icon: '☑', label: 'Todos for this session', right: sessionTodos(id).length ? String(sessionTodos(id).length) : '', run: () => showTodos(id) },
       (() => { // 🌐 the Chrome Claude uses on this session's Mac
         const key = isHub ? f.meta.machineKey : f.meta.remote ? '' : 'local', m = key && chromeMachines().find((x) => x.key === key);
@@ -3573,11 +3587,121 @@
       f && !t.done && { icon: '▸', label: `Use as the next prompt in ${f.meta.name}`, run: () => useTodo(t) },
       { icon: '🏷', label: 'Tag…', right: todoTag(t), run: () => todoTagSheet(t) },
       { icon: '📎', label: t.sessionId ? 'Move to another session…' : 'Attach to a session…', run: () => todoAttach(t) },
+      { icon: '💬', label: 'Save as a prompt', run: () => savePromptText(t.text) },
       t.sessionId && { icon: '⤫', label: 'Detach from its session', run: () => sendTodo({ op: 'set', id: t.id, sessionId: null }) },
       { icon: t.done ? '↺' : '✓', label: t.done ? 'Not done yet' : 'Mark as done', run: () => sendTodo({ op: 'set', id: t.id, done: !t.done }) },
       { icon: '✕', label: 'Delete', danger: true, run: () => sendTodo({ op: 'del', ids: [t.id] }) },
     ], f ? `attached to ${f.meta.name}` : 'no session');
   }
+  // ---------------- ✎ saved prompts (2.0.65) ----------------
+  // The ones you type again and again. One list for all your devices (on the hub when you use one). A pick types it
+  // into the session like a paste: "Use" leaves ↩ to you, "Send" presses it too.
+  let promptList = [], promptWhere = 'here', promptCtx = null, promptEdit = null;
+  const promptDlg = document.getElementById('prompt-dialog'), promptBox = document.getElementById('prompt-list');
+  const promptSearch = document.getElementById('prompt-search'), promptForm = document.getElementById('prompt-form');
+  promptSearch.placeholder = `Find a prompt…  ↩ types it in · ${IS_APPLE_KEYS() ? '⌘↩' : 'Ctrl+↩'} sends it`;
+  function IS_APPLE_KEYS() { return /Mac|iPhone|iPad/.test(navigator.platform || ''); }
+  const promptName = (p) => p.title || oneLine(p.text).slice(0, 80);
+  const sortedPrompts = () => promptList.slice().sort((a, b) => (b.uses - a.uses) || (b.used - a.used) || (b.created - a.created));
+  function onPrompts(m) {
+    promptList = Array.isArray(m.list) ? m.list : []; promptWhere = m.where || 'here';
+    if (promptDlg.open) renderPrompts();
+    if (quickDlg.open) renderQuick();
+  }
+  const sendPrompt = (o) => { if (ws && ws.readyState === 1) { send({ t: 'prompt', ...o }); return true; } toast('Not connected right now: try again in a moment', true); return false; };
+  function promptTarget() { const f = promptCtx && frames.get(promptCtx); return f && isVisible(f.id) && !f.meta.offline && f.meta.status !== 'exited' ? f : null; }
+  function usePrompt(p, enter) {
+    const f = promptTarget();
+    if (!f) return toast('Open a running session first, then pick the prompt', true);
+    if (f.meta.status === 'needs' && !ask(`Claude is asking something in "${f.meta.name}" right now. Typing the prompt there could answer its question. Type it anyway?`)) return;
+    if (promptDlg.open) promptDlg.close();
+    if (currentSessionId() !== f.id || atHome) openSession(f.id);
+    pasteText(f, p.text);
+    if (enter) setTimeout(() => { claimSize(f); send({ t: 'input', id: f.id, data: '\r' }); }, 120); // after the paste has landed
+    sendPrompt({ op: 'used', id: p.id });
+    if (!isTouch) f.term.focus();
+    toast(enter ? `Sent “${promptName(p).slice(0, 40)}”` : 'In the prompt: press ↩ to send it.');
+  }
+  function showPrompts(id) {
+    promptCtx = id && frames.has(id) ? id : currentSessionId();
+    promptSearch.value = ''; cancelPromptEdit();
+    renderPrompts();
+    if (!promptDlg.open) promptDlg.showModal();
+    if (!isTouch) (promptList.length ? promptSearch : promptForm.text).focus();
+    if (!promptList.length) document.getElementById('prompt-new').open = true;
+  }
+  function renderPrompts() {
+    const f = promptTarget();
+    document.getElementById('prompt-into').textContent = f ? `Into: ${f.meta.name}${f.meta.machine && machines.length > 1 ? ` · on ${f.meta.machine}` : ''}` : 'Open a running session to use a prompt in it.';
+    promptForm.querySelector('.pr-where').textContent = promptWhere === 'hub' ? 'Saved on your hub: every device has it' : 'Saved on this computer';
+    const q = promptSearch.value.trim().toLowerCase();
+    const list = sortedPrompts().filter((p) => !q || `${p.title} ${p.text}`.toLowerCase().includes(q));
+    promptBox.innerHTML = '';
+    for (const p of list) {
+      const r = document.createElement('div');
+      r.className = 'trow prow';
+      r.innerHTML = '<div class="tbody"><div class="ttext"></div><div class="tfrom"></div></div>'
+        + '<button type="button" class="tuse" title="Type it into the session’s prompt. You press ↩ to send.">Use ▸</button>'
+        + '<button type="button" class="tuse psend" title="Type it in and press ↩">Send ↩</button>'
+        + '<button type="button" class="tmore" aria-label="More" title="More">⋯</button>';
+      r.querySelector('.ttext').textContent = promptName(p);
+      r.querySelector('.ttext').title = p.text;
+      const sub = r.querySelector('.tfrom');
+      sub.textContent = [p.title ? oneLine(p.text).slice(0, 90) : '', p.uses ? `used ${p.uses}×` : ''].filter(Boolean).join(' · ');
+      sub.hidden = !sub.textContent;
+      r.querySelector('.tbody').onclick = () => usePrompt(p, false);
+      r.querySelectorAll('.tuse')[0].onclick = () => usePrompt(p, false);
+      r.querySelector('.psend').onclick = () => usePrompt(p, true);
+      r.querySelectorAll('.tuse').forEach((b) => { b.disabled = !f; });
+      r.querySelector('.tmore').onclick = () => sheet(promptName(p).slice(0, 70), [
+        f && { icon: '▸', label: `Use in ${f.meta.name}`, run: () => usePrompt(p, false) },
+        f && { icon: '↩', label: `Send in ${f.meta.name}`, run: () => usePrompt(p, true) },
+        { icon: '✎', label: 'Edit…', run: () => editPrompt(p) },
+        { icon: '📋', label: 'Copy the text', run: () => { navigator.clipboard?.writeText(p.text).then(() => toast('Copied'), () => toast('Could not copy', true)); } },
+        { icon: '✕', label: 'Delete', danger: true, run: () => { if (ask(`Delete the prompt “${promptName(p).slice(0, 60)}”?`)) sendPrompt({ op: 'del', ids: [p.id] }); } },
+      ]);
+      promptBox.appendChild(r);
+    }
+    if (!list.length) promptBox.innerHTML = `<p class="tnote tempty">${q ? 'No prompt matches' : 'No saved prompts yet. Save one below: it is then one click away in every session.'}</p>`;
+  }
+  function editPrompt(p) {
+    if (!promptDlg.open) showPrompts(promptCtx);
+    promptEdit = p.id;
+    const d = document.getElementById('prompt-new'); d.open = true;
+    d.querySelector('summary').textContent = 'Edit the prompt';
+    promptForm.title.value = p.title || ''; promptForm.text.value = p.text;
+    promptForm.querySelector('[type=submit]').textContent = 'Save changes';
+    promptForm.text.focus();
+  }
+  function cancelPromptEdit() {
+    promptEdit = null; promptForm.reset();
+    const d = document.getElementById('prompt-new'); d.open = false;
+    d.querySelector('summary').textContent = 'Save a new prompt';
+    promptForm.querySelector('[type=submit]').textContent = 'Save';
+  }
+  function savePromptText(text, title = '') { // also from a todo's ⋯ menu
+    if (!text.trim()) return false;
+    if (promptList.some((p) => p.text.trim() === text.trim())) { toast('That prompt is already saved'); return false; }
+    if (sendPrompt({ op: 'add', id: todoNewId(), text, title })) { toast('Saved: ⌘⇧P (or Prompts) to use it'.replace('⌘⇧P', native ? '⌘⇧P' : 'Ctrl+Shift+P')); return true; }
+    return false;
+  }
+  const todoNewId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  promptForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = promptForm.text.value, title = promptForm.title.value.trim();
+    if (!text.trim()) return toast('Write the prompt first', true);
+    if (promptEdit) { if (sendPrompt({ op: 'set', id: promptEdit, text, title })) cancelPromptEdit(); return; }
+    if (savePromptText(text, title)) { promptForm.reset(); promptForm.text.focus(); } // stays open: saving several in a row
+  });
+  promptForm.text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); promptForm.requestSubmit(); } });
+  promptSearch.addEventListener('input', renderPrompts);
+  promptSearch.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const q = promptSearch.value.trim().toLowerCase(), p = sortedPrompts().find((x) => !q || `${x.title} ${x.text}`.toLowerCase().includes(q));
+    if (p) usePrompt(p, e.metaKey || e.ctrlKey);
+  });
+  document.getElementById('btn-prompts').onclick = () => (promptDlg.open ? promptDlg.close() : showPrompts(currentSessionId()));
   function todoAttach(t) {
     const list = shownIds().filter((id) => id !== t.sessionId).map((id) => frames.get(id));
     if (!list.length) return toast('There is no other session to attach it to', true);
@@ -4184,9 +4308,22 @@
       b.appendChild(stRow('Reading voice', tts === 'openai' ? 'OpenAI’s voice sounds more natural; it sends the text it reads to OpenAI.' : 'This device’s own voice: free, and the text stays here.',
         stSeg([['device', 'Device voice'], ['openai', 'OpenAI voice']], tts, (v) => {
           if (v === 'openai' && !hasVoiceKey()) return toast('OpenAI’s voice needs the key above', true);
-          localStorage.setItem('cg-voice-tts', v);
+          localStorage.setItem('cg-voice-tts', v); // stSeg repaints: the style and voice rows follow
         }),
-        stBtn('Try', () => { unlockAudio(); speak(isHebrew(navigator.language || '') || /^he/i.test(navigator.language || '') ? 'שלום! כך נשמעת ההקראה.' : 'Hello! This is how reading aloud sounds.'); })));
+        stBtn('Try', () => { unlockAudio(); speak(/^he/i.test(navigator.language || '') ? 'הכול רגוע. שלושה סשנים עובדים, ואחד מחכה להחלטה לגבי המיגרציה.' : 'All quiet for now. Three sessions are working, and one is waiting for your decision on the migration.'); })));
+      if (tts === 'openai') { // 🔊 how OpenAI's voice sounds, per device
+        const style = localStorage.getItem('cg-voice-style') || 'jarvis';
+        b.appendChild(stRow('Speaking style', style === 'jarvis' ? 'Like a calm AI assistant briefing you: composed, crisp, a light British accent in English.' : 'Plain and neutral.',
+          stSeg([['jarvis', 'Assistant'], ['plain', 'Plain']], style, (v) => localStorage.setItem('cg-voice-style', v))));
+        const sel = document.createElement('select'); sel.className = 'st-select';
+        const cur = localStorage.getItem('cg-voice-name') || '';
+        for (const [v, n] of [['', 'Best for the style'], ['cedar', 'Cedar (deep, calm)'], ['marin', 'Marin (warm, clear)'], ['fable', 'Fable (British)'], ['onyx', 'Onyx (deep)'],
+          ['ash', 'Ash'], ['ballad', 'Ballad'], ['echo', 'Echo'], ['sage', 'Sage'], ['verse', 'Verse'], ['alloy', 'Alloy'], ['coral', 'Coral'], ['nova', 'Nova'], ['shimmer', 'Shimmer']]) {
+          const o = document.createElement('option'); o.value = v; o.textContent = n; if (v === cur) o.selected = true; sel.appendChild(o);
+        }
+        sel.onchange = () => { if (sel.value) localStorage.setItem('cg-voice-name', sel.value); else localStorage.removeItem('cg-voice-name'); };
+        b.appendChild(stRow('Voice', 'Pick one, then Try above to hear it.', sel));
+      }
       b.appendChild(stRow('Summaries', 'Long replies become 2–3 spoken sentences, made by the session’s own Claude (Haiku) or Codex with your account. Off: the start of the reply is read.',
         stSeg([['on', 'On'], ['off', 'Off']], sumOn() ? 'on' : 'off', (v) => localStorage.setItem('cg-voice-sum', v))));
       b.appendChild(stRow('Voice mode', `Hands free: each waiting session is read to you and you answer by voice; the screen stays on. Commands: next, repeat, go to <name>, what's working, snooze, mark done, stop (also in Hebrew).${native ? ' ⌘⇧V' : ''}`,
