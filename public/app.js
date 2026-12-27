@@ -240,11 +240,13 @@
   } catch {}
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`);
+    // 📶 phones/iPads ask only for the sessions on screen (`watch`); see syncWatch
+    const q = new URLSearchParams(); if (TOKEN) q.set('token', TOKEN); if (isTouch) q.set('lazy', '1');
+    ws = new WebSocket(`${proto}://${location.host}/ws${q.toString() ? `?${q}` : ''}`);
     let opened = false;
     const conn = document.getElementById('conn');
     const CONN_TEXT = conn.dataset.text || (conn.dataset.text = conn.textContent); // the normal "Reconnecting…" text
-    ws.onopen = () => { opened = true; clearTimeout(connTimer); conn.hidden = true; conn.classList.remove('err'); conn.textContent = CONN_TEXT; sendVisible(); };
+    ws.onopen = () => { opened = true; clearTimeout(connTimer); conn.hidden = true; conn.classList.remove('err'); conn.textContent = CONN_TEXT; watchKey = null; sendVisible(); };
     ws.onclose = async () => {
       // Lost the link (Wi-Fi, sleep, the server restarting for an update): say so calmly, unless it's back within 1.5 s.
       clearTimeout(connTimer);
@@ -813,6 +815,8 @@
   }
   const isImageFile = (x) => /^image\//.test(x.type) || /\.(heic|heif)$/i.test(x.name || '');
   const isVideoFile = (x) => /^video\//.test(x.type) || /\.(mov|mp4|m4v|webm)$/i.test(x.name || '');
+  // 📦 ZIP and PDF go as they are, like videos (the server checks their first bytes)
+  const isDocFile = (x) => /^application\/(zip|x-zip-compressed|pdf)$/.test(x.type) || /\.(zip|pdf)$/i.test(x.name || '');
   const VIDEO_MAX = 95 * 1024 * 1024; // Cloudflare's upload limit is 100 MB
   // XMLHttpRequest instead of fetch: it reports upload progress (a video can take a while)
   function upload(id, blob, name, onProgress) {
@@ -833,31 +837,33 @@
   }
   async function attachFiles(id, files) {
     const f = frames.get(id);
-    const list = [...files].filter((x) => isImageFile(x) || isVideoFile(x));
-    if (!f || !list.length) return toast('Only images and videos can be attached.', true);
-    const paths = []; let videos = 0;
+    const list = [...files].filter((x) => isImageFile(x) || isVideoFile(x) || isDocFile(x));
+    if (!f || !list.length) return toast('Only images, videos, ZIP files and PDFs can be attached.', true);
+    const paths = []; let videos = 0, docs = 0;
     for (const [i, file] of list.entries()) {
-      const video = isVideoFile(file);
-      const what = `${video ? 'video' : 'image'}${list.length > 1 ? ` ${i + 1} of ${list.length}` : ''}`;
-      if (video && file.size > VIDEO_MAX) { toast(`${file.name || 'The video'} is too large (max 95 MB). Trim it or send a shorter clip.`, true); continue; }
+      const doc = !isImageFile(file) && !isVideoFile(file) && isDocFile(file), video = !doc && isVideoFile(file);
+      const kind = doc ? (/pdf/i.test(file.type + file.name) ? 'PDF' : 'ZIP file') : video ? 'video' : 'image';
+      const what = `${kind}${list.length > 1 ? ` ${i + 1} of ${list.length}` : ''}`;
+      if ((video || doc) && file.size > VIDEO_MAX) { toast(`${file.name || `The ${kind}`} is too large (max 95 MB).${video ? ' Trim it or send a shorter clip.' : ''}`, true); continue; }
       toast(`Sending ${what}…`);
       try {
-        const blob = video ? file : await prepareImage(file); // videos go as they are
+        const blob = video || doc ? file : await prepareImage(file); // videos and files go as they are
         let last = -1;
-        paths.push(await upload(id, blob, file.name || (video ? 'video' : 'image'), (pct) => {
+        paths.push(await upload(id, blob, file.name || (doc ? 'file' : video ? 'video' : 'image'), (pct) => {
           if (pct - last >= 10 || pct === 100) { last = pct; toast(`Sending ${what}… ${pct}%`); }
         }));
-        if (video) videos++;
-      } catch (e) { toast(`Could not attach ${file.name || `the ${video ? 'video' : 'image'}`}: ${e.message}`, true); }
+        if (video) videos++; if (doc) docs++;
+      } catch (e) { toast(`Could not attach ${file.name || `the ${kind}`}: ${e.message}`, true); }
     }
     if (!paths.length) return;
     claimSize(f);
     f.term.paste(paths.map(shellEscape).join(' ') + ' ');
-    toast(videos ? `${videos > 1 ? 'Videos' : 'Video'} attached. Tell Claude what to look for (it takes frames from the video with ffmpeg) and press ↩`
+    toast(docs && !videos ? `${docs > 1 ? 'Files' : 'File'} attached. Tell Claude what to do with ${docs > 1 ? 'them' : 'it'} and press ↩`
+      : videos ? `${videos > 1 ? 'Videos' : 'Video'} attached. Tell Claude what to look for (it takes frames from the video with ffmpeg) and press ↩`
       : paths.length > 1 ? `${paths.length} images attached` : 'Image attached. Add your message and press ↩');
     focusFrame(id);
   }
-  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
+  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,.zip,.pdf,application/zip,application/pdf', multiple: true, hidden: true });
   document.body.appendChild(imagePicker);
   let pickFor = null;
   imagePicker.addEventListener('change', () => { if (pickFor && imagePicker.files.length) attachFiles(pickFor, imagePicker.files); imagePicker.value = ''; });
@@ -1415,6 +1421,7 @@
   function focusFrame(id, dir) {
     const f = frames.get(id);
     if (!f) return;
+    if (isTouch) setTimeout(syncWatch, 0); // 📶 its screen now
     if (turbo) { turboLeft = null; if (turboClear) { turboClear = false; paintTurbo(); } }
     if (!isVisible(id)) { showSession(id); }
     if (view === 'focus' && currentId !== id) {
@@ -1679,6 +1686,35 @@
     if (isTouch && !document.hidden && !document.body.classList.contains('at-home')) { const f = frames.get(currentSessionId()); if (f) requestAnimationFrame(() => claimSize(f)); }
   }
   document.addEventListener('visibilitychange', sendVisible);
+  // 📶 Phones/iPads get live output only for what they show: the session on screen (Grid on an iPad: every visible
+  // one), the last two you had open (switching back is instant), and every session asking you something (its question
+  // is read off the screen for the answer buttons). Nothing while the app is in the background; everything in Voice mode.
+  // Before, every session's output and a 500 KB screen per session went to the phone, which choked on mobile data.
+  // A newly watched session gets its recent screen at once (`snapshot`).
+  let watchKey = null;
+  const recentIds = [];
+  function syncWatch() {
+    if (!isTouch || !ws || ws.readyState !== 1) return;
+    let ids = null;
+    if (!voiceMode) {
+      const set = new Set();
+      if (!document.hidden) {
+        const cur = currentSessionId();
+        if (cur && frames.has(cur)) {
+          if (recentIds[0] !== cur) { const i = recentIds.indexOf(cur); if (i >= 0) recentIds.splice(i, 1); recentIds.unshift(cur); recentIds.length = Math.min(recentIds.length, 3); }
+          for (const id of recentIds) if (frames.has(id)) set.add(id);
+        }
+        if (view !== 'focus' && !document.body.classList.contains('phone')) for (const f of frames.values()) if (f.el.isConnected && f.el.parentElement !== stash) set.add(f.id);
+        for (const f of frames.values()) if (f.meta.status === 'needs') set.add(f.id);
+      }
+      ids = [...set].sort();
+    }
+    const key = ids ? ids.join(',') : '*';
+    if (key === watchKey) return;
+    watchKey = key;
+    ws.send(JSON.stringify({ t: 'watch', ids }));
+  }
+  if (isTouch) { document.addEventListener('visibilitychange', () => setTimeout(syncWatch, 0)); setInterval(syncWatch, 400); }
 
   // Settings → Notifications shows these; repaint it when something changes
   const notifPerm = () => ('Notification' in window ? Notification.permission : 'unavailable');

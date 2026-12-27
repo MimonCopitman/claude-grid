@@ -855,6 +855,12 @@ dialog#quick { width: min(620px, calc(100vw - 24px)); padding: 0; margin-top: 12
 .qrow .r { flex: none; color: var(--muted); font-size: 12px; }
 .qempty { margin: 0; padding: 18px 16px; color: var(--muted); font-size: 14px; }
 .quick-foot { display: flex; gap: 16px; padding: 7px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+/* 📱 Phone: Quick open sits at the top, under the status bar, and its list shrinks to the room above the keyboard.
+   Before, its 12vh gap + a 460 px list didn't fit next to the keyboard and iOS pushed the search box off the top. */
+body.phone dialog#quick[open] { margin: calc(var(--top-pad, 0px) + 8px) auto auto; width: calc(100vw - 16px); padding: 0; border-radius: 14px;
+  border-bottom: 1px solid var(--line); max-height: calc(100dvh - var(--top-pad, 0px) - var(--kb, 0px) - 16px); display: flex; flex-direction: column; overflow: hidden; }
+body.phone #quick-in { flex: none; }
+body.phone #quick-list { max-height: none; flex: 1 1 auto; min-height: 0; }
 body.touch .quick-foot { display: none; } body.touch .qrow { min-height: 48px; } body.touch #quick-in { font-size: 16px; }
 
 /* ── Status shapes (2.0.45): every status reads without its color too (color blindness, close themes).

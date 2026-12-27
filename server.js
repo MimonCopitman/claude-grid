@@ -242,9 +242,22 @@ function broadcast(msg) {
   const str = JSON.stringify(msg);
   for (const ws of clients) if (ws.readyState === 1) ws.send(str);
 }
+// 📶 Terminal output goes only to windows that show that session (`watch`, see 'watch' below); a window that
+// never sent one (Macs, desktop browsers, a hub link, older pages) gets everything, as before.
+const wants = (ws, id) => !ws.watch || ws.watch.has(id);
+function sendOutput(msg, uiOnly = false) {
+  let str = null;
+  for (const ws of clients) {
+    if (ws.readyState !== 1 || (uiOnly && ws.isHubLink) || !wants(ws, msg.id)) continue;
+    ws.send(str || (str = JSON.stringify(msg)));
+  }
+}
 // What UI windows see: this machine's sessions, plus other machines' in hub mode.
 let uiListHook = null;
 let hubGreetHook = null;
+// 📶 recent screen of a session from another machine (id) / every such id (no argument): hub → its Macs' sessions,
+// a Mac signed in to a hub → the hub's sessions
+let bufferHook = null;
 let hubRouteHook = null; // in hub mode: sends messages for other machines' sessions to them
 const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
@@ -404,7 +417,7 @@ function startPty(s, { resume = false } = {}) {
     if (s.buffer.length > SCROLLBACK_CHARS) s.buffer = s.buffer.slice(-SCROLLBACK_CHARS);
     if (s.intAt) watchInterrupt(s, d);
     if (s.mode === 'codex') watchCodex(s, d);
-    broadcast({ t: 'output', id: s.id, data: d });
+    sendOutput({ t: 'output', id: s.id, data: d });
   });
   p.onExit(() => {
     if (s.pty !== p) return;
@@ -1181,7 +1194,8 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30 * 60e3;
 
 // ---------- WebSocket ----------
-const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+// 📶 compressed (terminal output and lists shrink 5–10×): a phone on mobile data was slow to the point of getting stuck
+const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } } });
 server.on('upgrade', (req, sock, head) => {
   const deny = (code = 403) => { sock.write(`HTTP/1.1 ${code} Forbidden\r\n\r\n`); sock.destroy(); };
   if (HUB && oddPath(req.url)) return deny(400);
@@ -1230,7 +1244,7 @@ server.on('upgrade', (req, sock, head) => {
     if (!BROWSER) return deny(404);
     return vncWss.handleUpgrade(req, sock, head, (ws) => bridgeVnc(ws));
   }
-  wss.handleUpgrade(req, sock, head, (ws) => wss.emit('connection', ws));
+  wss.handleUpgrade(req, sock, head, (ws) => wss.emit('connection', ws, req));
 });
 
 
@@ -1558,10 +1572,10 @@ function onAgentMessage(a, m) {
       let b = (a.buffers.get(m.id) || '') + m.data;
       if (b.length > SCROLLBACK_CHARS) b = b.slice(-SCROLLBACK_CHARS);
       a.buffers.set(m.id, b);
-      toUI({ t: 'output', id, data: m.data });
+      sendOutput({ t: 'output', id, data: m.data }, true);
       break;
     }
-    case 'snapshot': a.buffers.set(m.id, m.data || ''); toUI({ t: 'snapshot', id, data: m.data || '' }); break;
+    case 'snapshot': a.buffers.set(m.id, m.data || ''); sendOutput({ t: 'snapshot', id, data: m.data || '' }, true); break;
     case 'status': {
       const x = a.sessions.get(m.id);
       const prev = x && x.status;
@@ -1681,7 +1695,7 @@ function hubRoute(m, ws) {
 
 function hubGreet(ws) {
   for (const a of agents.values()) {
-    for (const lid of a.order) ws.send(JSON.stringify({ t: 'snapshot', id: remoteId(a.key, lid), data: a.buffers.get(lid) || '' }));
+    for (const lid of a.order) if (wants(ws, remoteId(a.key, lid))) ws.send(JSON.stringify({ t: 'snapshot', id: remoteId(a.key, lid), data: a.buffers.get(lid) || '' }));
   }
 }
 
@@ -1689,6 +1703,14 @@ if (HUB) {
   uiListHook = hubUiList;
   hubRouteHook = hubRoute;
   hubGreetHook = hubGreet;
+  bufferHook = (id) => {
+    const all = [];
+    for (const a of agents.values()) for (const lid of a.order) {
+      const rid = remoteId(a.key, lid);
+      if (id === undefined) all.push(rid); else if (rid === id) return a.buffers.get(lid) || '';
+    }
+    return id === undefined ? all : null;
+  };
 }
 
 // ---------- paired machines (hub) ----------
@@ -1917,7 +1939,7 @@ function onHubView(m) {
       let b = (m.t === 'snapshot' ? '' : hubView.buffers.get(rid) || '') + String(m.data || '');
       if (b.length > SCROLLBACK_CHARS) b = b.slice(-SCROLLBACK_CHARS);
       hubView.buffers.set(rid, b);
-      toUI({ ...m, id: rid });
+      sendOutput({ ...m, id: rid }, true);
       break;
     }
     case 'status': case 'size': case 'snooze': {
@@ -1944,7 +1966,7 @@ function hubViewList() {
     : { ...x, offline: true, status: 'offline', message: `Can't reach ${hubView.hubName || 'the hub'} right now — it reconnects by itself` }));
   return [...local, ...remote];
 }
-function hubViewGreet(ws) { for (const rid of hubView.order) if (hubView.buffers.has(rid)) ws.send(JSON.stringify({ t: 'snapshot', id: rid, data: hubView.buffers.get(rid) })); }
+function hubViewGreet(ws) { for (const rid of hubView.order) if (hubView.buffers.has(rid) && wants(ws, rid)) ws.send(JSON.stringify({ t: 'snapshot', id: rid, data: hubView.buffers.get(rid) })); }
 // what this Mac's windows may do to another machine's session: the same as on the hub page
 const VIEW_OPS = new Set(['input', 'resize', 'close', 'restart', 'rename', 'ack', 'snooze']);
 function hubViewRoute(m) {
@@ -2023,7 +2045,10 @@ function hubViewHttp(method, pathQ, body, type, timeout = 90000) {
     req.end(body || undefined);
   });
 }
-if (!HUB) { uiListHook = hubViewList; hubGreetHook = hubViewGreet; hubRouteHook = hubViewRoute; }
+if (!HUB) {
+  uiListHook = hubViewList; hubGreetHook = hubViewGreet; hubRouteHook = hubViewRoute;
+  bufferHook = (id) => (id === undefined ? [...hubView.order] : hubView.buffers.has(id) ? hubView.buffers.get(id) : null);
+}
 
 function connectHub() {
   clearTimeout(hubTimer);
@@ -2096,9 +2121,26 @@ function greet(ws) {
   if (!ws.isHubLink) ws.send(promptsMsg());
   for (const id of order) {
     const s = sessions.get(id);
-    ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));
+    if (wants(ws, id)) ws.send(JSON.stringify({ t: 'snapshot', id, data: s.buffer }));
   }
   if (!ws.isHubLink && hubGreetHook) hubGreetHook(ws);
+}
+
+// 📶 A window says which sessions it shows (null = all). Newly shown ones get their recent screen at once.
+function bufferOf(id) {
+  const s = sessions.get(id); if (s) return s.buffer;
+  if (bufferHook) return bufferHook(id);
+  return null;
+}
+function setWatch(ws, ids) {
+  if (ws.isHubLink) return;
+  const before = ws.watch;
+  ws.watch = Array.isArray(ids) ? new Set(ids.filter((x) => typeof x === 'string' && x.length < 200).slice(0, 500)) : null;
+  for (const id of ws.watch || [...order, ...(bufferHook ? bufferHook() : [])]) {
+    if (before && before.has(id)) continue;
+    const data = bufferOf(id);
+    if (data != null && ws.readyState === 1) ws.send(JSON.stringify({ t: 'snapshot', id, data }));
+  }
 }
 
 function attachClient(ws) {
@@ -2108,6 +2150,7 @@ function attachClient(ws) {
   ws.on('message', (raw) => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+    if (m && m.t === 'watch') return setWatch(ws, m.ids);
     if (!ws.isHubLink && hubRouteHook && hubRouteHook(m, ws)) return;
     handleClientMessage(m, ws);
   });
@@ -2201,7 +2244,8 @@ function handleClientMessage(m, ws) {
   }
 }
 
-wss.on('connection', (ws) => attachClient(ws));
+// 📶 `lazy=1` (phones/iPads): this window gets output and screens only of the sessions it names in `watch`
+wss.on('connection', (ws, req) => { if (req && /[?&]lazy=1(&|$)/.test(req.url || '')) ws.watch = new Set(); attachClient(ws); });
 
 // ---------- live browser: WebSocket <-> VNC (VNC itself listens on localhost only) ----------
 const cbWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });

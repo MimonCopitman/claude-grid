@@ -210,14 +210,17 @@ function fileKind(buf) {
   if (buf.length > 16 && buf.toString('latin1', 4, 8) === 'ftyp' && buf.readUInt32BE(0) >= 8 && buf.readUInt32BE(0) <= 512
       && /^[\x20-\x7e]{4}$/.test(buf.toString('latin1', 8, 12))) return buf.toString('latin1', 8, 12) === 'qt  ' ? 'mov' : 'mp4';
   if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
+  // 📦 ZIP archives (a local file header, or the end record of an empty one) and PDFs: Claude unpacks / reads them
+  if (buf.length > 4 && buf.toString('latin1', 0, 2) === 'PK' && [0x0304, 0x0506].includes(buf.readUInt16BE(2))) return 'zip';
+  if (buf.length > 5 && buf.toString('latin1', 0, 5) === '%PDF-') return 'pdf';
   return null;
 }
-const isVideoExt = (ext) => ['mov', 'mp4', 'webm'].includes(ext);
+const isVideoExt = (ext) => ['mov', 'mp4', 'webm', 'zip', 'pdf'].includes(ext); // the larger limit
 function saveUpload(name, buf) {
   if (!buf || !buf.length) throw new Error('Empty file');
   const ext = fileKind(buf);
-  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP) or videos (MP4, MOV, WebM) can be attached');
-  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'Video is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
+  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP), videos (MP4, MOV, WebM), ZIP files or PDFs can be attached');
+  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'File is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
   fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
   const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);

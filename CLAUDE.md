@@ -230,6 +230,18 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Add it to any new one. Don't repaint Settings for values that didn't change (every `list` carries `awake`). iPad targets are
   ≥ 40–44 px (style.css "Finger-sized targets"). Test: hold the touch 120 ms and check the touched element is still connected
   (Chromium still clicks a replaced button, iOS doesn't).
+- **📶 Phones/iPads get only what they show (2.0.71)**: every window used to get every session's live output and, at each
+  connect, a 500 KB screen per session (25 sessions ≈ 12 MB); on 5G the phone lagged and got stuck. Touch pages connect with
+  `lazy=1` (`ws.watch` = empty set) and send `{t:'watch', ids}` (`syncWatch`, every 400 ms + on focus): the session on screen,
+  the last two opened, every `needs` one (readMenu reads its question), Grid's visible ones on an iPad; nothing while in the
+  background; `ids: null` (everything) in Voice mode. The server sends `output`/`snapshot` only where `wants(ws, id)`
+  (`sendOutput`), and a newly watched id gets its recent screen at once (`setWatch` → `bufferOf`/`bufferHook`: local,
+  a hub's Macs, a Mac's hub view). Windows that never send `watch` (Macs, desktop, hub links, old pages) get everything.
+  `/ws` uses permessage-deflate (threshold 1 KB, level 3). Code that reads a session's screen off screen must make sure it's watched.
+- **📦 ZIP and PDF attachments (2.0.71)**: files.js `fileKind` accepts them by their first bytes (`PK\x03\x04`/`PK\x05\x06`, `%PDF-`),
+  95 MB like videos, sent as they are (`isDocFile`). A Mac older than 2.0.71 refuses them when the hub forwards one.
+- **📱 Quick open on phones** sits at the top (`body.phone dialog#quick[open]`, list shrinks to `100dvh - --kb`): with the
+  keyboard up, its 12vh gap + 460 px list didn't fit and iOS pushed the search box off the screen.
 - **Frame header**: the buttons never shrink (`flex: none`); in narrow frames the folder gives way first, then the
   machine, then the status text. Before, the buttons were squeezed and ↻ ✕ fell off the edge.
 - **Answer buttons (`#choices`, touch only)** are read off the screen (`readMenu`): a Claude Code menu ends with a line
