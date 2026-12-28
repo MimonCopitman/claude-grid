@@ -271,7 +271,12 @@ const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MAC
 function sendList() {
   const local = JSON.stringify({ t: 'list', sessions: localList(), kinds: KINDS() });
   const ui = JSON.stringify(uiListMsg());
-  for (const ws of clients) if (ws.readyState === 1) ws.send(ws.isHubLink ? local : ui);
+  // 🔁 to the hub only when it changed (2.0.72): the hub sends its list back to our hub view, which runs sendList
+  // again, so sending every time made a loop (~60 lists a second, every window redrawing nonstop)
+  for (const ws of clients) if (ws.readyState === 1) {
+    if (!ws.isHubLink) ws.send(ui);
+    else if (ws.sentList !== local) { ws.sentList = local; ws.send(local); }
+  }
 }
 
 // restored: a status brought back after a restart (not news, so no push notification)
@@ -1304,7 +1309,7 @@ function sendTodos() {
   let ui = null;
   for (const ws of clients) {
     if (ws.readyState !== 1) continue;
-    if (ws.isHubLink) ws.send(local);
+    if (ws.isHubLink) { if (ws.sentTodos !== local) { ws.sentTodos = local; ws.send(local); } } // 🔁 only changes (see sendList)
     else ws.send(ui || (ui = JSON.stringify({ t: 'todos', list: uiTodos() })));
   }
 }
@@ -1558,6 +1563,10 @@ function onAgentMessage(a, m) {
   const id = m.id ? remoteId(a.key, m.id) : null;
   switch (m.t) {
     case 'list': {
+      // 🔁 the same list again changes nothing: don't send it to every window (older Macs repeat it in a loop, see sendList)
+      const same = JSON.stringify([m.sessions, m.kinds]);
+      if (same === a.lastList) break;
+      a.lastList = same;
       const seen = new Set();
       a.order = (m.sessions || []).map((x) => x.id);
       if (Array.isArray(m.kinds)) a.kinds = m.kinds.filter((k) => k === 'claude' || k === 'codex');
@@ -1604,7 +1613,9 @@ function onAgentMessage(a, m) {
     case 'rpcResult': { const done = pendingRpc.get(m.rid); if (done) { pendingRpc.delete(m.rid); done(m.result); } break; }
     case 'todos': { // ☑ that Mac's whole list, sent after every change there
       const e = hubTodos[a.key] || (hubTodos[a.key] = { list: [], pending: [], q: 0 });
-      e.list = todoLib.cleanList(m.list);
+      const list = todoLib.cleanList(m.list);
+      if (JSON.stringify(list) === JSON.stringify(e.list)) break; // 🔁 unchanged: no save, no resend (see 'list')
+      e.list = list;
       saveHubTodos(); sendTodos();
       break;
     }
@@ -1750,6 +1761,7 @@ function attachAgent(ws, rec, nameHint, version = '') {
   a.version = version;
   a.ws = ws;
   a.online = true;
+  a.lastList = null; // a new link: its first list always counts
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', (raw) => { let m; try { m = JSON.parse(raw); } catch { return; } onAgentMessage(a, m); });
@@ -2116,8 +2128,11 @@ function cbViewerLocal(ws) {
 
 // Send everything a new viewer needs: the list and each terminal's recent screen.
 function greet(ws) {
-  ws.send(JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList(), kinds: KINDS() } : uiListMsg()));
-  ws.send(JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() }));
+  const first = JSON.stringify(ws.isHubLink ? { t: 'list', sessions: localList(), kinds: KINDS() } : uiListMsg());
+  const firstTodos = JSON.stringify({ t: 'todos', list: ws.isHubLink ? localTodos() : uiTodos() });
+  if (ws.isHubLink) { ws.sentList = first; ws.sentTodos = firstTodos; }
+  ws.send(first);
+  ws.send(firstTodos);
   if (!ws.isHubLink) ws.send(promptsMsg());
   for (const id of order) {
     const s = sessions.get(id);

@@ -238,6 +238,11 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (`sendOutput`), and a newly watched id gets its recent screen at once (`setWatch` → `bufferOf`/`bufferHook`: local,
   a hub's Macs, a Mac's hub view). Windows that never send `watch` (Macs, desktop, hub links, old pages) get everything.
   `/ws` uses permessage-deflate (threshold 1 KB, level 3). Code that reads a session's screen off screen must make sure it's watched.
+- **🔁 No list ping-pong (2.0.72)**: a Mac signed in to its hub view runs `sendList` on every hub `list`, and `sendList` sent its own
+  list up the link, which made the hub send its list to every window again: a loop as fast as the network (~66/s through
+  Cloudflare, 6000/s locally; todos the same), every window redrawing nonstop, typing lagged everywhere. Now a Mac sends the link
+  its list/todos only when they changed (`ws.sentList`/`ws.sentTodos`), and the hub ignores a Mac's list/todos equal to the last
+  one (`a.lastList`), so either side alone breaks it. Anything that answers a received message by sending must not echo unchanged data.
 - **📦 ZIP and PDF attachments (2.0.71)**: files.js `fileKind` accepts them by their first bytes (`PK\x03\x04`/`PK\x05\x06`, `%PDF-`),
   95 MB like videos, sent as they are (`isDocFile`). A Mac older than 2.0.71 refuses them when the hub forwards one.
 - **📱 Quick open on phones** sits at the top (`body.phone dialog#quick[open]`, list shrinks to `100dvh - --kb`): with the
