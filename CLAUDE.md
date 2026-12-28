@@ -547,6 +547,12 @@ HOME=/tmp/hub CLAUDE_GRID_HUB=1 CLAUDE_GRID_PORT=7700 CLAUDE_GRID_CMD=$PWD/dev/f
    0 steps run; public repo, so not billing), build on the Mac instead: a clean worktree of the tag, then the same
    commands as release.yml (npm install → electron-builder --mac dir --universal → codesign ad-hoc → ditto zip + .sha256 →
    hdiutil dmg) and `gh release create vX.Y.Z out/*` with the commit message as notes.
+2c. **Batch releases, and keep hub-only ones off the Macs (2.0.78; the user asked after four releases in two days,
+   each making every Mac download ~230 MB and restart its sessions).** Ship when a piece of work is finished, not per step.
+   A release that changes only the server (server-setup.sh, server-*.sh, egress.js, hub-only code paths) is **server-only**:
+   its notes end with the line `<!-- server-only -->`, it has no Mac build (cancel CI, `gh release create vX.Y.Z --notes-file …`
+   with no files), and Macs on ≥ 2.0.78 skip it (`updates.latest({ forMac: true })`; the hub still takes it). Anything a Mac
+   runs (server.js in Mac mode, public/, electron/, files.js…) changed → a normal release with the Mac build.
 3. On the Mac, the user updates from their clone of this repo: `./update.sh` (git pull → install-app.sh,
    or double-click `Update Claude Grid.command`). install-app.sh asks the app to quit and waits for the
    Quit/Cancel answer (60 s; 180 s via update.sh); it refuses to install while the old app still runs.

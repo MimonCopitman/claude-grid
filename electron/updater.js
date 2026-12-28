@@ -62,7 +62,7 @@ async function check({ manual = false } = {}) {
   busy = true;
   try {
     if (state.status !== 'ready') set({ status: 'checking', error: '', manual });
-    const rel = await updates.latest();
+    const rel = await updates.latest({ forMac: true }); // hub-only releases are skipped (2.0.78)
     if (!rel || !updates.newer(rel.version, app.getVersion())) {
       if (state.status !== 'ready') set({ status: 'idle' });
       if (manual) dialog.showMessageBox({ message: 'Claude Grid is up to date', detail: `You have the newest version, ${app.getVersion()}.` });

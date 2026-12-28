@@ -55,16 +55,27 @@ function get(url, { json = false, to = null, max = 400 * 1024 * 1024, onProgress
   });
 }
 
+// A release that changes only the hub says so in its notes (a hidden line, see CLAUDE.md "Shipping"): Macs skip it, so a
+// server change doesn't make every Mac download the app again and restart its sessions (2.0.78).
+const SERVER_ONLY = '<!-- server-only -->';
+const isServerOnly = (j) => String((j && j.body) || '').includes(SERVER_ONLY);
+
 // the newest release: { version, notes, url, assets: [{ name, url, size }] } (null = no repository set)
-async function latest() {
+// { forMac: true } = the newest one that isn't server-only (null if none of the last 30 is)
+async function latest(opts = {}) {
   const r = repo();
   if (!r) return null;
-  const j = await get(`https://api.github.com/repos/${r}/releases/latest`, { json: true, max: 2 * 1024 * 1024 });
+  let j = await get(`https://api.github.com/repos/${r}/releases/latest`, { json: true, max: 2 * 1024 * 1024 });
+  if (opts.forMac && isServerOnly(j)) {
+    const list = await get(`https://api.github.com/repos/${r}/releases?per_page=30`, { json: true, max: 8 * 1024 * 1024 });
+    j = (Array.isArray(list) ? list : []).find((x) => x && !x.draft && !x.prerelease && !isServerOnly(x));
+    if (!j) return null;
+  }
   const m = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})$/.exec(String(j.tag_name || ''));
   if (!m) throw new Error('the newest release has no version number');
   return {
     version: m[1],
-    notes: String(j.body || '').slice(0, 8000),
+    notes: String(j.body || '').replace(SERVER_ONLY, '').trim().slice(0, 8000),
     url: /^https:\/\/github\.com\//.test(j.html_url || '') ? j.html_url : `https://github.com/${r}/releases`,
     assets: (Array.isArray(j.assets) ? j.assets : [])
       .filter((a) => a && typeof a.name === 'string' && /^https:\/\//.test(a.browser_download_url || ''))
