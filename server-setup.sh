@@ -213,6 +213,7 @@ cat > /etc/claude-code/managed-settings.json.new <<'MANAGED'
     "network": {
       "allowedDomains": [
         "github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
+        "bitbucket.org", "api.bitbucket.org",
         "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"
       ]
     }

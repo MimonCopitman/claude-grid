@@ -112,6 +112,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Claude Code's sandbox (bubblewrap; `/etc/apparmor.d/bwrap-claude-grid` lets only bwrap create
   user namespaces), locks bypass mode off and denies Claude's tools the hub's files.
 - Anything the hub reads/writes in Claude's home goes through `asSessionUser()` → files.js.
+- **Git on the hub = HTTPS tokens, not SSH keys (2.0.73)**: inside Claude's sandbox SSH can't work (no direct network, and
+  `~/.ssh` is hidden from sandboxed commands). Git over HTTPS goes through the sandbox's proxy to `allowedDomains` (GitHub,
+  Bitbucket) and *can* read `~claude/.git-credentials` (`credential.helper store`; the sandbox makes it read-only for Claude).
+  One fine-grained token per account, the account's username in the clone URL picks the token. Never loosen the sandbox for git.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
