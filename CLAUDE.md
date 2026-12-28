@@ -44,6 +44,8 @@ server-update.sh     ⬆ hub: root helper /usr/local/sbin/claude-grid-update (ru
                      hub writes update-request); installs the newest release via its server-setup.sh
 .github/workflows/release.yml  on a pushed tag vX.Y.Z: universal app, ad-hoc signed, -mac.zip (+ .sha256) + .dmg → Release
 push.js              Hub Web Push: VAPID + RFC 8291 encryption, plain node crypto, push-service allow-list
+egress.js            🔭 hub only, root (cg-egress.service), never loaded by the app: names each new outgoing connection of
+                     the session user (nft log "cg-out" + resolvectl DNS answers + socket → CLAUDE_GRID_ID) → /run/cg-egress/events.jsonl
 files.js             Folder lists, Claude projects/conversations, saving attachments. On the hub it runs
                      as the session user (sudo -u claude node files.js <method>, JSON over stdin/stdout)
 public/sw.js         Service worker: shows push notifications, opens the session on tap. No caching.
@@ -123,6 +125,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   (rule 9) and the **session firewall** (`cg-session-firewall.service`, nft table `inet cg_sessions`, uid `claude` only:
   no 169.254.169.254, no local 22/2019/8080/20241-20245; hooks on 7681, Chrome's 9222 and the sessions' own ports stay).
   Never let a session reach the hub's SSH or Caddy's admin API (2019 rewrites the proxy).
+- **🔭 Connections (2.0.75)**: the firewall also logs each *new* non-local connection of uid `claude` (`log prefix "cg-out "`,
+  rate-limited). egress.js (root) reads them with `journalctl -k -f`, names the address from `resolvectl monitor` (the name
+  that was asked for, so a CDN shows as the site), finds the session (socket inode → process → `CLAUDE_GRID_ID`; a short
+  connection already gone counts as "a session"; Chrome as "Server's Chrome") and writes JSON lines (root:cgrid 640, ≤ 2 MB).
+  `first` = first visit to that place (registrable domain + ssh/web/port; Claude/GitHub/npm/PyPI/OpenAI are known from the
+  start; `/var/lib/cg-egress/known.json`). The hub reads the file (`egressRead`, `run`+`seq` skip repeats), keeps 300,
+  answers `{t:'conns'}` and sends `connNew` (toast) or, with no window on screen, a push (`connAlert`; off in Settings →
+  `egress.json`). A Mac signed in to the hub asks it over the hub view (`h~` ids). Never record what was sent.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
@@ -166,7 +176,8 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
    content anywhere else (analytics, third-party services, logs off-machine).
    Push notifications are the one exception, kept narrow: only session name, machine and status
    line, end-to-end encrypted (RFC 8291), only to push services in `push.js` ALLOWED_HOSTS,
-   hidden sessions without name. Never put terminal output in a push.
+   hidden sessions without name. Never put terminal output in a push. 🔭 A hub "connected to a new place" push may also
+   carry that place (host or address + SSH/web/port), never for hidden sessions.
    Voice (🎤) is the other opt-in exception: only the user's recording, only to api.openai.com,
    only when the user set a key (Settings → Voice, on the machine serving the page); audio/text/key are never stored or
    logged. 🔊 Optional **OpenAI voice** (a per-device choice, default off) sends only the text being read, to the same API.

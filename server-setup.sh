@@ -240,6 +240,9 @@ table inet cg_sessions {
     ip daddr 169.254.169.254 reject
     ip6 daddr fd00:ec2::254 reject
     fib daddr type local tcp dport { 22, 2019, 8080, 20241-20245 } reject with tcp reset
+    fib daddr type local accept
+    # 🔭 2.0.75: note each new outgoing connection (address and port only) for cg-egress
+    ct state new meta l4proto { tcp, udp } limit rate 50/second burst 200 packets log prefix "cg-out " level info
   }
 }
 EOF
@@ -262,6 +265,28 @@ systemctl daemon-reload
 systemctl enable cg-session-firewall.service >/dev/null 2>&1
 systemctl restart cg-session-firewall.service || die "Could not start the session firewall"
 ok "Session firewall: the hub's own services are closed to sessions"
+
+# 🔭 Connections (2.0.75): a small root program names each new outgoing connection of a session (place + port + time,
+# never content) for Settings → Connections and the "new place" alert. Sessions can't change or stop it.
+cat > /etc/systemd/system/cg-egress.service <<EOF
+[Unit]
+Description=Claude Grid: where sessions connect to
+After=cg-session-firewall.service systemd-resolved.service
+[Service]
+Environment=CG_SESSION_UID=$CUID
+Environment=CG_READ_GID=$(getent group $GU | cut -d: -f3)
+StateDirectory=cg-egress
+StateDirectoryMode=0700
+ExecStart=/usr/bin/node $APP/egress.js
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable cg-egress.service >/dev/null 2>&1
+systemctl restart cg-egress.service || die "Could not start cg-egress"
+ok "Connections: the hub notes where sessions connect to"
 
 # ---------- Codex (OpenAI's coding agent, 2.0.56): same separation as Claude ----------
 # Installed by root (the claude user can run it, not change it) and updated with every hub update. Codex runs as

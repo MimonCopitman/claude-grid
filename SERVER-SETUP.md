@@ -204,6 +204,9 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
     GitHub, Bitbucket, npm and PyPI. Use it for code you don't know or web research.
 - Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
 - Git on the server uses **access tokens** (HTTPS), one per GitHub owner or Bitbucket workspace, never your own keys.
+- **Connections** (2.0.75, Settings → Connections): the server notes where its sessions connect to (the place, the port and
+  the time, never what was sent) and alerts you the first time a session connects somewhere new. A small program run by
+  root does this (`cg-egress`); sessions can't change or stop it. The alert can be turned off there.
 
 **Codex on the server is boxed in the same way** (also set up by the installer):
 - Codex runs as the same `claude` user, so it can't read the hub's files or change Claude Grid's code either.

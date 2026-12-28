@@ -30,6 +30,11 @@ and on the hub "Todo saved. It reaches MacBook Pro when that Mac is back online.
 
 Claude Grid can run on a cloud server as a **hub**. The hub:
 - runs its own Claude Code sessions, with a **desktop and browser** you can watch and use live (🖥 Desktop)
+  - **Open or Boxed** (New session → Safety): *Open* works like on a Mac (SSH to your servers, any website, dev servers);
+    *Boxed* keeps Claude in a safety box (only its folder; only GitHub, Bitbucket, npm and PyPI) for code you don't know.
+    Either way the sessions can't touch the hub itself (separate users and a firewall).
+  - **Connections** (Settings → Connections): where the server's sessions connect to (only the place and the time, never
+    what was sent), and an alert the first time a session connects somewhere new.
 - shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
 - works from the **iPad** and **iPhone** in Safari, and can be added to the Home Screen, where it feels like an app:
   - **iPhone:** the home screen lists your sessions, with what needs you on top. Tap one to open it full screen. **‹ Sessions** takes you back (or swipe in from the left edge), and swiping left or right switches sessions. **⋯** has rename, tag, hide, restart and close. ⚙︎ holds themes, notifications, machines and the browser.

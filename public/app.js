@@ -175,6 +175,8 @@
   // Settings screen (see "Settings"). Declared up here: status and update changes repaint it from early on.
   const stDlg = document.getElementById('settings');
   let stSection = localStorage.getItem('cg-settings-section') || 'look';
+  // 🔭 Settings → Connections (2.0.75): the hub's sessions' connections, asked for every 3 s while that section is open
+  let connData = null, connKey = '';
   // ⏻ All sessions: declared early, since list/status changes repaint it (see renderAll)
   const apDlg = document.getElementById('all-dialog');
   let canProcs = false, apData = null, apTimer = 0;
@@ -314,6 +316,8 @@
       else if (m.t === 'snooze') onSnooze(m);
       else if (m.t === 'todos') onTodos(m.list);
       else if (m.t === 'prompts') onPrompts(m);
+      else if (m.t === 'conns') onConns(m);
+      else if (m.t === 'connNew') onConnNew(m.c);
       else if (m.t === 'procs') onProcs(m);
       else if (m.t === 'closed') removeFrame(m.id);
       else if (m.t === 'error') toast(m.message, true);
@@ -4108,7 +4112,7 @@
     return [
       ['look', 'Look', 'palette'], ['notify', 'Notifications', 'bell'], ['updates', 'Updates', 'update'],
       ['hub', isHub ? 'Machines' : 'Hub & machines', isHub ? 'laptop' : 'cloud'], ['devices', 'iPhone & iPad', 'phone'],
-      ['privacy', 'Privacy', 'lock'], ['voice', 'Voice', 'mic'], !isTouch && ['keys', 'Shortcuts', 'keyboard'], ['about', 'About', 'info'],
+      ['privacy', 'Privacy', 'lock'], (isHub || hubViewInfo.state === 'on') && ['conn', 'Connections', 'globe'], ['voice', 'Voice', 'mic'], !isTouch && ['keys', 'Shortcuts', 'keyboard'], ['about', 'About', 'info'],
     ].filter(Boolean);
   }
   function updateWaiting() {
@@ -4148,8 +4152,24 @@
   }
   const stNote = (text) => el('p', 'st-note', text);
 
+  const connWhere = (c) => `${c.host || c.ip} · ${c.port === 22 ? 'SSH' : c.port === 443 || c.port === 80 ? 'web' : `port ${c.port}`}`;
+  function onConns(m) {
+    const k = JSON.stringify(m);
+    if (k === connKey) return; // 👆 nothing new: don't redraw under a finger for nothing
+    connKey = k; connData = m;
+    if (stOpen('conn')) renderSettings();
+  }
+  function onConnNew(c) {
+    if (!c) return;
+    const hidden = c.id && frames.has(c.id) && !isVisible(c.id);
+    const name = hidden ? 'A hidden session' : frames.get(c.id)?.meta.name || 'A session';
+    toast(hidden ? 'A hidden session connected to a new place' : `${name} connected to a new place: ${connWhere(c)}`, false, { label: 'See all', run: () => openSettings('conn') });
+    if (stOpen('conn')) send({ t: 'conns' });
+  }
+  setInterval(() => { if (stOpen('conn')) send({ t: 'conns' }); }, 3000);
   function renderSettings() {
     if (heldBack(renderSettings)) return; // 👆 not under a finger
+    if (stSection === 'conn' && !connData) send({ t: 'conns' });
     const tabs = document.getElementById('st-tabs'), body = document.getElementById('st-body');
     const secs = stSections();
     tabs.innerHTML = '';
@@ -4323,6 +4343,30 @@
       b.appendChild(stRow('Hidden sessions', hidden ? `${hidden} hidden on this device` : 'None. Use the crossed-out eye on a session to hide it (⌘⇧H).',
         hidden && stBtn('Choose…', () => { stDlg.close(); openHiddenSheet(); }), hidden && stBtn('Show all', () => { showAll(); renderSettings(); })));
       b.appendChild(stRow('What leaves your computer', el('span', '', 'Your sessions stay on your own machines and your own hub. Notifications carry only a session’s name and status, end-to-end encrypted. Voice is sent to OpenAI only when you press the microphone.')));
+    },
+    conn(b) {
+      b.appendChild(el('p', 'st-lead', isHub ? 'Where this server’s sessions connect to: only the place and the time, never what was sent.'
+        : `Where the sessions on ${hubViewInfo.name || 'your hub'} connect to: only the place and the time, never what was sent.`));
+      if (!connData) { b.appendChild(stNote('Loading…')); return; }
+      if (connData.none) { b.appendChild(stNote('Sign in to your hub to see its sessions’ connections.')); return; }
+      b.appendChild(stRow('Alert me about new places', 'A notification the first time a session connects somewhere new (a website, a server over SSH)',
+        stToggle(!!connData.alerts, (on) => { connData.alerts = on; send({ t: 'connAlerts', on }); }, 'Alert me about new places')));
+      if (!connData.on) { b.appendChild(stNote('Not running on the server yet: update the server (Updates) to turn it on.')); return; }
+      const list = (connData.list || []).slice().reverse();
+      if (!list.length) { b.appendChild(stNote('Nothing yet. Connections appear here as sessions make them.')); return; }
+      const box = el('div', 'conn-list');
+      for (const c of list.slice(0, 120)) {
+        const hidden = c.id && frames.has(c.id) && !isVisible(c.id);
+        const who = c.src === 'chrome' ? 'Server’s Chrome' : c.src === 'other' ? 'Other program' : hidden ? 'Hidden session' : frames.get(c.id)?.meta.name || 'A closed session';
+        const r = el('div', 'conn-row');
+        r.appendChild(el('span', 'conn-t', Date.now() - c.at < 60000 ? 'just now' : ago(c.at)));
+        r.appendChild(el('b', 'conn-who', who));
+        r.appendChild(el('span', 'conn-where', hidden ? '—' : connWhere(c)));
+        if (c.first) r.appendChild(el('span', 'kind conn-new', 'New'));
+        box.appendChild(r);
+      }
+      b.appendChild(box);
+      b.appendChild(stNote('Sessions on your Macs are not listed: this is about the server. Places are remembered: “New” marks the first visit.'));
     },
     voice(b) {
       // 🔑 one key for everything: on the hub, used by the hub and every Mac connected to it (2.0.59)

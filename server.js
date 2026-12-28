@@ -1534,6 +1534,59 @@ function pushStatus(id, m, status, message, remind = false) {
   }
 }
 
+// ---------- 🔭 Connections (2.0.75, hub): where the hub's own sessions connect to ----------
+// egress.js (root, cg-egress.service) appends one line per new outgoing connection of the session user: place, port,
+// time, which session. Never content. We keep the last 300 for Settings → Connections and alert on `first` ones.
+const EGRESS_FILE = process.env.CLAUDE_GRID_EGRESS_FILE || '/run/cg-egress/events.jsonl';
+const EGRESS_SETTINGS = path.join(DATA_DIR, 'egress.json');
+const egress = { list: [], alerts: HUB ? loadJSON(EGRESS_SETTINGS, {}).alerts !== false : true, run: '', seq: 0, off: 0, on: false, started: false };
+const connWhere = (c) => `${c.host || c.ip} (${c.port === 22 ? 'SSH' : c.port === 443 || c.port === 80 ? 'web' : `port ${c.port}`})`;
+const connsMsg = () => ({ t: 'conns', on: egress.on, alerts: egress.alerts, list: egress.list.slice(-150) });
+function egressRead() {
+  let st; try { st = fs.statSync(EGRESS_FILE); } catch { egress.on = false; egress.started = true; return; }
+  egress.on = true;
+  if (st.size < egress.off) egress.off = 0; // egress.js shortened the file: read it again, `seq` skips what we have
+  if (st.size > egress.off) {
+    const n = Math.min(st.size - egress.off, 4 * 1024 * 1024), buf = Buffer.alloc(n);
+    const fd = fs.openSync(EGRESS_FILE, 'r'); try { fs.readSync(fd, buf, 0, n, egress.off); } finally { fs.closeSync(fd); }
+    const end = buf.lastIndexOf(10);
+    if (end >= 0) {
+      egress.off += end + 1;
+      for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
+        let e; try { e = JSON.parse(line); } catch { continue; }
+        if (!e || (e.run === egress.run && e.seq <= egress.seq)) continue;
+        egress.run = String(e.run || ''); egress.seq = Number(e.seq) || 0;
+        const c = { at: Number(e.at) || Date.now(), id: typeof e.id === 'string' && /^[\w-]{1,40}$/.test(e.id) ? e.id : null,
+          src: ['session', 'chrome', 'other'].includes(e.src) ? e.src : 'other', host: String(e.host || '').slice(0, 253),
+          ip: String(e.ip || '').slice(0, 45), port: Number(e.port) || 0, first: !!e.first };
+        egress.list.push(c);
+        if (c.first && egress.started) connAlert(c); // what was already in the file at start: no alert again
+      }
+      if (egress.list.length > 300) egress.list = egress.list.slice(-300);
+    }
+  }
+  egress.started = true;
+}
+if (HUB) { egressRead(); setInterval(egressRead, 1500).unref(); }
+// "A session went somewhere new": a toast in open windows, else a push. Hidden sessions: no name, no place (rule 5).
+function connAlert(c) {
+  if (!egress.alerts || c.src !== 'session') return;
+  const s = c.id ? sessions.get(c.id) : null;
+  toUI({ t: 'connNew', c });
+  for (const ws of clients) if (!ws.isHubLink && ws.visible && ws.readyState === 1) return;
+  for (const sub of pushSubs.slice()) {
+    const h = sub.hidden || {};
+    const secret = s && ((h.ids || []).includes(s.id) || (h.tags || []).includes(s.tag ? s.tag.toLowerCase() : '\u0000none') || (h.machines || []).includes('local'));
+    const payload = secret ? { title: 'A hidden session connected to a new place', body: '', tag: 'cg-conn' }
+      : { title: `${s ? s.name : 'A session'}: connected to a new place`, body: connWhere(c), tag: `cg-conn-${c.id || ''}`, ...(s ? { id: s.id } : {}) };
+    webPush.send(pushVapid(), pushVapid().subject || 'https://localhost', sub, payload, { urgency: 'normal' })
+      .then((r) => {
+        if (r.gone) { pushSubs = pushSubs.filter((x) => x.endpoint !== sub.endpoint); savePushSubs(); }
+        else if (r.status && (r.status < 200 || r.status >= 300)) console.error(`Push failed: HTTP ${r.status}`);
+      });
+  }
+}
+
 // =====================================================================
 // HUB: other machines' sessions (only when CLAUDE_GRID_HUB=1)
 // =====================================================================
@@ -1979,6 +2032,8 @@ function onHubView(m) {
     }
     case 'closed': if (m.id && !mine(m.id)) { hubView.sessions.delete(RV + m.id); hubView.buffers.delete(RV + m.id); toUI({ t: 'closed', id: RV + m.id }); sendList(); } break;
     case 'error': toUI({ t: 'error', message: `${hubView.hubName || 'Hub'}: ${String(m.message || '').slice(0, 300)}` }); break;
+    case 'conns': if (Array.isArray(m.list) || m.none) toUI({ ...m, list: (m.list || []).map((c) => ({ ...c, id: c && c.id ? RV + c.id : null })) }); break; // 🔭
+    case 'connNew': if (m.c) toUI({ t: 'connNew', c: { ...m.c, id: m.c.id ? RV + m.c.id : null } }); break;
     default: break; // todos, push, updates… stay the hub page's business
   }
 }
@@ -2001,6 +2056,7 @@ function hubViewRoute(m) {
     return true;
   }
   if (m.t === 'todo') return hubViewTodo(m, fwd);
+  if ((m.t === 'conns' || m.t === 'connAlerts') && hubView.ws && hubView.ws.readyState === 1) { fwd(m); return true; } // 🔭 the hub's list
   if (m.t === 'prompt' && hubView.prompts) { // ✎ the list lives on the hub
     if (hubView.ws && hubView.ws.readyState === 1) fwd(m);
     else toUI({ t: 'error', message: `Can't reach ${hubView.hubName || 'the hub'} right now: try again in a moment` });
@@ -2198,6 +2254,13 @@ function handleClientMessage(m, ws) {
         if (!s) break;
         const ms = Math.max(0, Math.min(MAX_SNOOZE, Number(m.ms) || 0));
         setSnooze(s, ms ? Date.now() + ms : 0);
+        break;
+      }
+      case 'conns': case 'connAlerts': { // 🔭 Settings → Connections (the hub's sessions; a Mac asks its hub, see hubViewRoute)
+        if (ws.isHubLink) break;
+        if (!HUB) { ws.send(JSON.stringify({ t: 'conns', none: true })); break; }
+        if (m.t === 'connAlerts') { egress.alerts = !!m.on; try { saveJSON(EGRESS_SETTINGS, { alerts: egress.alerts }); } catch {} toUI(connsMsg()); break; }
+        ws.send(JSON.stringify(connsMsg()));
         break;
       }
       case 'todo': todoOp(m, ws); break; // ☑ add / change / delete a todo on this machine
