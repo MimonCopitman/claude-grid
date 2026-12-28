@@ -189,18 +189,21 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
 
 ## Security — what to know
 
-**Claude on the server is boxed in** (set up by the installer, nothing to do):
+**Claude on the server is walled off from the hub** (set up by the installer, nothing to do):
 - Claude runs as the user `claude` with **no admin rights**. Claude Grid runs as a separate user
   (`cgrid`): Claude **can't read** the hub's password, logins, pairings or keys, and can't change
   Claude Grid's code (it belongs to root).
 - Each terminal only gets a small "status" key: it can report "needs you / finished" for itself,
   nothing else. So a misled Claude on the server **can't reach your Macs** through the hub.
-- **Claude Code's sandbox** is on and can't be turned off by Claude: commands it runs can only
-  change files in the project folder, and can only reach the internet through an allow-list
-  (GitHub, npm, PyPI; other sites: Claude asks you first).
+- **Open or Boxed, per session** (2.0.74, chosen in New session → Safety):
+  - **Open** (the default) works like on a Mac: SSH to your servers, any website, dev servers the server's
+    browser can open. Claude still **asks before** new commands, and a firewall for the `claude` user closes the
+    hub's own services to sessions (its SSH, Caddy's admin port and internal entrance, cloudflared's metrics, the cloud
+    "metadata" address).
+  - **Boxed** turns on Claude Code's sandbox: commands can only change files in the project folder and only reach
+    GitHub, Bitbucket, npm and PyPI. Use it for code you don't know or web research.
 - Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
-- Not covered by the sandbox (by design of Claude Code): the browser Claude uses (Playwright) and
-  Claude's own file tools; those follow the permission rules above.
+- Git on the server uses **access tokens** (HTTPS), one per GitHub owner or Bitbucket workspace, never your own keys.
 
 **Codex on the server is boxed in the same way** (also set up by the installer):
 - Codex runs as the same `claude` user, so it can't read the hub's files or change Claude Grid's code either.

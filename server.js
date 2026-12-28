@@ -39,6 +39,11 @@ const SESSION_SHELL = process.env.CLAUDE_GRID_SESSION_SHELL || '/bin/bash';
 // the hooks file must be readable by the session user; it holds no secrets
 const SHARED_DIR = (SESSION_USER && process.env.CLAUDE_GRID_SHARED_DIR) || DATA_DIR;
 const SETTINGS_FILE = path.join(SHARED_DIR, 'hooks-settings.json');
+// 📦 Boxed sessions (2.0.74, hub only): the same hooks plus Claude Code's sandbox switched on. Open sessions (the default)
+// run without it, like on a Mac; the hub's walls are the Linux users and the session firewall (server-setup.sh).
+const BOXED_SETTINGS_FILE = path.join(SHARED_DIR, 'hooks-settings-boxed.json');
+const BOXED_DOMAINS = ['github.com', 'api.github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com',
+  'bitbucket.org', 'api.bitbucket.org', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org'];
 const TOKEN_FILE = path.join(DATA_DIR, 'token');
 const SCROLLBACK_CHARS = 500_000;
 const CLAUDE_CMD = process.env.CLAUDE_GRID_CMD || 'claude';
@@ -105,6 +110,8 @@ for (const ev of HOOK_EVENTS) {
 }
 fs.mkdirSync(SHARED_DIR, { recursive: true, mode: SESSION_USER ? 0o755 : 0o700 });
 fs.writeFileSync(SETTINGS_FILE, JSON.stringify(hookSettings, null, 2), { mode: 0o644 });
+if (SESSION_USER) fs.writeFileSync(BOXED_SETTINGS_FILE, JSON.stringify({ ...hookSettings, sandbox: { enabled: true, failIfUnavailable: true,
+  allowUnsandboxedCommands: false, network: { allowedDomains: BOXED_DOMAINS } } }, null, 2), { mode: 0o644 });
 
 // Codex reads the same kind of hooks (same event names and JSON on stdin), passed with -c on its command line, so
 // your ~/.codex/config.toml is never changed. Codex asks you once to approve new hooks ("hooks need review"); it
@@ -188,6 +195,7 @@ function meta(s) {
     claudeSessionId: s.claudeSessionId || null, since: s.since, layout: s.layout || null, tag: s.tag || '',
     cols: s.cols, rows: s.rows, machine: MACHINE_NAME, machineKey: 'local',
     snoozeUntil: s.snoozeUntil || 0, // 💤 quiet until then, then a reminder (0 = not snoozed)
+    ...(s.boxed ? { boxed: true } : {}),
   };
 }
 const localList = () => order.map((id) => meta(sessions.get(id)));
@@ -211,6 +219,7 @@ function saveState() {
       message: s.restoreStatus ? s.restoreStatus.message : s.message,
       since: s.restoreStatus ? s.restoreStatus.since : s.since,
       snoozeUntil: s.snoozeUntil || 0,
+      ...(s.boxed ? { boxed: true } : {}),
     };
   });
   const tmp = `${STATE_FILE}.${process.pid}.tmp`;
@@ -263,6 +272,7 @@ const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
 const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), voiceLimit: voiceLimitNow(), version: APP_VERSION,
   canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
+  boxable: [...(SESSION_USER ? ['local'] : []), ...(!HUB && hubView.state === 'on' && hubView.boxable ? ['hub'] : [])], // 📦
   ...(HUB ? {} : { hubView: { state: hubView.state, name: hubView.hubName, n: hubView.order.length } }),
   // which agents each machine can start ('local' = this one); a Mac older than 2.0.56 sends none: Claude only
   kinds: { ...(!HUB && hubView.state === 'on' ? hubView.kinds || {} : {}), local: KINDS(), ...(HUB ? Object.fromEntries([...agents.values()].map((a) => [a.key, a.kinds || ['claude']])) : {}) },
@@ -384,7 +394,7 @@ function startPty(s, { resume = false } = {}) {
     CLAUDE_GRID_ID: s.id,
     CLAUDE_GRID_PORT: String(PORT),
     CLAUDE_GRID_TOKEN: hookToken(s.id), // only good for reporting this session's status
-    CLAUDE_GRID_SETTINGS: SETTINGS_FILE,
+    CLAUDE_GRID_SETTINGS: s.boxed ? BOXED_SETTINGS_FILE : SETTINGS_FILE,
     CLAUDE_GRID_CMD: CLAUDE_CMD,
     ...(macBrowser && macBrowser.mcpPath ? { CLAUDE_GRID_MCP: macBrowser.mcpPath, CLAUDE_GRID_CODEX_MCP: macBrowser.scriptPath } : {}), // 🌐 Claude's Chrome (Mac only)
     ...(process.env.CLAUDE_GRID_CODEX_CMD ? { CLAUDE_GRID_CODEX_CMD: CODEX_CMD } : {}),
@@ -462,7 +472,7 @@ function restoredStatus(status, message, since, mode = 'claude') {
   return null;
 }
 
-function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null, resume = false, layout = null, status = null, message = '', since = null, tag = '', snoozeUntil = 0 }) {
+function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null, resume = false, layout = null, status = null, message = '', since = null, tag = '', snoozeUntil = 0, boxed = false }) {
   const dir = expandHome(cwd || SESSION_HOME);
   try { if (!fs.statSync(dir).isDirectory()) throw new Error(`Not a folder: ${dir}`); }
   catch (e) { if (e.code === 'ENOENT') throw new Error(`Folder not found: ${dir}`); if (!SESSION_USER || e.code !== 'EACCES') throw e; } // hub: the session user checks it
@@ -472,6 +482,7 @@ function createSession({ id, name, cwd, mode = 'claude', claudeSessionId = null,
     cwd: dir, mode, claudeSessionId, layout, tag: cleanTag(tag),
     status: 'starting', message: '', since: Date.now(),
     pty: null, buffer: '', cols: 120, rows: 32, snoozeUntil: Number(snoozeUntil) || 0,
+    boxed: !!(boxed && SESSION_USER && mode === 'claude'), // 📦 only the hub has a box to put it in
     restoreStatus: resume && (mode === 'claude' || mode === 'codex') ? restoredStatus(status, message, since, mode) : null,
   };
   sessions.set(s.id, s);
@@ -1929,6 +1940,7 @@ function onHubView(m) {
     case 'list': {
       if (!Array.isArray(m.sessions)) return;
       hubView.hubName = String(m.machine || 'Hub').slice(0, 40);
+      hubView.boxable = Array.isArray(m.boxable) && m.boxable.includes('local'); // 📦 the hub's own sessions can be Boxed
       if (m.kinds && typeof m.kinds === 'object') { // which agents each machine can start; the hub's own "local" = "hub" here
         const k = {}; for (const [key, v] of Object.entries(m.kinds)) if (Array.isArray(v) && key !== myHubKey) k[key === 'local' ? 'hub' : key] = v.filter((x) => x === 'claude' || x === 'codex');
         hubView.kinds = k;
@@ -2215,7 +2227,7 @@ function handleClientMessage(m, ws) {
         const sid = typeof m.resumeId === 'string' && /^[\w-]{6,80}$/.test(m.resumeId.trim()) ? m.resumeId.trim() : null;
         // Codex only where it is installed (an old page or another machine's list may still offer it)
         const mode = m.mode === 'shell' ? 'shell' : m.mode === 'codex' && HAS_CODEX() ? 'codex' : 'claude';
-        createSession({ name: m.name, cwd: m.cwd, mode, claudeSessionId: sid, resume: !!sid, tag: m.tag });
+        createSession({ name: m.name, cwd: m.cwd, mode, claudeSessionId: sid, resume: !!sid, tag: m.tag, boxed: m.boxed === true });
         break;
       }
       case 'close': closeSession(m.id); break;

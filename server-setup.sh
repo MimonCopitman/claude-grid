@@ -90,7 +90,7 @@ echo 'DPkg::Lock::Timeout "1200";' > /etc/apt/apt.conf.d/90claude-grid-lock-wait
 apt-get update -y
 apt-get install -y curl ca-certificates gnupg git unzip build-essential python3 \
   xvfb x11vnc openbox fonts-noto fonts-noto-color-emoji fonts-liberation ffmpeg bubblewrap socat \
-  ufw unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
+  ufw nftables unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
 # The server's screen (🖥 in Claude Grid) is a small desktop: taskbar, app menu, terminal, file manager.
 apt-get install -y --no-install-recommends xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings \
   xfconf thunar xfce4-terminal dbus-x11 x11-xserver-utils adwaita-icon-theme-full mousepad
@@ -207,7 +207,6 @@ cat > /etc/claude-code/managed-settings.json.new <<'MANAGED'
     ]
   },
   "sandbox": {
-    "enabled": true,
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "network": {
@@ -223,7 +222,46 @@ MANAGED
 python3 -m json.tool /etc/claude-code/managed-settings.json.new >/dev/null || die "managed-settings.json is not valid JSON"
 mv /etc/claude-code/managed-settings.json.new /etc/claude-code/managed-settings.json
 chown -R root:root /etc/claude-code && chmod 755 /etc/claude-code && chmod 644 /etc/claude-code/managed-settings.json
-ok "Claude Code: sandbox on, ask-before-acting locked, hub files off-limits"
+ok "Claude Code: ask-before-acting locked, hub files off-limits, sandbox for Boxed sessions"
+
+# 🧱 Session firewall (2.0.74). Open sessions run without Claude Code's sandbox (SSH, any website, dev servers, like on
+# a Mac). The walls are the Linux users (sessions can't read the hub's files) and this: for the session user only,
+# no cloud "metadata" address and none of the hub's own services (SSH, Caddy's admin port and internal entrance,
+# cloudflared's metrics). The hub itself (hooks, 7681), Chrome's DevTools and the sessions' own dev servers stay reachable.
+CUID=$(id -u $U)
+mkdir -p /etc/claude-grid
+cat > /etc/claude-grid/session-firewall.nft <<EOF
+table inet cg_sessions
+delete table inet cg_sessions
+table inet cg_sessions {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid != $CUID accept
+    ip daddr 169.254.169.254 reject
+    ip6 daddr fd00:ec2::254 reject
+    fib daddr type local tcp dport { 22, 2019, 8080, 20241-20245 } reject with tcp reset
+  }
+}
+EOF
+chmod 644 /etc/claude-grid/session-firewall.nft
+nft -c -f /etc/claude-grid/session-firewall.nft || die "The session firewall rules are not valid"
+cat > /etc/systemd/system/cg-session-firewall.service <<EOF
+[Unit]
+Description=Claude Grid: firewall for the session user
+Before=claude-grid.service cg-browser.service
+After=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/claude-grid/session-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet cg_sessions
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable cg-session-firewall.service >/dev/null 2>&1
+systemctl restart cg-session-firewall.service || die "Could not start the session firewall"
+ok "Session firewall: the hub's own services are closed to sessions"
 
 # ---------- Codex (OpenAI's coding agent, 2.0.56): same separation as Claude ----------
 # Installed by root (the claude user can run it, not change it) and updated with every hub update. Codex runs as

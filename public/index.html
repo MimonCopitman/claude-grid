@@ -274,6 +274,10 @@
       <div class="agent-row" id="agent-row" hidden><span>Agent</span>
         <span class="agent-seg" role="radiogroup" aria-label="Agent"><label><input type="radio" name="agent" value="claude" checked><span>Claude</span></label><label><input type="radio" name="agent" value="codex"><span>Codex</span></label></span>
       </div>
+      <div class="agent-row" id="box-row" hidden><span>Safety</span>
+        <span class="agent-seg" role="radiogroup" aria-label="Safety"><label><input type="radio" name="box" value="open" checked><span>Open</span></label><label><input type="radio" name="box" value="boxed"><span>Boxed</span></label></span>
+        <span class="hint" id="box-hint"></span>
+      </div>
       <label>Project folder <span class="hint">(pick below, or type a path)</span>
         <input name="cwd" list="dir-list" required autocomplete="off" spellcheck="false" placeholder="~/dev/my-project">
       </label>

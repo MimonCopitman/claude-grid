@@ -183,6 +183,7 @@
   let vkInfo = null, vkEdit = false; // Settings → Voice: the key's state ({set, last4}), fetched when shown
   let voiceMode = null; // 🎧 Voice mode state (2.0.58); declared early: status changes look at it
   let kindsMap = {}; // which agents each machine can start: { local: ['claude','codex'], <machine>: [...] } (2.0.56)
+  let boxable = []; // 📦 machines whose Claude sessions can be started Boxed (the hub: 'local' on its page, 'hub' on a Mac's)
   const apSel = new Set();
   // ☀ Keep the screen awake: the Mac's server runs `caffeinate -d` while on; it tells every window of this Mac
   let awakeOn = false, awakeAsked = false;
@@ -297,6 +298,7 @@
             setTimeout(() => toast('Sign in to your hub once to see the hub’s and your other Macs’ sessions here too.', false, { label: 'Sign in…', run: () => native.hub('signin') }), 1500); }
         }
         if (m.kinds) kindsMap = m.kinds;
+        if (Array.isArray(m.boxable)) boxable = m.boxable;
         if ('canAwake' in m) { document.body.classList.toggle('can-awake', !!m.canAwake); paintAwake(m.awake); }
         if ('hub' in m) { isHub = !!m.hub; hubName = m.machine || ''; document.body.classList.toggle('is-hub', isHub); document.body.classList.toggle('has-browser', !!m.browser); if ((m.voiceLimit || 0) !== voiceLimitAt) { const was = voiceLimitAt; voiceLimitAt = m.voiceLimit || 0; vkInfo = null; if (stOpen('voice')) renderSettings(); if (voiceLimitAt && !was) limitNotice(); } if (document.body.classList.contains('has-voice') !== !!m.voice) { document.body.classList.toggle('has-voice', !!m.voice); vkInfo = null; if (stOpen('voice')) renderSettings(); } }
         syncList(m.sessions);
@@ -360,6 +362,7 @@
       f.meta = { ...f.meta, ...s };
       f.el.querySelector('.fname').textContent = s.name;
       f.el.querySelector('.fkind').hidden = s.mode !== 'codex';
+      f.el.querySelector('.fbox').hidden = !s.boxed;
       f.el.classList.toggle('agent', s.mode === 'claude' || s.mode === 'codex');
       f.el.querySelector('.fcwd').textContent = shortPath(s.cwd);
       f.el.querySelector('.fcwd').title = s.cwd;
@@ -393,7 +396,7 @@
     el.dataset.id = s.id;
     el.innerHTML = `
       <div class="fhead" draggable="true">
-        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="fname"></span><span class="fcwd"></span>
+        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="kind fbox" hidden title="Boxed: Claude can only reach GitHub, Bitbucket, npm and PyPI">Boxed</span><span class="fname"></span><span class="fcwd"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
           <button data-act="mic" class="fmic" title="Talk: your words are typed into the prompt, not sent (⌥Space)" aria-label="Talk">${ic('mic')}</button>
@@ -2742,6 +2745,7 @@
     if (lastM && [...msel.options].some((o) => o.value === lastM)) msel.value = lastM;
     document.getElementById('machine-row').hidden = msel.options.length < 2;
     paintAgent(localStorage.getItem('cg-last-agent') || 'claude');
+    paintBox();
     form.tag.value = localStorage.getItem('cg-last-tag') || '';
     convWarn.hidden = true;
     form.conv.innerHTML = '<option value="">Start a new conversation</option>';
@@ -2793,6 +2797,14 @@
     browse(up);
   });
   form.machine.addEventListener('change', () => { form.cwd.value = ''; form.conv.innerHTML = '<option value="">Start a new conversation</option>'; paintAgent(form.agent.value); showStart(); });
+  // 📦 Open | Boxed, only for Claude sessions on the hub (its sandbox); Open = like on a Mac, Boxed = only GitHub/Bitbucket/npm/PyPI
+  const BOX_HINT = { open: 'Can use SSH, any website and dev servers. You approve new commands.', boxed: 'Only GitHub, Bitbucket, npm and PyPI. For unknown code or web research.' };
+  function paintBox() {
+    const show = boxable.includes(machineOf()) && form.agent.value !== 'codex' && !form.shell.checked;
+    document.getElementById('box-row').hidden = !show;
+    document.getElementById('box-hint').textContent = BOX_HINT[form.box.value] || '';
+  }
+  form.addEventListener('change', (e) => { if (['machine', 'agent', 'shell', 'box'].includes(e.target.name)) paintBox(); });
   // Claude | Codex (2.0.56): only where that machine has Codex installed
   const agentsOf = () => kindsMap[machineOf()] || ['claude'];
   function paintAgent(want) {
@@ -2847,6 +2859,7 @@
       name: form.name.value.trim(),
       mode: form.shell.checked ? 'shell' : agent,
       tag: form.tag.value.trim(),
+      ...(!document.getElementById('box-row').hidden && form.box.value === 'boxed' && agent === 'claude' ? { boxed: true } : {}),
       machine: form.machine.value || 'local',
       resumeId: form.sid.value.trim() || form.conv.value || '',
     });
@@ -3070,7 +3083,7 @@
     c.className = `card s-${shownStatus(f)}${f.id === cur && !atHome ? ' current' : ''}${f.meta.offline ? ' offline' : ''}`;
     c.dataset.id = f.id;
     const tg = f.meta.tag || '';
-    c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b>${f.meta.mode === 'codex' ? '<span class="kind">Codex</span>' : ''}<span class="cage"></span></div>
+    c.innerHTML = `<span class="dot"></span><div class="cbody"><div class="crow"><b class="cname"></b>${f.meta.mode === 'codex' ? '<span class="kind">Codex</span>' : ''}${f.meta.boxed ? '<span class="kind">Boxed</span>' : ''}<span class="cage"></span></div>
       <div class="cmsg"></div><div class="cmeta"></div></div>` +
       (f.meta.status === 'done' && !snoozed(f) ? '<button class="cack" aria-label="Mark as done" title="Mark as done">✓</button>' : '') +
       '<button class="cmore" aria-label="Actions" title="Actions">⋯</button>';

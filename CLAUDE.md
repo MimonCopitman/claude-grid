@@ -112,10 +112,17 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Claude Code's sandbox (bubblewrap; `/etc/apparmor.d/bwrap-claude-grid` lets only bwrap create
   user namespaces), locks bypass mode off and denies Claude's tools the hub's files.
 - Anything the hub reads/writes in Claude's home goes through `asSessionUser()` → files.js.
-- **Git on the hub = HTTPS tokens, not SSH keys (2.0.73)**: inside Claude's sandbox SSH can't work (no direct network, and
-  `~/.ssh` is hidden from sandboxed commands). Git over HTTPS goes through the sandbox's proxy to `allowedDomains` (GitHub,
-  Bitbucket) and *can* read `~claude/.git-credentials` (`credential.helper store`; the sandbox makes it read-only for Claude).
-  One fine-grained token per account, the account's username in the clone URL picks the token. Never loosen the sandbox for git.
+- **Git on the hub = HTTPS tokens (2.0.73)**: one fine-grained token per GitHub owner / Bitbucket workspace in
+  `~claude/.git-credentials-<host>-<owner>`, picked by URL (`credential.https://<host>/<owner>/.helper`), so plain
+  `https://github.com/<owner>/<repo>.git` clones choose the right one; they work inside the sandbox too (read-only there).
+- **📦 Open | Boxed sessions (2.0.74)**: the user wanted SSH, curl and dev servers without lists. Claude Code's sandbox can't
+  give that (no "allow all"; SSH and Linux dev servers only via `excludedCommands`, which is a way out of the box), so the
+  managed settings no longer force `sandbox.enabled`. **Open** (default) = no sandbox; **Boxed** (`s.boxed`, hub + Claude
+  only, chosen in New session → Safety, `boxable` in `list`) starts claude with `hooks-settings-boxed.json` (= hooks +
+  sandbox on, `BOXED_DOMAINS`; a CLI `--settings` outranks user/project settings). The walls that stay: Linux users
+  (rule 9) and the **session firewall** (`cg-session-firewall.service`, nft table `inet cg_sessions`, uid `claude` only:
+  no 169.254.169.254, no local 22/2019/8080/20241-20245; hooks on 7681, Chrome's 9222 and the sessions' own ports stay).
+  Never let a session reach the hub's SSH or Caddy's admin API (2019 rewrites the proxy).
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
