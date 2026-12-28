@@ -574,14 +574,9 @@ if [ "$CF_TUNNEL" = 1 ]; then
   mkdir -p /etc/cloudflared
   if [ -f "$CFD/$TID.json" ]; then install -m 600 "$CFD/$TID.json" "/etc/cloudflared/$TID.json"; fi
   [ -f "/etc/cloudflared/$TID.json" ] || die "Tunnel '$TNAME' exists but its key isn't on this server. Delete it in Cloudflare (Networks → Tunnels) and run again."
-  cat > /etc/cloudflared/config.yml.new <<EOF
-tunnel: $TID
-credentials-file: /etc/cloudflared/$TID.json
-ingress:
-  - hostname: $DOMAIN
-    service: http://127.0.0.1:8080
-  - service: http_status:404
-EOF
+  # 🔗 the hub + its dev links (claude-grid-link keeps them in /etc/claude-grid/dev-links; an update keeps them)
+  install -m 755 -o root -g root "$APP/server-link.sh" /usr/local/sbin/claude-grid-link
+  /usr/local/sbin/claude-grid-link render "$TID" "$DOMAIN" > /etc/cloudflared/config.yml.new
   # Point the domain at the tunnel (replaces the old A record)
   cloudflared tunnel route dns --overwrite-dns "$TID" "$DOMAIN"
   [ -f /etc/systemd/system/cloudflared.service ] || cloudflared service install >/dev/null 2>&1

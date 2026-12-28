@@ -140,6 +140,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   is a plain `rootlesskit` socket: ufw (deny incoming) keeps it off the internet; containers' traffic leaves as `claude`, so the
   session firewall applies, and the host's loopback is unreachable from containers. Ports < 1024 don't work (keep it so).
   Never add `claude` to group `docker` or turn root Docker back on.
+- **🔗 Dev links (2.0.77)**: `server-link.sh` → root-only `/usr/local/sbin/claude-grid-link` (never callable by a session or the
+  hub process). Links live in `/etc/claude-grid/dev-links`; `render` writes the whole tunnel config (server-setup.sh uses it too,
+  so updates keep links). Only `<name>-dev.<zone>`, covered by one Cloudflare Access app (`*-dev`, owner-only policy). Order on
+  `add`: ingress → `http_status:404`, DNS route, check that `https://host/` redirects to `*.cloudflareaccess.com` (via DoH:
+  the hub's resolver caches the earlier NXDOMAIN), only then the real port. Hub ports (22, 2019, 5900, 7681, 8080, 9222, 9339,
+  20241-20245) are refused. `httpHostHeader: localhost` so dev servers accept the request. Never add a link without that check.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),
