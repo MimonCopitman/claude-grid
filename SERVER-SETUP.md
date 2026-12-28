@@ -204,6 +204,10 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
     GitHub, Bitbucket, npm and PyPI. Use it for code you don't know or web research.
 - Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
 - Git on the server uses **access tokens** (HTTPS), one per GitHub owner or Bitbucket workspace, never your own keys.
+- **Docker** (2.0.76): sessions can run `docker` and `docker compose`. It's "rootless" Docker: containers run as the
+  sessions' user, so they can't take over the server, can't reach the hub's own services, and their ports stay **off the
+  internet** (the firewall still lets nothing in). Open them in the server's own Chrome (🖥 Desktop, or a localhost link
+  printed by a session). Ports below 1024 aren't available: use 8080 instead of 80.
 - **Connections** (2.0.75, Settings → Connections): the server notes where its sessions connect to (the place, the port and
   the time, never what was sent) and alerts you the first time a session connects somewhere new. A small program run by
   root does this (`cg-egress`); sessions can't change or stop it. The alert can be turned off there.

@@ -133,6 +133,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   start; `/var/lib/cg-egress/known.json`). The hub reads the file (`egressRead`, `run`+`seq` skip repeats), keeps 300,
   answers `{t:'conns'}` and sends `connNew` (toast) or, with no window on screen, a push (`connAlert`; off in Settings →
   `egress.json`). A Mac signed in to the hub asks it over the hub view (`h~` ids). Never record what was sent.
+- **🐳 Docker on the hub = rootless only (2.0.76)**: root Docker is disabled (no `/var/run/docker.sock`, nobody in group
+  `docker`): that socket is root for whoever reaches it, and its published ports skip ufw (iptables DNAT). Rootless Docker runs
+  in `claude`'s own systemd (linger; context `rootless` → `/run/user/<uid>/docker.sock`, so sessions need no env), with an
+  AppArmor rule for `/usr/bin/rootlesskit` (userns, like bwrap) and `user-<uid>.slice` capped (MemoryMax 75%). A published port
+  is a plain `rootlesskit` socket: ufw (deny incoming) keeps it off the internet; containers' traffic leaves as `claude`, so the
+  session firewall applies, and the host's loopback is unreachable from containers. Ports < 1024 don't work (keep it so).
+  Never add `claude` to group `docker` or turn root Docker back on.
 
 ### Where state lives
 - `~/.claude-grid/` (server side, per machine): `sessions.json` (+`.bak`, **atomic writes**),

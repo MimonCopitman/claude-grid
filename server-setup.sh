@@ -288,6 +288,52 @@ systemctl enable cg-egress.service >/dev/null 2>&1
 systemctl restart cg-egress.service || die "Could not start cg-egress"
 ok "Connections: the hub notes where sessions connect to"
 
+# 🐳 Docker for sessions (2.0.76): ROOTLESS only. Normal (root) Docker would give sessions the whole server (anyone in the
+# docker group is root) and opens published ports to the internet past ufw. Rootless Docker runs as the session user:
+# containers are `claude` processes (the session firewall and Connections still see them), and a published port is a
+# plain listening socket, so ufw (deny incoming) keeps it off the internet. Reach them from the server's Chrome, or
+# through the tunnel / a VPN (SERVER-SETUP.md).
+say "Docker for sessions (rootless)"
+if [ ! -f /etc/apt/sources.list.d/docker.list ]; then
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+  apt-get update -y
+fi
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras uidmap slirp4netns dbus-user-session \
+  || die "Could not install Docker"
+# no root Docker: its socket would be a way to root for anyone who reaches it
+systemctl disable --now docker.service docker.socket containerd.service >/dev/null 2>&1 || true
+rm -f /var/run/docker.sock
+for u in $U $GU; do gpasswd -d $u docker >/dev/null 2>&1 || true; done
+# Ubuntu 24.04 lets only listed programs make user namespaces (like bwrap above): allow rootlesskit
+cat > /etc/apparmor.d/rootlesskit-claude-grid <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+/usr/bin/rootlesskit flags=(unconfined) {
+  userns,
+  include if exists <local/rootlesskit-claude-grid>
+}
+EOF
+apparmor_parser -r /etc/apparmor.d/rootlesskit-claude-grid || die "Could not load the AppArmor rule for rootless Docker"
+grep -q "^$U:" /etc/subuid || usermod --add-subuids 165536-231071 $U
+grep -q "^$U:" /etc/subgid || usermod --add-subgids 165536-231071 $U
+loginctl enable-linger $U   # the session user's own systemd runs its Docker, also when nobody is signed in
+# a runaway container must not take the hub down: Docker runs in the session user's systemd slice, capped here
+mkdir -p /etc/systemd/system/user-$CUID.slice.d
+printf '[Slice]\nMemoryMax=75%%\nTasksMax=8192\n' > /etc/systemd/system/user-$CUID.slice.d/50-claude-grid.conf
+systemctl daemon-reload
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/user/$CUID/bus ] && break; sleep 1; done
+asU() { runuser -u $U -- env HOME=/home/$U XDG_RUNTIME_DIR=/run/user/$CUID DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$CUID/bus PATH=/usr/bin:/bin "$@"; }
+if ! asU systemctl --user is-enabled docker.service >/dev/null 2>&1; then
+  asU dockerd-rootless-setuptool.sh install >/tmp/cg-docker-setup.log 2>&1 || { cat /tmp/cg-docker-setup.log; die "Could not set up rootless Docker"; }
+fi
+asU systemctl --user enable --now docker.service >/dev/null 2>&1
+asU docker context use rootless >/dev/null 2>&1 || true
+asU docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless || die "Rootless Docker is not running"
+ok "Docker for sessions: rootless, ports stay off the internet"
+
 # ---------- Codex (OpenAI's coding agent, 2.0.56): same separation as Claude ----------
 # Installed by root (the claude user can run it, not change it) and updated with every hub update. Codex runs as
 # $U like Claude. Its rules live in /etc/codex (root-owned; Codex reads them as admin rules it can't override):

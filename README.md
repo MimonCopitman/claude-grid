@@ -33,6 +33,8 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
   - **Open or Boxed** (New session → Safety): *Open* works like on a Mac (SSH to your servers, any website, dev servers);
     *Boxed* keeps Claude in a safety box (only its folder; only GitHub, Bitbucket, npm and PyPI) for code you don't know.
     Either way the sessions can't touch the hub itself (separate users and a firewall).
+  - **Docker**: sessions can run `docker compose` for your projects. Containers stay behind the server's firewall (nothing
+    is opened to the internet) and can't touch the hub itself.
   - **Connections** (Settings → Connections): where the server's sessions connect to (only the place and the time, never
     what was sent), and an alert the first time a session connects somewhere new.
 - shows the sessions of **all your Macs** in one place. Each Mac connects *out* to the hub, so this works even behind a VPN or firewall.
