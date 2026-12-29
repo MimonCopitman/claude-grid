@@ -550,6 +550,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - **🏷 Tags of server sessions in the Mac app (2.0.83)**: `hubViewRoute` forwards only `VIEW_OPS` for `h~` ids, and
   `setTag` (sent with one `id`) wasn't in it: the change was dropped, the window showed the new tag until the next `list`
   brought the old one back. A new op a window may do to a server session must be added to `VIEW_OPS`.
+- **⚡ Turbo moves on after a message too (2.0.84)**: a session you opened yourself (not waiting) kept Turbo there after you
+  sent it a prompt ("Back to queue"), which the user read as Turbo being broken. `noteAnswer` notes Enter in the current
+  session (`sentAt`); `turboCheck` notes when each frame turns `working` by the *local* clock (`workAt`: a server's `since`
+  is another machine's clock) and counts it as answered (`turboLeft`) when that started within 15 s of the Enter.
+  `sentAt` is cleared once you leave the session, so coming back to it later never moves you away. A **mouse click** on
+  a menu option (SGR `\x1b[<0;x;yM/m`, Claude Code 2.1 takes clicks) is an answer like a digit.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

@@ -197,7 +197,8 @@ The browser version still works if you prefer it: `./start.sh`.
   from a 💤 snooze are in it too, marked ⏰. Working, idle, done and snoozed sessions are left out.
 - **Answer the one on screen and the next one comes by itself**, one second later. It never switches while you are
   typing, and a new orange session never takes the screen away from the one you are answering: it waits in the strip.
-  Answering Claude's question is enough: Turbo doesn't wait for the command you allowed to finish.
+  Answering Claude's question is enough (a number, Enter, or a click on the option): Turbo doesn't wait for the command
+  you allowed to finish.
 - The strip at the top lists everything waiting (click one to jump to it). **⏩ Auto / ✋ Manual**: in Manual you move on
   yourself (›, ⌘J or a swipe).
 - Nothing left: **All clear**, with a short animation and a saying (a different one each time). It also lists what's
@@ -218,7 +219,7 @@ long it has been working), **💤 Snoozed** and **Quiet**. Click one to open it.
   top bar or **⌘\\** shows or hides it; each view remembers its choice on each device.
 - In **⚡ Turbo** the list starts with **⚡ Up next** (the queue, with the ⏩ Auto / ✋ Manual switch), then Working and
   Quiet. Open a session that isn't waiting and Turbo stays on it: a small bar says so, and **⚡ Back to queue** takes
-  you to the next one waiting.
+  you to the next one waiting. Send it a message and, once Claude starts on it, Turbo moves on by itself too.
 - A narrow window drops the list; it comes back when the window is wide again.
 
 **⌕ Open any session (⌘K)**: type part of a name, folder, tag or machine and press ↵. It works in every view,

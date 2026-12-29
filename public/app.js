@@ -332,8 +332,15 @@
   // turboWaiting() treats the session as answered once its menu is gone from the screen.
   function noteAnswer(id, data) {
     const f = frames.get(id);
-    if (!f || f.meta.status !== 'needs' || !/^([1-9]|\r)$/.test(String(data))) return;
-    if (data !== '\r' && !readMenu(f)) return; // a digit answers only a menu that is on screen
+    if (!f) return;
+    data = String(data);
+    // ⚡ you sent a message (Enter) here: once Claude starts working on it, Turbo moves on, also in a session you
+    // opened yourself (it used to stay there with "Back to queue")
+    if (data.endsWith('\r') && turbo && id === currentId) { f.sentAt = Date.now(); for (const ms of [900, 2000, 4000]) setTimeout(() => turboCheck(), ms); }
+    if (f.meta.status !== 'needs') return;
+    const click = /^\x1b\[<0;\d+;\d+[mM]$/.test(data); // a mouse click on one of the menu's options (Claude Code 2.1 takes clicks)
+    if (!/^([1-9]|\r)$/.test(data) && !click) return;
+    if (data !== '\r' && !readMenu(f)) return; // a digit or click answers only a menu that is on screen
     f.answerAt = Date.now(); f.answerSince = f.meta.since;
     for (const ms of [900, 2000, 4000]) setTimeout(() => turboCheck(), ms);
   }
@@ -3952,7 +3959,13 @@
       if (turbo && f.turboW && !w && f.id === currentId && !turboClear) turboLeft = { id: f.id, at: now }; // just answered
       if (!isWaiting(f) && f.meta.status !== 'done') f.reminded = false;
       f.turboW = w;
+      if (f.id !== currentId) f.sentAt = 0; // counts only while you stay on it (coming back later never moves you away)
+      if (f.seenStatus !== f.meta.status) { f.seenStatus = f.meta.status; if (f.meta.status === 'working') f.workAt = now; } // (local clock: the hub's may differ)
     }
+    // ⚡ a message you just sent from here made Claude start working: that counts as answered
+    const sc = turbo && currentId && frames.get(currentId);
+    if (sc && !turboClear && !(turboLeft && turboLeft.id === sc.id) && sc.sentAt && now - sc.sentAt < 30000 && sc.meta.status === 'working' &&
+        sc.workAt >= sc.sentAt - 300 && sc.workAt - sc.sentAt < 15000) { sc.sentAt = 0; turboLeft = { id: sc.id, at: now }; }
     if (!turbo) return;
     // not before the first session list is fully in (frames are made one by one): with no sessions yet it said "All clear" at every start (app restart, page
     // reload, update) and then stayed there, while sessions were waiting
