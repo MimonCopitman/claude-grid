@@ -547,6 +547,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   files.js `saveUpload` accepts any file (known kinds by first bytes; others keep their own `[A-Za-z0-9]{1,10}` extension,
   else `.bin`; images 20 MB, everything else 95 MB; mode 600, never run or served). 📎 `.fattach` header button.
   The hub must run ≥ 2.0.82 to accept other file types (it saves the upload).
+- **🏷 Tags of server sessions in the Mac app (2.0.83)**: `hubViewRoute` forwards only `VIEW_OPS` for `h~` ids, and
+  `setTag` (sent with one `id`) wasn't in it: the change was dropped, the window showed the new tag until the next `list`
+  brought the old one back. A new op a window may do to a server session must be added to `VIEW_OPS`.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

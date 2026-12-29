@@ -2085,7 +2085,7 @@ function hubViewList() {
 }
 function hubViewGreet(ws) { for (const rid of hubView.order) if (hubView.buffers.has(rid) && wants(ws, rid)) ws.send(JSON.stringify({ t: 'snapshot', id: rid, data: hubView.buffers.get(rid) })); }
 // what this Mac's windows may do to another machine's session: the same as on the hub page
-const VIEW_OPS = new Set(['input', 'resize', 'close', 'restart', 'rename', 'ack', 'snooze']);
+const VIEW_OPS = new Set(['input', 'resize', 'close', 'restart', 'rename', 'setTag', 'ack', 'snooze']);
 function hubViewRoute(m) {
   const fwd = (o) => { if (hubView.ws && hubView.ws.readyState === 1) hubView.ws.send(JSON.stringify(o)); };
   if (m.t === 'create' && m.machine && m.machine !== 'local') { // a new session on the hub or another Mac
