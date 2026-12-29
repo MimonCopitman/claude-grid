@@ -539,6 +539,14 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   hidden textarea, so after ⌥-drag and a click elsewhere (sessions list, a header button) ⌘C / Edit → Copy copied nothing
   while the selection was still shown. A capture-phase `copy` listener on `document` puts the focused/current (else any)
   frame's `getSelection()` on the clipboard, except in text fields or when page text is selected (sheets, dialogs).
+- **📋 OSC 52 + 📎 any file to a server session (2.0.82)**: Claude Code 2.1 selects text itself in mouse mode and copies it
+  with OSC 52 ("copied N chars to clipboard"); xterm.js ignores OSC 52, so nothing reached the clipboard (seen in a user's
+  screen recording). `registerOscHandler(52)` writes it with `navigator.clipboard.writeText`: write only (`?` read
+  requests refused), ≤ ~1 MB, only while the window has focus. Files: in the Mac app a drop always typed the *Mac's* path,
+  useless for a server session (`machineKey` ≠ 'local') → those now go through `attachFiles` (upload, forwarded to the hub).
+  files.js `saveUpload` accepts any file (known kinds by first bytes; others keep their own `[A-Za-z0-9]{1,10}` extension,
+  else `.bin`; images 20 MB, everything else 95 MB; mode 600, never run or served). 📎 `.fattach` header button.
+  The hub must run ≥ 2.0.82 to accept other file types (it saves the upload).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

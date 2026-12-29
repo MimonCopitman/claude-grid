@@ -215,14 +215,16 @@ function fileKind(buf) {
   if (buf.length > 5 && buf.toString('latin1', 0, 5) === '%PDF-') return 'pdf';
   return null;
 }
-const isVideoExt = (ext) => ['mov', 'mp4', 'webm', 'zip', 'pdf'].includes(ext); // the larger limit
 function saveUpload(name, buf) {
   if (!buf || !buf.length) throw new Error('Empty file');
-  const ext = fileKind(buf);
-  if (!ext) throw new Error('Only images (PNG, JPEG, GIF, WebP), videos (MP4, MOV, WebM), ZIP files or PDFs can be attached');
-  if (buf.length > (isVideoExt(ext) ? UPLOAD_MAX : IMAGE_MAX)) throw new Error(isVideoExt(ext) ? 'File is too large (max 95 MB)' : 'Image is too large (max 20 MB)');
+  // any file (2.0.82: the user sends files from the Mac to server sessions). Known kinds get their extension from their
+  // first bytes; any other file keeps its own extension (letters/digits only). Saved mode 600, never run or served.
+  const known = fileKind(buf), image = ['png', 'jpg', 'gif', 'webp'].includes(known);
+  const own = /\.([A-Za-z0-9]{1,10})$/.exec(String(name || ''));
+  const ext = known || (own ? own[1].toLowerCase() : 'bin');
+  if (buf.length > (image ? IMAGE_MAX : UPLOAD_MAX)) throw new Error(image ? 'Image is too large (max 20 MB)' : 'File is too large (max 95 MB)');
   fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
-  const base = String(name || 'image').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
+  const base = String(name || 'file').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'file';
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
   const file = path.join(UPLOAD_DIR, `${stamp}-${crypto.randomBytes(3).toString('hex')}-${base}.${ext}`);
   fs.writeFileSync(file, buf, { mode: 0o600 });

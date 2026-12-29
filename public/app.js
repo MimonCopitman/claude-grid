@@ -422,6 +422,7 @@
           <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">${ic('check')}Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">${ic('moon')}</button>
+          <button data-act="attach" class="fattach" title="Send a file: pick files to send to this session's machine (or drop them on the session); their paths are typed in for Claude" aria-label="Send a file">${ic('clip')}</button>
           <button data-act="text" class="ftext" title="Copy text: the session's text and links, to select and copy (or ⌥-drag in the terminal, then ⌘C)" aria-label="Copy text">${ic('page')}</button>
           <button data-act="rename" title="Rename (or double-click the name)">${ic('pencil')}</button>
           <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">${ic('eye-off')}</button>
@@ -455,6 +456,20 @@
     if (search) term.loadAddon(search);
     // OSC 8 links: keep the last addresses for the 📄 Text & links sheet (false = xterm still handles it too)
     const links = [];
+    // 📋 OSC 52 = a program puts text on the clipboard. Claude Code 2.1 selects text itself (mouse mode) and says "copied N
+    // chars to clipboard", but xterm.js ignores OSC 52, so nothing was copied. Write only (a read request "?" is refused:
+    // a program must never read your clipboard), at most 1 MB, only while this window is in front.
+    try {
+      term.parser.registerOscHandler(52, (d) => {
+        const b64 = d.slice(d.indexOf(';') + 1);
+        if (!b64 || b64 === '?' || b64.length > 1400000 || !document.hasFocus()) return true;
+        try {
+          const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          navigator.clipboard.writeText(new TextDecoder().decode(bytes)).catch(() => {});
+        } catch {}
+        return true;
+      });
+    } catch {}
     try { term.parser.registerOscHandler(8, (d) => { const uri = d.slice(d.indexOf(';') + 1); if (/^https?:\/\//i.test(uri) && links[links.length - 1] !== uri) { links.push(uri); if (links.length > 40) links.shift(); } return false; }); } catch {}
     term.open(el.querySelector('.fterm'));
 
@@ -488,6 +503,7 @@
       if (act === 'todos') showTodos(s.id);
       if (act === 'snooze') snoozeSheet(s.id);
       if (act === 'text') textSheet(f);
+      if (act === 'attach') { pickFor = s.id; imagePicker.click(); } // straight from the click: the file dialog needs it
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
       if (act === 'hide') hideSession(s.id);
       if (act === 'view') { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
@@ -811,6 +827,8 @@
     const f = frames.get(id);
     if (!f) return;
     if (!native) return attachFiles(id, fileList); // a browser can't see file paths: upload images instead
+    // a session on another machine (the server) can't read this Mac's disk: send the files there
+    if (f.meta.machineKey && f.meta.machineKey !== 'local') return attachFiles(id, fileList);
     const paths = [...fileList].map((file) => native?.pathForFile?.(file) || '').filter(Boolean);
     if (!paths.length) {
       toast('Could not read the dropped file path.', true);
@@ -861,12 +879,12 @@
   }
   async function attachFiles(id, files) {
     const f = frames.get(id);
-    const list = [...files].filter((x) => isImageFile(x) || isVideoFile(x) || isDocFile(x));
-    if (!f || !list.length) return toast('Only images, videos, ZIP files and PDFs can be attached.', true);
+    const list = [...files].filter((x) => x.size > 0); // any file (2.0.82); folders and empty files can't be sent
+    if (!f || !list.length) return toast('Choose one or more files (a folder can’t be sent: zip it first).', true);
     const paths = []; let videos = 0, docs = 0;
     for (const [i, file] of list.entries()) {
-      const doc = !isImageFile(file) && !isVideoFile(file) && isDocFile(file), video = !doc && isVideoFile(file);
-      const kind = doc ? (/pdf/i.test(file.type + file.name) ? 'PDF' : 'ZIP file') : video ? 'video' : 'image';
+      const doc = !isImageFile(file) && !isVideoFile(file), video = !doc && isVideoFile(file);
+      const kind = doc ? (isDocFile(file) ? (/pdf/i.test(file.type + file.name) ? 'PDF' : 'ZIP file') : 'file') : video ? 'video' : 'image';
       const what = `${kind}${list.length > 1 ? ` ${i + 1} of ${list.length}` : ''}`;
       if ((video || doc) && file.size > VIDEO_MAX) { toast(`${file.name || `The ${kind}`} is too large (max 95 MB).${video ? ' Trim it or send a shorter clip.' : ''}`, true); continue; }
       toast(`Sending ${what}…`);
@@ -887,7 +905,7 @@
       : paths.length > 1 ? `${paths.length} images attached` : 'Image attached. Add your message and press ↩');
     focusFrame(id);
   }
-  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,.zip,.pdf,application/zip,application/pdf', multiple: true, hidden: true });
+  const imagePicker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true });
   document.body.appendChild(imagePicker);
   let pickFor = null;
   imagePicker.addEventListener('change', () => { if (pickFor && imagePicker.files.length) attachFiles(pickFor, imagePicker.files); imagePicker.value = ''; });

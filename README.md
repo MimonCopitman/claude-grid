@@ -55,7 +55,7 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
     as Ctrl there (⌘C, ⌘A, ⌘L…), ⌘V pastes what you copied **on the Mac**, and what you copy on the server lands on the Mac.
   - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
-- on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots, videos, ZIP files and PDFs** to any session, and **🎤 speak instead of typing** / **🔊 hear what a session needs** (see [Voice](#voice-talk-and-listen)).
+- on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots, videos and other files** to any session, and **🎤 speak instead of typing** / **🔊 hear what a session needs** (see [Voice](#voice-talk-and-listen)).
 
 ### Set up the hub, step by step (about 30 minutes, mostly waiting)
 
@@ -110,9 +110,13 @@ Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=gri
 
 When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
 
-**Copying text from a session:** Claude Code takes over the mouse, so a plain drag doesn't select. Hold **⌥ Option** while
-you drag, then ⌘C. Or click **📄** in the session's header (iPhone/iPad: long-press, or 📄 Text in the key bar): its text to
-select and copy, **Copy all**, and its links.
+**Copying text from a session:** drag over the text. Claude Code selects it itself and says "copied N chars to clipboard":
+it's on your clipboard. Or hold **⌥ Option** while you drag, then ⌘C. Or click **📄** in the session's header
+(iPhone/iPad: long-press, or 📄 Text in the key bar): its text to select and copy, **Copy all**, and its links.
+
+**Sending files to a session:** drop files on a session, or click **📎** in its header and pick them. For a session on
+your server, the files are sent to the server (any kind of file, up to 95 MB each; zip a folder first) and their paths
+are typed in for Claude. For a session on this Mac, dropping types the file's own path.
 
 ## Requirements
 
