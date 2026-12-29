@@ -158,16 +158,96 @@ shows on your phone, sign in to your ChatGPT account and enter the code. The sig
 > Each Mac gets its own code. To disconnect a computer permanently: **💻 Machines → Remove**, and its code stops working.
 > If a Mac is off or asleep, its terminals show grey with "offline" and reconnect on their own when it's back.
 
-## 6. Projects on the server
+## 6. Move your projects to the server
 
-Projects live in `/home/claude/projects`. The simplest way to get them there: in Claude Grid, open a **Plain terminal** session on Server and run:
+Your projects, their settings and Claude's conversations about them can move from your Mac to the server, so you
+continue the same conversations there (from the Mac, iPhone or iPad) while the Mac stays free. One script on the Mac does
+the copying: **`hub-move.sh`** in this repository (or straight from GitHub:
+`bash <(curl -fsSL https://raw.githubusercontent.com/MimonCopitman/claude-grid/main/hub-move.sh) …`).
+It needs the same SSH access to the server as `hub.sh`. Replace `203.0.113.7` with your server everywhere below.
 
+Projects live in `/home/claude/projects/<name>` on the server. **Nothing starts by itself there:** a project runs only
+when you start it in a session, so a moved background worker (sending emails, SMS, spending API credits) never runs
+twice, on the Mac and on the server.
+
+### 6.1 Git on the server (once)
+
+The server needs to read and push your repositories. The simplest way is the server's own SSH key:
 ```bash
-cd ~/projects
-git clone https://github.com/USER/REPO.git
+bash hub-move.sh key root@203.0.113.7
 ```
+It prints one line (the *public* key, safe to copy). Add it to **GitHub → Settings → SSH and GPG keys → New SSH key**,
+and/or **Bitbucket → Personal settings → SSH keys**. From then on the server can use the same `git@…` addresses as
+your Mac.
+- The key gives the server what *your account* can do. To limit it to some repositories, add it as a **deploy key**
+  (GitHub repository → Settings → Deploy keys, tick *Allow write access*) instead.
+- A key can belong to only one GitHub account. For a second account (work and personal), open a **Plain terminal**
+  session on the server and sign that account in over HTTPS: `gh auth login` (as root, once: `apt-get install -y gh`).
 
-For private repositories you can use the GitHub CLI: `sudo apt install gh`, then `gh auth login`.
+### 6.2 Move a project
+
+On the Mac:
+```bash
+bash hub-move.sh project root@203.0.113.7 ~/code/myapp
+```
+What it does:
+- **Git folder:** checks that every commit is pushed, then clones it on the server. If the Mac has uncommitted changes,
+  they come along as they are (nothing is committed for you). If GitHub is ahead of the Mac, the server gets the newest.
+  A remote that uses one of your `~/.ssh/config` names (like `git@github-work:…`) is tried with the real host too.
+- **Not a git folder:** copies it as it is (without `node_modules`, `vendor`, `.venv`), speed-limited.
+- **`.env` files** that git ignores are copied over SSH (mode 600, compared after copying, never printed). More files
+  git ignores? Name them at the end: `… ~/code/myapp myapp config/local.json`.
+- **Claude's conversations and memory** for that folder (and its subfolders) are copied, so you can continue them.
+- A second name gives the project another name on the server: `… ~/code/myapp shop`.
+
+Then in Claude Grid: **+ New session → Machine: Server →** folder `projects/myapp`. Its earlier conversations are
+listed: pick one to continue it. The first time, Claude asks *"Trust this folder?"*. When it runs on the server, close
+the same session on the Mac.
+
+**Big folders:** copies are limited to about 3 MB/s, so your internet stays usable (and your hub doesn't look
+"offline" while a big upload fills your connection). `HUB_BWLIMIT=10000 bash hub-move.sh …` is faster, `0` is no limit.
+If a copy stops, run the same command again: it continues.
+
+### 6.3 Databases (docker compose)
+
+A project whose database runs in docker compose (Postgres, MariaDB or MySQL) can take its data along:
+```bash
+bash hub-move.sh db root@203.0.113.7 ~/code/myapp postgres        # the service's name in the compose file
+```
+The server's current database is saved first (`/home/claude/backups`), the copy replaces it, and the number of rows in
+every table is compared at the end. Each side's database is started only for the copy and left as it was found.
+
+### 6.4 Run it on the server
+
+Docker on the server is "rootless": ports below 1024 don't work, and two projects can't use the same port. Give the
+clashing ones new numbers on the server only (from 18000 up; in a file git ignores, so the Mac and the repository keep
+the project's own):
+```bash
+bash hub-move.sh ports root@203.0.113.7 myapp shop      # earlier names keep their ports
+```
+Then in a session on the server: `docker compose up -d`. A website it serves opens in the server's own Chrome
+(🖥 Desktop, or tap a localhost link). To open it on your Mac, iPhone or iPad too, give it a **dev link** (section
+"Security", *Dev links*): as root, `claude-grid-link add myapp 18000` → `https://myapp-dev.<your domain>`.
+
+### 6.5 Your own servers (SSH from the server's sessions)
+
+Sessions on the server can SSH to your servers like your Mac does, with the server's own key (your Mac's keys are
+never copied). On the Mac, name the servers (aliases from `~/.ssh/config`, or `user@address`):
+```bash
+bash hub-move.sh servers root@203.0.113.7 web1 db1 root@198.51.100.4
+```
+For each one it adds the server's key to that machine, **limited to the hub's own address** (`from="…"`: a stolen copy
+of the key is useless anywhere else), gives the hub the same alias and the fingerprint your Mac already trusts, and tests
+the login. `--remove` takes the access away: `bash hub-move.sh servers root@203.0.113.7 --remove web1`.
+
+If the test says *"the hub can't log in yet"*, a firewall lets SSH in only from your own address. Add the hub's address
+there, and run the same command again:
+- **Cloud firewall** (Hetzner: *Firewalls → the firewall → the SSH rule (port 22) → Sources*; similar on other
+  providers): add `203.0.113.7/32` next to your own address and save. Only the SSH rule: leave web rules as they are.
+- **The server's own firewall** (ufw): `ufw allow from 203.0.113.7 to any port 22 proto tcp comment "claude-grid hub"`.
+
+> Claude on the server still **asks before** every new command, also for `ssh`. Production servers are reachable from
+> your sessions after this: give access only to the servers you want to work on from the server.
 
 ## 7. The server's desktop and Claude's browser
 
@@ -203,7 +283,7 @@ For private repositories you can use the GitHub CLI: `sudo apt install gh`, then
   - **Boxed** turns on Claude Code's sandbox: commands can only change files in the project folder and only reach
     GitHub, Bitbucket, npm and PyPI. Use it for code you don't know or web research.
 - Claude **always asks before acting**; the "skip permissions" mode is locked off server-wide.
-- Git on the server uses **access tokens** (HTTPS), one per GitHub owner or Bitbucket workspace, never your own keys.
+- Git on the server uses **its own** SSH key or access tokens (section 6.1), never your Mac's keys.
 - **Docker** (2.0.76): sessions can run `docker` and `docker compose`. It's "rootless" Docker: containers run as the
   sessions' user, so they can't take over the server, can't reach the hub's own services, and their ports stay **off the
   internet** (the firewall still lets nothing in). Open them in the server's own Chrome (🖥 Desktop, or a localhost link

@@ -95,6 +95,14 @@ click **Connect**. (Same thing without Terminal: in the hub, **Machines → Add 
 **7. Sign Claude in on the server (once).** In the hub, start a **New session** on "Server": Claude shows a sign-in
 link; open it, sign in, and paste the code back.
 
+**8. Move your projects to the server (optional).** One command per project copies it from the Mac, with its `.env`
+files and Claude's conversations, so you continue them on the server; databases, ports and SSH to your own servers too:
+```bash
+bash hub-move.sh key     root@203.0.113.7                 # once: add the printed key to GitHub / Bitbucket
+bash hub-move.sh project root@203.0.113.7 ~/code/myapp    # then: New session → Server → projects/myapp
+```
+Step by step: **SERVER-SETUP.md → "Move your projects to the server"**.
+
 Running `bash hub.sh setup …` again later is safe: it updates the server to the newest release and keeps your password,
 sessions and connected Macs. Everything the script does by hand, and the security details: **SERVER-SETUP.md**.
 

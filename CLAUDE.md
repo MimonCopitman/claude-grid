@@ -58,6 +58,10 @@ SERVER-SETUP.md      Step-by-step server guide for the user
 hub.sh               Run on a Mac: `setup` (newest release → server over ssh, runs server-setup.sh, connects this Mac),
                      `connect`, `invite`. Pairing code via `node server.js pair` over ssh → POST /api/hub-config (secrets in a
                      curl -K temp file, never on a command line) or ~/.claude-grid/hub.json (600). Not part of the app.
+hub-move.sh          Run on a Mac: `key` · `project` (git clone at the pushed commit + uncommitted changes, .env* via ssh stdin,
+                     ~/.claude/projects conversations) · `db` (compose Postgres/MariaDB, hub backup first, row counts) · `ports`
+                     (hub-only override from 18000) · `servers` (hub key with from="hub IPs" on your servers). Never starts
+                     anything on the hub (moved workers must not run twice). Not part of the app.
 dev/fake-claude.sh   Stand-in for `claude` for tests (see Testing)
 ```
 
