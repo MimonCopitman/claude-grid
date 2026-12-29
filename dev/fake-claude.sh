@@ -10,6 +10,7 @@
 #   ...slow...      -> stays "working" for 60s (to test quitting mid-task)
 #   ...link...      -> prints a clickable OSC-8 link and a plain URL
 #   ...menu...      -> a Claude-style permission menu (orange); a digit answers it, like Claude Code
+#   ...menu-long... -> the same, then the approved command runs 30 s (no hook until it ends)
 #   Ctrl+C          -> "Interrupted" (no hook), like Claude Code
 #   /compact        -> compacts "while idle": only SessionStart (source compact), the status must not change
 post() {
@@ -33,7 +34,10 @@ while read -r -p "> " line; do
   if [[ $line == *menu* ]]; then
     post Notification "Claude needs your permission to use Bash" permission_prompt
     printf '\n Bash command\n\n   npm install puppeteer\n   Install the scraper\n\n Do you want to proceed?\n \e[38;5;173m❯ 1. Yes\e[0m\n   2. Yes, and don'"'"'t ask again for npm commands\n   3. No, and tell Claude what to do differently (esc)\n\n Esc to cancel\n'
-    read -r -n 1 ans; echo; echo "answered: $ans"; post PostToolUse; sleep 1
+    read -r -n 1 ans; printf '\e[13A\e[J'; echo "  ⎿  answered: $ans"   # like Claude Code: the menu goes away
+    # ...menu-long...: the approved command runs a while, and Claude Code sends PostToolUse only when it ends
+    if [[ $line == *long* ]]; then echo "  ⎿  Running npm install puppeteer…"; sleep 30; fi
+    post PostToolUse; sleep 1
   fi
   if [[ $line == *link* ]]; then
     printf 'Open PR: \e]8;;https://example.com/pull-requests/new?source=feat/x&t=1\e\\Create pull request\e]8;;\e\\\n'

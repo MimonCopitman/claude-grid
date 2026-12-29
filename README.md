@@ -193,6 +193,7 @@ The browser version still works if you prefer it: `./start.sh`.
   from a 💤 snooze are in it too, marked ⏰. Working, idle, done and snoozed sessions are left out.
 - **Answer the one on screen and the next one comes by itself**, one second later. It never switches while you are
   typing, and a new orange session never takes the screen away from the one you are answering: it waits in the strip.
+  Answering Claude's question is enough: Turbo doesn't wait for the command you allowed to finish.
 - The strip at the top lists everything waiting (click one to jump to it). **⏩ Auto / ✋ Manual**: in Manual you move on
   yourself (›, ⌘J or a swipe).
 - Nothing left: **All clear**, with a short animation and a saying (a different one each time). It also lists what's

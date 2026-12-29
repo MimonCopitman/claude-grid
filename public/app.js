@@ -226,6 +226,9 @@
   const snoozed = (f) => (f.meta.snoozeUntil || 0) > Date.now();
   const shownStatus = (f) => (snoozed(f) ? 'snoozed' : f.meta.status); // for colors
   const isWaiting = (f) => (f.meta.status === 'needs' || f.meta.status === 'done') && !snoozed(f);
+  // for Turbo: still orange, but you answered it and Claude's menu is gone (see noteAnswer)
+  const answered = (f) => f.meta.status === 'needs' && f.answerSince === f.meta.since && Date.now() - f.answerAt > 700 && !readMenu(f);
+  const turboWaiting = (f) => isWaiting(f) && !answered(f);
   function clock(t) { // "14:30" · "tomorrow 09:00" · "Mon 7 Dec 09:00"
     const d = new Date(t), now = new Date(), tm = new Date();
     tm.setDate(now.getDate() + 1);
@@ -323,7 +326,17 @@
       else if (m.t === 'error') toast(m.message, true);
     };
   }
-  const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+  const send = (o) => { if (o.t === 'input') noteAnswer(o.id, o.data); return ws && ws.readyState === 1 && ws.send(JSON.stringify(o)); };
+  // ⚡ Answering Claude's question (a digit, or Enter on the chosen option) sends no hook until the approved tool has
+  // *finished* (PostToolUse), so a long command kept the session orange and Turbo never moved on. Note the answer;
+  // turboWaiting() treats the session as answered once its menu is gone from the screen.
+  function noteAnswer(id, data) {
+    const f = frames.get(id);
+    if (!f || f.meta.status !== 'needs' || !/^([1-9]|\r)$/.test(String(data))) return;
+    if (data !== '\r' && !readMenu(f)) return; // a digit answers only a menu that is on screen
+    f.answerAt = Date.now(); f.answerSince = f.meta.since;
+    for (const ms of [900, 2000, 4000]) setTimeout(() => turboCheck(), ms);
+  }
 
   // iPhone/iPad diagnostics → the hub's own log (journalctl -u claude-grid | grep diag). Only numbers and
   // modes, never terminal text. Helps fix what a simulated iPad doesn't show (keyboard, real touch).
@@ -377,6 +390,7 @@
       updateStatus(s.id, s.status, s.message, s.since, true);
     }
     order = ids;
+    listDone = true; // ⚡ Turbo may decide now
     machines = [...new Map(list.map((x) => [x.machineKey || 'local', x.machine || ''])).entries()];
     document.body.classList.toggle('multi-machine', machines.length > 1 || isHub);
     document.body.classList.toggle('has-chrome', chromeMachines().length > 0);
@@ -608,7 +622,7 @@
     return rs;
   }
   // keep rows in sync with the list of sessions
-  let gotList = false;
+  let gotList = false, listDone = false;
   function reconcileRows() {
     if (!gotList) return; // wait for the server's session list before touching the saved layout
     const shown = shownIds();
@@ -3835,7 +3849,7 @@
   // and a new orange never takes the screen away from one you are answering. ✋ Manual: you move on yourself.
   // A session you open yourself stays, even when it isn't waiting. Nothing left: "All clear", over the terminals.
   function turboIds() {
-    return shownIds().map((id) => frames.get(id)).filter(isWaiting)
+    return shownIds().map((id) => frames.get(id)).filter(turboWaiting)
       .sort((a, b) => (a.meta.status === b.meta.status ? a.meta.since - b.meta.since : a.meta.status === 'needs' ? -1 : 1))
       .map((f) => f.id);
   }
@@ -3903,15 +3917,18 @@
   function turboCheck() {
     const now = Date.now();
     for (const f of frames.values()) {
-      const w = isWaiting(f) && isVisible(f.id);
+      const w = turboWaiting(f) && isVisible(f.id);
       if (turbo && f.turboW && !w && f.id === currentId && !turboClear) turboLeft = { id: f.id, at: now }; // just answered
       if (!isWaiting(f) && f.meta.status !== 'done') f.reminded = false;
       f.turboW = w;
     }
     if (!turbo) return;
+    // not before the first session list is fully in (frames are made one by one): with no sessions yet it said "All clear" at every start (app restart, page
+    // reload, update) and then stayed there, while sessions were waiting
+    if (!listDone) return;
     const ids = turboIds(), cur = currentId && frames.get(currentId);
     const curOk = cur && isVisible(cur.id);
-    if (curOk && isWaiting(cur)) { turboLeft = null; return paintTurbo(); }
+    if (curOk && turboWaiting(cur)) { turboLeft = null; return paintTurbo(); }
     if (turboClear) return paintTurbo(); // something new: All clear stays (you may be reading it) and shows a “Go to …” button
     if (curOk && !(turboLeft && turboLeft.id === cur.id)) return paintTurbo(); // opened by you: it stays
     if (curOk && !turboAuto && ids.length) return paintTurbo(); // ✋ manual
@@ -3964,7 +3981,7 @@
     // 👀 a session you opened that isn't waiting (from the list, ⌘K or a click): Turbo stays on it until you go back.
     // Not while Auto is about to move on from one you just answered.
     const cur = currentId && frames.get(currentId);
-    const look = !turboClear && cur && isVisible(cur.id) && !isWaiting(cur) && !(turboAuto && turboLeft && turboLeft.id === cur.id);
+    const look = !turboClear && cur && isVisible(cur.id) && !turboWaiting(cur) && !(turboAuto && turboLeft && turboLeft.id === cur.id);
     turboLookEl.hidden = !look;
     if (look) {
       turboLookEl.querySelector('.tl-t').innerHTML = icx(`👀 ${cur.meta.name} isn't waiting for you — Turbo stays here`);

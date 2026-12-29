@@ -520,6 +520,15 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   Terminals: `macOptionClickForcesSelection` (Claude Code is in mouse mode: ⌥-drag is the only mouse selection) and a 📄
   header button opening `textSheet` on desktop too. Tests: a fake RFB server (log KeyEvent/ClientCutText) on
   `CLAUDE_GRID_VNC_PORT` behind a test hub with `CLAUDE_GRID_BROWSER=1`.
+- **⚡ Turbo moves on after an answer (2.0.79)**: answering a permission menu sends **no hook** until the allowed tool has
+  *finished* (PostToolUse), so a long command (npm install, a build) kept the session orange and Turbo stayed on it.
+  `send()` notes a digit (only while a menu is on screen) or Enter in a `needs` session (`noteAnswer`: `answerAt`,
+  `answerSince` = its `since`); `turboWaiting()` = waiting and not `answered()` (that answer, 0.7 s ago, menu gone from the
+  screen). Turbo's queue, `turboW` and `#turbo-look` use it; the attention bar/badge still use `isWaiting` (the server's
+  status). A new status has a new `since`, so the session comes back when it waits again. Also: Turbo decides nothing until
+  the first list is fully in (`listDone`, set after `order`): frames are created one by one and the first one's
+  `renderAttention` saw an empty queue → All clear at every start, and All clear then kept new sessions out.
+  dev/fake-claude.sh: `menu-long` (30 s tool after the answer; the menu is erased like Claude Code does).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
