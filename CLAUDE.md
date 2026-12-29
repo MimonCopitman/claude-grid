@@ -535,6 +535,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   every 20 s (no pong by the next ping → `terminate`), the hub view reconnects at once (`hubViewRetry`: 0.5 s, doubling
   to 30 s) and keeps the state `on` for a 20 s grace (`HV_GRACE`) before showing offline. While in grace `hubView.ws` is
   null, so forwarded actions still say "Can't reach the hub right now".
+- **📋 ⌘C copies a session's selection wherever the focus is (2.0.81)**: xterm copies only from a `copy` event on its own
+  hidden textarea, so after ⌥-drag and a click elsewhere (sessions list, a header button) ⌘C / Edit → Copy copied nothing
+  while the selection was still shown. A capture-phase `copy` listener on `document` puts the focused/current (else any)
+  frame's `getSelection()` on the clipboard, except in text fields or when page text is selected (sheets, dialogs).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

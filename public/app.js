@@ -1763,6 +1763,19 @@
 
   // ---------------- shortcuts ----------------
   const SHORTCUT_CODES = ['Space', 'KeyF', 'KeyM', 'KeyN', 'ArrowRight', 'ArrowLeft', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'KeyD', 'KeyR', 'KeyH', 'KeyU', 'KeyT', 'KeyS', 'KeyO', 'KeyJ', 'KeyK', 'Backslash', 'Comma', 'KeyA', 'Slash', 'KeyP'];
+  // 📋 ⌘C / Edit → Copy with a session's text selected (⌥-drag): xterm copies only when its own hidden textarea has the
+  // focus, so after a click elsewhere (the sessions list, a header button) the selection showed but nothing was copied.
+  // Text fields and selected page text (sheets, dialogs) keep the browser's own copy.
+  document.addEventListener('copy', (e) => {
+    const a = document.activeElement;
+    if (a && ((a.tagName === 'INPUT') || (a.tagName === 'TEXTAREA' && !a.classList.contains('xterm-helper-textarea')) || a.isContentEditable)) return;
+    const ds = window.getSelection();
+    if (ds && String(ds).length) return;
+    const f = [frames.get(focusedId), frames.get(currentId), ...frames.values()].find((x) => x && x.term.hasSelection());
+    if (!f || !e.clipboardData) return;
+    e.clipboardData.setData('text/plain', f.term.getSelection());
+    e.preventDefault();
+  }, true);
   function isShortcut(e) {
     if (e.ctrlKey && e.shiftKey && !e.metaKey && e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return true; // move tab
     return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && SHORTCUT_CODES.includes(e.code);
