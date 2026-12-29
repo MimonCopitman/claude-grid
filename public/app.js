@@ -408,6 +408,7 @@
           <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">${ic('check')}Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">${ic('moon')}</button>
+          <button data-act="text" class="ftext" title="Copy text: the session's text and links, to select and copy (or ⌥-drag in the terminal, then ⌘C)" aria-label="Copy text">${ic('page')}</button>
           <button data-act="rename" title="Rename (or double-click the name)">${ic('pencil')}</button>
           <button data-act="hide" title="Hide this session — for screen sharing (⌘⇧H)">${ic('eye-off')}</button>
           <button data-act="view" title="Focus on this session / back to grid (Ctrl+Shift+F)">${ic('expand')}</button>
@@ -426,6 +427,7 @@
       fontSize: fontSize(),
       scrollback: 10000,
       macOptionIsMeta: true,
+      macOptionClickForcesSelection: true, // Claude Code takes the mouse: ⌥-drag still selects text to copy (⌘C)
       cursorBlink: true,
       allowProposedApi: true,
       theme: termTheme(),
@@ -471,6 +473,7 @@
       if (act === 'say') readAloud(s.id);
       if (act === 'todos') showTodos(s.id);
       if (act === 'snooze') snoozeSheet(s.id);
+      if (act === 'text') textSheet(f);
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
       if (act === 'hide') hideSession(s.id);
       if (act === 'view') { currentId = s.id; setView(view === 'focus' ? 'grid' : 'focus'); }
@@ -1292,6 +1295,16 @@
     if (!/^https?:\/\//i.test(uri)) return;
     const f = id && frames.get(id);
     // 🪟 a localhost link from another machine's session, seen in the Mac app: it points at that machine, not this one
+    // …except the server's own: it opens in the server's Chrome, shown here (🖥 Desktop through this Mac)
+    if (!isHub && f && f.meta.remote && f.meta.machineKey === 'hub' && isLocalhostLink(uri) && document.body.classList.contains('has-browser')) {
+      try {
+        const r = await fetch(`/api/browser-open?token=${encodeURIComponent(TOKEN)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: uri }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error || 'Could not open the link on the server', true);
+        toast('Opened in the server\'s Chrome'); openBrowser();
+      } catch { toast('Could not reach the hub to open the link', true); }
+      return;
+    }
     if (!isHub && f && f.meta.remote && isLocalhostLink(uri)) return toast(`That link is on ${f.meta.machine || 'another machine'}, not this Mac: open it from there.`, true);
     if (isHub && f && isLocalhostLink(uri)) {
       if ((f.meta.machineKey || 'local') === 'local') {
@@ -3299,7 +3312,7 @@
     const urls = [...new Set(found)].slice(0, 12);
     const pre = document.createElement('pre'); pre.className = 'sheet-pre'; pre.textContent = text || '(empty)';
     const copy = document.createElement('div'); copy.className = 'sheet-row';
-    copy.innerHTML = '<span class="note">Touch and hold the text to select and copy part of it.</span><button type="button" class="primary">Copy all</button>';
+    copy.innerHTML = `<span class="note">${isTouch ? 'Touch and hold the text to select and copy part of it.' : 'Select part of the text and press ⌘C (Ctrl+C), or copy all of it.'}</span><button type="button" class="primary">Copy all</button>`;
     copy.querySelector('button').onclick = async () => {
       try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy: select the text and use Copy', true); }
     };

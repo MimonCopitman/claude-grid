@@ -270,7 +270,7 @@ let bufferHook = null;
 let hubRouteHook = null; // in hub mode: sends messages for other machines' sessions to them
 const uiList = () => (uiListHook ? uiListHook() : localList());
 // on a hub, `versions` = each connected Mac's Claude Grid version (an old Mac lacks newer features: the UI says so)
-const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER, voice: voiceOn(), voiceLimit: voiceLimitNow(), version: APP_VERSION,
+const uiListMsg = () => ({ t: 'list', sessions: uiList(), hub: HUB, machine: MACHINE_NAME, browser: BROWSER || hubDesktop(), voice: voiceOn(), voiceLimit: voiceLimitNow(), version: APP_VERSION,
   canAwake: CAN_AWAKE, awake: !!awakeProc, canProcs: CAN_PROCS,
   boxable: [...(SESSION_USER ? ['local'] : []), ...(!HUB && hubView.state === 'on' && hubView.boxable ? ['hub'] : [])], // 📦
   ...(HUB ? {} : { hubView: { state: hubView.state, name: hubView.hubName, n: hubView.order.length } }),
@@ -995,6 +995,13 @@ const server = http.createServer(async (req, res) => {
 
   // ----- 🎤 voice → text -----
   // ----- hub: size of the server's screen (🖥), so it fits the iPad/iPhone instead of being shrunk -----
+  if (url.pathname === '/api/screen' && !HUB) { // 🖥 the hub's desktop shown in this Mac's window: its size is set on the hub
+    if (!tokenOk || !hubDesktop() || req.method !== 'POST') return json(res, 403, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    let body = {}; try { body = JSON.parse(await readBody(req, 1000)); } catch {}
+    const r = await hubViewHttp('POST', '/api/screen', Buffer.from(JSON.stringify({ w: Number(body.w), h: Number(body.h) })), 'application/json', 15000);
+    return json(res, r.status, r.json);
+  }
   if (url.pathname === '/api/screen') {
     if (!authed || !HUB || !BROWSER) return json(res, 403, {});
     if (req.method !== 'POST') return json(res, 405, {});
@@ -1028,6 +1035,13 @@ const server = http.createServer(async (req, res) => {
 
   // ----- hub: open a localhost link of a server session in the server's own Chrome (🖥 Desktop) -----
   // "localhost" in a session that runs here means this server, not the iPad that tapped the link.
+  if (url.pathname === '/api/browser-open' && !HUB) { // a server session's localhost link, clicked in this Mac's window
+    if (!tokenOk || !hubDesktop() || req.method !== 'POST') return json(res, 403, {});
+    try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+    let body = {}; try { body = JSON.parse(await readBody(req, 5000)); } catch {}
+    const r = await hubViewHttp('POST', '/api/browser-open', Buffer.from(JSON.stringify({ url: String(body.url || '') })), 'application/json', 15000);
+    return json(res, r.status, r.json); // the hub checks it's a localhost link
+  }
   if (url.pathname === '/api/browser-open') {
     if (!authed || !HUB || !BROWSER) return json(res, 403, {});
     if (req.method !== 'POST') return json(res, 405, {});
@@ -1257,6 +1271,7 @@ server.on('upgrade', (req, sock, head) => {
     return cbWss.handleUpgrade(req, sock, head, (ws) => cbViewerLocal(ws));
   }
   if (url.pathname === '/browser/ws') {
+    if (!BROWSER && tokenOk && hubDesktop()) return vncWss.handleUpgrade(req, sock, head, (ws) => bridgeHubDesktop(ws)); // 🖥 the hub's, via this Mac
     if (!BROWSER) return deny(404);
     return vncWss.handleUpgrade(req, sock, head, (ws) => bridgeVnc(ws));
   }
@@ -1994,6 +2009,7 @@ function onHubView(m) {
       if (!Array.isArray(m.sessions)) return;
       hubView.hubName = String(m.machine || 'Hub').slice(0, 40);
       hubView.boxable = Array.isArray(m.boxable) && m.boxable.includes('local'); // 📦 the hub's own sessions can be Boxed
+      hubView.browser = !!m.browser; // 🖥 the hub has a desktop: this Mac's window can show it (bridged below)
       if (m.kinds && typeof m.kinds === 'object') { // which agents each machine can start; the hub's own "local" = "hub" here
         const k = {}; for (const [key, v] of Object.entries(m.kinds)) if (Array.isArray(v) && key !== myHubKey) k[key === 'local' ? 'hub' : key] = v.filter((x) => x === 'claude' || x === 'codex');
         hubView.kinds = k;
@@ -2347,6 +2363,25 @@ function bridgeVnc(ws) {
   ws.on('message', (d) => tcp.write(d));
   const end = () => { try { tcp.destroy(); } catch {} try { ws.close(); } catch {} };
   tcp.on('error', end); tcp.on('close', end); ws.on('close', end); ws.on('error', end);
+}
+
+// 🖥 A Mac signed in to its hub shows the hub's desktop in its own window: this Mac's page connects here (token),
+// and we pass the VNC bytes on to the hub's /browser/ws as the signed-in user (the same cookie as the hub view).
+// The hub still checks the login and the origin; nothing on this Mac listens beyond 127.0.0.1.
+const hubDesktop = () => !HUB && !BROWSER && hubView.state === 'on' && !!hubView.browser && !!hubView.cookie;
+function bridgeHubDesktop(ws) {
+  const origin = hubOrigin(), cfg = hubConfig() || {};
+  const headers = { Cookie: hubView.cookie, Origin: origin, 'User-Agent': `ClaudeGrid/${APP_VERSION}` };
+  if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
+  let up, early = [];
+  try { up = new WebSocket(origin.replace(/^http/i, 'ws') + '/browser/ws', ['binary'], { headers, handshakeTimeout: 15000, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 }); }
+  catch { try { ws.close(); } catch {} return; }
+  const end = () => { try { up.terminate(); } catch {} try { ws.close(); } catch {} };
+  up.on('open', () => { for (const d of early) up.send(d); early = null; });
+  up.on('message', (d) => { if (ws.readyState === 1) ws.send(d); });
+  ws.on('message', (d) => { if (early) early.push(d); else if (up.readyState === 1) up.send(d); });
+  up.on('unexpected-response', end); up.on('error', end); up.on('close', end);
+  ws.on('close', end); ws.on('error', end);
 }
 
 // ---------- start ----------

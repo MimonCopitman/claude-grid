@@ -506,6 +506,16 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `cg-voice-name`. The summary prompt (files.js `SUMMARY_PROMPT`) asks for a spoken briefing, never a list, no gendered address.
 - **⌨ Shortcuts** live in one table (`SHORTCUTS` in app.js: label, Mac keys, browser keys, footer?) used by the footer and
   Settings → Shortcuts (⌘/, Ctrl+Shift+/). A new shortcut goes in the menu/handler **and** that table.
+- **🖥 Server desktop in the Mac app + copy/paste (2.0.78)**: a Mac signed in to its hub view gets `browser: true` in its list
+  when the hub has a desktop (`hubDesktop()`); its `/browser/ws` (token + local origin) is piped to the hub's `/browser/ws` with
+  the hub-view cookie (`bridgeHubDesktop`), and `/api/screen` + `/api/browser-open` are forwarded with `hubViewHttp` (the hub
+  still checks login, origin and loopback-only links). browser.html adds `?token=` from `cg-token` (empty on the hub page).
+  In the viewer, ⌘+key → Ctrl+key (caught in the capture phase before noVNC, which would send Super); ⌘V lets the
+  browser's own paste event through (Electron Edit → Paste) and sends *this device's* text: the VNC clipboard is Latin-1
+  only, so other text (Hebrew) is **typed** as keysyms instead; copies on the server come back via rfb `clipboard`.
+  Terminals: `macOptionClickForcesSelection` (Claude Code is in mouse mode: ⌥-drag is the only mouse selection) and a 📄
+  header button opening `textSheet` on desktop too. Tests: a fake RFB server (log KeyEvent/ClientCutText) on
+  `CLAUDE_GRID_VNC_PORT` behind a test hub with `CLAUDE_GRID_BROWSER=1`.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

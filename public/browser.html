@@ -64,6 +64,8 @@
     const touch = matchMedia('(pointer: coarse)').matches;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     let rfb, watch = false, delay = 1000;
+    // in the Mac app (the hub's desktop passed through this Mac) the page has the Mac's token; on the hub, the login
+    const tokQ = (() => { try { const t = localStorage.getItem('cg-token'); return t ? `?token=${encodeURIComponent(t)}` : ''; } catch { return ''; } })();
     const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} };
 
     // Control is on as soon as it opens (👁 Watch only turns it off). The desktop runs as the same user
@@ -74,13 +76,15 @@
       $('btn-watch').classList.toggle('on', watch);
     }
     function connect() {
-      rfb = new RFB(screenEl, `${proto}://${location.host}/browser/ws`, { shared: true });
+      rfb = new RFB(screenEl, `${proto}://${location.host}/browser/ws${tokQ}`, { shared: true });
       rfb.viewOnly = watch;
       rfb.scaleViewport = true;
       rfb.resizeSession = false;
       rfb.showDotCursor = touch;
       rfb.background = '#000';
       rfb.addEventListener('connect', () => { paintState(true); delay = 1000; });
+      // copied on the server (⌘C / Ctrl+C there) → this device's clipboard too
+      rfb.addEventListener('clipboard', (e) => { const t = e.detail && e.detail.text; if (t && navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); });
       rfb.addEventListener('disconnect', () => { paintState(false); setTimeout(connect, delay); delay = Math.min(delay * 2, 10000); });
     }
     connect();
@@ -122,13 +126,48 @@
     kb.addEventListener('input', () => { const v = kb.value; kb.value = ''; for (const ch of v) press(ch === '\n' ? K.enter : sym(ch)); });
 
     // 📋: this device's clipboard → the server's clipboard, then Ctrl+V
+    function pasteText(t) {
+      if (!t) { state.textContent = 'Nothing to paste (or pasting was not allowed)'; return setTimeout(() => paintState(true), 2500); }
+      // The VNC clipboard carries only Latin-1: other text (Hebrew, emoji, ✓) is typed instead, like the ⌨︎ keyboard does
+      if (/[^\x00-\xff]/.test(t)) {
+        if (t.length > 4000) { state.textContent = 'Too long to type in: paste less at a time'; return setTimeout(() => paintState(true), 3000); }
+        for (const ch of t.replace(/\r\n?/g, '\n')) press(ch === '\n' ? K.enter : ch === '\t' ? K.tab : sym(ch));
+        return;
+      }
+      rfb.clipboardPasteFrom(t);
+      setTimeout(() => { mods.ctrl = true; press(sym('v')); }, 150);
+    }
     $('btn-paste').onclick = async () => {
       let t = '';
       try { t = await navigator.clipboard.readText(); } catch {}
-      if (!t) { state.textContent = 'Nothing to paste (or pasting was not allowed)'; return setTimeout(() => paintState(true), 2500); }
-      rfb.clipboardPasteFrom(t);
-      setTimeout(() => { mods.ctrl = true; press(sym('v')); }, 150);
+      pasteText(t);
     };
+
+    // A Mac keyboard on the screen itself (noVNC has the keys): ⌘ works as Ctrl there (⌘C, ⌘A, ⌘T, ⌘L…), like on an
+    // iPad, and ⌘V pastes what you copied on *this* device, not the server's own clipboard. Caught before noVNC, which
+    // would send ⌘ as the Super key. The paste arrives as a paste event (Mac app: Edit → Paste); readText is the fallback.
+    let pasteWait = null;
+    window.addEventListener('keydown', (e) => {
+      if (watch || e.target === kb || e.isComposing) return;
+      if (e.key === 'Meta') { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (!e.metaKey || e.ctrlKey || e.key.length !== 1) return;
+      e.stopImmediatePropagation();
+      if (e.key.toLowerCase() === 'v') {
+        clearTimeout(pasteWait);
+        pasteWait = setTimeout(async () => { pasteWait = null; let t = ''; try { t = await navigator.clipboard.readText(); } catch {} pasteText(t); }, 300);
+        return; // no preventDefault: the browser's own paste brings the text
+      }
+      e.preventDefault();
+      mods.ctrl = true; if (e.altKey) mods.alt = true;
+      press(sym(e.key.toLowerCase()));
+    }, true);
+    window.addEventListener('keyup', (e) => { if (!watch && e.target !== kb && (e.key === 'Meta' || e.metaKey)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    window.addEventListener('paste', (e) => {
+      if (watch || e.target === kb || pasteWait === null) return;
+      clearTimeout(pasteWait); pasteWait = null;
+      e.preventDefault();
+      pasteText(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
+    }, true);
 
     // Screen size: drawn for this device instead of shrinking a big desktop (sharper, bigger text)
     async function applySize(choice) {
@@ -136,7 +175,7 @@
       const f = choice === 'full' ? 0 : choice === '1.5' ? 1.5 : 1;
       const w = f ? Math.min(1440, Math.max(320, Math.round(r.width * f))) : 1440;
       const h = f ? Math.min(900, Math.max(320, Math.round(r.height * f))) : 900;
-      try { await fetch('/api/screen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ w, h }) }); } catch {}
+      try { await fetch(`/api/screen${tokQ}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ w, h }) }); } catch {}
     }
     const sizeSel = $('size');
     sizeSel.value = store('cg-screen-size') || (touch ? 'fit' : 'full');

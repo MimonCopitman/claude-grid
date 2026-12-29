@@ -51,6 +51,8 @@ Claude Grid can run on a cloud server as a **hub**. The hub:
     tap **✋** to click, scroll and type in it. A localhost link printed by a Mac's session opens there too.
     Sessions that were already running get it after ↻ Restart. Needs Google Chrome on the Mac.
   - **🖥 Desktop** shows the server's screen (Chrome, terminal, files) and you can use it directly with your fingers and keyboard.
+    The Mac app shows it too, once signed in to the hub (Settings → Hub & machines → Sign in…). With a Mac keyboard, ⌘ works
+    as Ctrl there (⌘C, ⌘A, ⌘L…), ⌘V pastes what you copied **on the Mac**, and what you copy on the server lands on the Mac.
   - **✏️ Apple Pencil:** tap the terminal with the Pencil (or tap **✍︎** in the key bar) and a big writing box opens: write by hand, iPadOS turns it into text (Scribble), then **Send ↩**. Text you didn't send is kept for next time. The box floats over the terminal: drag its title bar to move it, drag its corner to resize it (it remembers both), and scroll the terminal behind it to read while you write. Dragging with the Pencil scrolls, like a finger; touch and hold opens 📄 Text & links.
   - When Claude asks a **multiple-choice question** or **"Do you want to proceed?"**, the choices appear as big buttons: tap one to answer (for questions with several answers: tick them, then **Next / Submit →**). **⌄** hides them to see the terminal.
 - on the iPad: **notifications** when a session needs you (even with the app closed: **Settings → Notifications → Turn on**, once), **📎 attach photos, screenshots, videos, ZIP files and PDFs** to any session, and **🎤 speak instead of typing** / **🔊 hear what a session needs** (see [Voice](#voice-talk-and-listen)).
@@ -99,6 +101,10 @@ sessions and connected Macs. Everything the script does by hand, and the securit
 Optional extra lock: with your own domain on Cloudflare, `CF_TUNNEL=1 DOMAIN=grid.example.com bash server-setup.sh` puts the hub behind Cloudflare Tunnel + Access (an email code before the login page, no open web ports). The Mac app asks for that code in its own window. See SERVER-SETUP.md.
 
 When several screens show the same terminal (Mac + iPad), the screen you type on decides the terminal's size.
+
+**Copying text from a session:** Claude Code takes over the mouse, so a plain drag doesn't select. Hold **⌥ Option** while
+you drag, then ⌘C. Or click **📄** in the session's header (iPhone/iPad: long-press, or 📄 Text in the key bar): its text to
+select and copy, **Copy all**, and its links.
 
 ## Requirements
 
