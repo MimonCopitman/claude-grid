@@ -1940,7 +1940,19 @@ function broadcastHubState() { toUI({ t: 'hubState', ...hubState }); }
 // in memory here: never logged, never saved by us, sent only to the hub. Remote ids are "h~<the hub's id>".
 const RV = 'h~';
 const isRemote = (id) => typeof id === 'string' && id.startsWith(RV);
-const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), todos: [], prompts: null, hubName: '', timer: null, backoff: 2000 };
+const hubView = { ws: null, cookie: '', state: 'off', sessions: new Map(), order: [], buffers: new Map(), todos: [], prompts: null, hubName: '', timer: null, backoff: 2000, grace: null, ping: null };
+// A dropped link (VPN switch, Wi-Fi, waking from sleep, Cloudflare recycling the connection) used to turn every server
+// session grey at once, and a link that died silently went unnoticed for minutes. Now: a ping every 20 s (no answer by the
+// next one → reconnect), reconnect at once, and show "offline" only if the hub is still unreachable after 20 s.
+const HV_PING = 20000, HV_GRACE = 20000;
+function hubViewRetry() {
+  clearTimeout(hubView.timer);
+  const wait = hubView.backoff;
+  hubView.backoff = Math.min(hubView.backoff * 2, 30000);
+  hubView.timer = setTimeout(connectHubView, wait);
+  if (hubView.state === 'on' && !hubView.grace) hubView.grace = setTimeout(() => { hubView.grace = null; if (!hubView.ws || hubView.ws.readyState !== 1) { hubViewState('error'); sendList(); } }, HV_GRACE);
+  else if (hubView.state !== 'on') hubViewState('error');
+}
 let myHubKey = ''; // this Mac's machine key on the hub (hubHello): its own sessions come back from the hub, skip them
 const hubOrigin = () => { try { return new URL(hubConfig().url).origin; } catch { return ''; } };
 function setHubView(cookie) { // called by the Mac app: '' = not signed in
@@ -1961,15 +1973,24 @@ function connectHubView() {
   if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
   let ws;
   try { ws = new WebSocket(origin.replace(/^http/i, 'ws') + '/ws', { headers, handshakeTimeout: 15000, maxPayload: 64 * 1024 * 1024 }); }
-  catch { return hubViewState('error'); }
+  catch { return hubViewRetry(); }
   hubView.ws = ws;
   hubViewState(hubView.state === 'on' ? 'on' : 'connecting');
-  ws.on('open', () => { hubView.backoff = 2000; hubViewState('on'); });
+  ws.on('open', () => {
+    hubView.backoff = 500; clearTimeout(hubView.grace); hubView.grace = null; hubViewState('on');
+    ws.isAlive = true;
+    clearInterval(hubView.ping);
+    hubView.ping = setInterval(() => {
+      if (hubView.ws !== ws) return clearInterval(hubView.ping);
+      if (!ws.isAlive) { try { ws.terminate(); } catch {} return; } // no pong since the last ping: the link is dead
+      ws.isAlive = false; try { ws.ping(); } catch {}
+    }, HV_PING);
+  });
+  ws.on('pong', () => { ws.isAlive = true; });
   ws.on('unexpected-response', (_q, res) => { // the login ran out (or Cloudflare wants a new sign-in): ask again
     if (hubView.ws !== ws) return;
     hubView.ws = null;
-    hubViewState([401, 403, 302, 303].includes(res.statusCode) ? 'signin' : 'error');
-    if (hubView.state === 'error') hubView.timer = setTimeout(connectHubView, hubView.backoff = Math.min(hubView.backoff * 2, 60000));
+    if ([401, 403, 302, 303].includes(res.statusCode)) hubViewState('signin'); else hubViewRetry();
     sendList();
   });
   ws.on('error', () => {});
@@ -1977,7 +1998,8 @@ function connectHubView() {
   ws.on('close', () => {
     if (hubView.ws !== ws) return;
     hubView.ws = null;
-    if (hubView.state !== 'signin') { hubViewState('error'); hubView.timer = setTimeout(connectHubView, hubView.backoff = Math.min(hubView.backoff * 2, 60000)); }
+    clearInterval(hubView.ping);
+    if (hubView.state !== 'signin') hubViewRetry();
     sendList();
   });
 }
@@ -2162,7 +2184,16 @@ function connectHub() {
   hubLink = ws;
   hubState = { state: 'connecting', url: cfg.url };
   broadcastHubState();
-  ws.on('open', () => { hubBackoff = 1000; hubState = { state: 'connected', url: cfg.url, since: Date.now() }; broadcastHubState(); attachClient(ws); });
+  ws.on('open', () => {
+    hubBackoff = 1000; hubState = { state: 'connected', url: cfg.url, since: Date.now() }; broadcastHubState(); attachClient(ws);
+    ws.alive = true; // a link that died silently (sleep, VPN, Wi-Fi) is found within 40 s, not after minutes
+    const t = setInterval(() => {
+      if (hubLink !== ws || ws.readyState !== 1) return clearInterval(t);
+      if (!ws.alive) { clearInterval(t); try { ws.terminate(); } catch {} return; }
+      ws.alive = false; try { ws.ping(); } catch {}
+    }, 20000);
+  });
+  ws.on('pong', () => { ws.alive = true; });
   ws.on('unexpected-response', (_req, res) => {
     const viaAccess = res.statusCode === 302 || /cloudflareaccess/i.test(res.headers.location || '');
     hubState = { state: 'rejected', url: cfg.url, error: viaAccess ? 'Cloudflare Access refused this Mac: check the service token (☁ Hub → Cloudflare service token)'

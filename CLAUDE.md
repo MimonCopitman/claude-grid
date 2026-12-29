@@ -529,6 +529,12 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   the first list is fully in (`listDone`, set after `order`): frames are created one by one and the first one's
   `renderAttention` saw an empty queue → All clear at every start, and All clear then kept new sessions out.
   dev/fake-claude.sh: `menu-long` (30 s tool after the answer; the menu is erased like Claude Code does).
+- **📶 Server sessions going grey (2.0.80)**: the hub view socket turned every server session `offline` the moment it closed
+  (VPN switch, Wi-Fi, sleep, Cloudflare recycling connections), even for a 1 s reconnect, and backed off to 60 s; neither
+  link pinged, so one that died silently stayed "on" for minutes. Now both the hub view and the Mac's `/agent` link ping
+  every 20 s (no pong by the next ping → `terminate`), the hub view reconnects at once (`hubViewRetry`: 0.5 s, doubling
+  to 30 s) and keeps the state `on` for a 20 s grace (`HV_GRACE`) before showing offline. While in grace `hubView.ws` is
+  null, so forwarded actions still say "Can't reach the hub right now".
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
