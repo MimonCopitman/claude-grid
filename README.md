@@ -118,6 +118,11 @@ it's on your clipboard. Or hold **⌥ Option** while you drag, then ⌘C. Or cli
 your server, the files are sent to the server (any kind of file, up to 95 MB each; zip a folder first) and their paths
 are typed in for Claude. For a session on this Mac, dropping types the file's own path.
 
+**Server files:** click the folder button in a server session's header (on the iPhone: ⋯ → Server files) to look
+through the server's files, starting in that session's folder. Click a folder to open it and a file to download it to
+this device; **Download folder** packs the whole folder you're in into one .tar.gz file. Works in the Mac app and on
+the iPad/iPhone. Only files in the sessions' home folder on the server are shown, and only after you sign in.
+
 **Session id:** a session's header shows the start of its Claude (or Codex) conversation id, next to the folder. Click it
 to copy the whole id, e.g. for `claude --resume <id>` or to tell another session which one to contact.
 

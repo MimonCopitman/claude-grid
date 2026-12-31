@@ -212,6 +212,16 @@
   <div id="turbo-look" hidden><span class="tl-t"></span><button type="button"><svg class="i"><use href="#i-bolt"/></svg> Back to queue</button></div>
 
   <!-- ⏻ All sessions: every session (hidden and ended ones too), what each uses, and Claude Code running outside Claude Grid -->
+  <dialog id="files-dialog" class="todos filesp" aria-label="Server files">
+    <div class="td-head"><h3><svg class="i"><use href="#i-folder"/></svg> Server files</h3><button type="button" data-close aria-label="Close" title="Close">✕</button></div>
+    <div class="fl-bar">
+      <button type="button" id="fl-up" title="Up one folder" aria-label="Up one folder"><svg class="i"><use href="#i-up"/></svg></button>
+      <div id="fl-path"></div>
+      <button type="button" id="fl-zip" title="Download this whole folder as one .tar.gz file">Download folder</button>
+    </div>
+    <div class="ap-scroll"><div id="fl-list"></div></div>
+    <p class="note">Click a folder to open it, a file to download it to this device. A folder downloads as a .tar.gz file.</p>
+  </dialog>
   <dialog id="all-dialog" class="todos allp" aria-label="All sessions">
     <div class="td-head"><h3><svg class="i"><use href="#i-list"/></svg> All sessions</h3><button type="button" data-close aria-label="Close" title="Close">✕</button></div>
     <p class="ap-sum note"></p>

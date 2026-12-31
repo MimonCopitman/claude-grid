@@ -1226,3 +1226,18 @@ body.touch .st-tog::after { width: 26px; height: 26px; }
 body.touch .st-tog.on::after { transform: translateX(20px); }
 body.touch .st-pane button:not(.st-tog):not(.st-sw) { min-height: 40px; }
 body.touch:not(.phone) #settings { height: min(900px, 88dvh); }
+
+/* 📁 Server files (2.0.86) */
+dialog.filesp { width: 680px; }
+.fhead .fbtns button[hidden] { display: none; }
+.fl-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.fl-bar #fl-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.fl-bar button { flex: none; }
+.flrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.flrow:hover { background: var(--panel); }
+.flrow .i { flex: none; color: var(--muted); }
+.flrow .fl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flrow.dir .fl-n { font-weight: 600; }
+.flrow .fl-m { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fl-empty { padding: 14px 6px; color: var(--muted); }
+body.touch .flrow { min-height: 44px; }

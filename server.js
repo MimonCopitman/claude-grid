@@ -24,7 +24,7 @@ const macBrowserLib = require('./macbrowser');
 const todoLib = require('./todos');
 const updates = require('./updates');
 const procs = require('./procs');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 const PORT = Number(process.env.CLAUDE_GRID_PORT || 7681);
 const HOST = '127.0.0.1';
@@ -181,6 +181,16 @@ function asSessionUser(method, arg, data) {
     child.stdin.end(JSON.stringify({ arg, data: data ? data.toString('base64') : undefined }));
   });
 }
+// 📁 a download: the file (or a folder as .tar.gz) as a stream, read as the session user on the hub
+function sessionFileStream(p) {
+  const args = [path.join(__dirname, 'files.js'), 'cat'];
+  const child = SESSION_USER
+    ? spawn('sudo', ['-n', '-u', SESSION_USER, '-H', '--', process.execPath, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
+    : spawn(process.execPath, args, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  child.stdin.end(JSON.stringify({ arg: p }));
+  return child;
+}
+const fileTickets = new Map(); // 📁 one-time download links: ticket → { path, name, dir, size, until }
 const markOpen = (r) => { // which past conversations are open in a terminal right now
   const running = new Set([...sessions.values()].map((x) => x.claudeSessionId));
   if (r && Array.isArray(r.conversations)) for (const c of r.conversations) c.open = running.has(c.id);
@@ -991,6 +1001,54 @@ const server = http.createServer(async (req, res) => {
     if (!sessions.has(id)) return json(res, 404, { error: 'Session not found' });
     const r = await asSessionUser('upload', name, buf);
     return json(res, r.path ? 200 : 400, r);
+  }
+
+  // ----- 📁 Server files (2.0.86): the hub's session folder, to look at and download to this device -----
+  // A download is two steps: a same-origin POST makes a one-time ticket (60 s), then a plain GET with it
+  // lets the browser/app save the file itself (no copy in memory). A Mac's window asks its hub through the hub view.
+  if (url.pathname === '/api/files' || url.pathname === '/api/file-ticket' || url.pathname === '/api/download') {
+    if (!authed) return json(res, 403, {});
+    const viaHub = !HUB;
+    if (viaHub && url.searchParams.get('machine') !== 'hub') return json(res, 403, { error: 'Only the server\'s files' });
+    if (url.pathname === '/api/files') {
+      const p = url.searchParams.get('path') || '~';
+      if (viaHub) { const r = await hubViewHttp('GET', `/api/files?${new URLSearchParams({ path: p })}`, null, null, 30000); return json(res, r.status === 200 ? 200 : 502, r.json || {}); }
+      return json(res, 200, await asSessionUser('files', p));
+    }
+    if (url.pathname === '/api/file-ticket') {
+      if (req.method !== 'POST') return json(res, 405, {});
+      try { if (new URL(req.headers.origin).host !== req.headers.host) return json(res, 403, {}); } catch { return json(res, 403, {}); }
+      let body = {};
+      try { body = JSON.parse(await readBody(req, 10000)); } catch {}
+      const p = String(body.path || '');
+      if (viaHub) { const r = await hubViewHttp('POST', '/api/file-ticket', Buffer.from(JSON.stringify({ path: p })), 'application/json', 30000); return json(res, r.status === 200 ? 200 : 400, r.json || {}); }
+      const info = await asSessionUser('fileinfo', p);
+      if (!info || info.error) return json(res, 404, { error: (info && info.error) || 'Not found' });
+      const now = Date.now();
+      for (const [k, v] of fileTickets) if (v.until < now) fileTickets.delete(k);
+      const ticket = crypto.randomBytes(24).toString('hex');
+      const name = info.dir ? `${info.name}.tar.gz` : info.name;
+      fileTickets.set(ticket, { path: info.path, name, dir: info.dir, size: info.size, until: now + 60000 });
+      return json(res, 200, { ticket, name, dir: info.dir, size: info.dir ? null : info.size });
+    }
+    // /api/download?t=<ticket>
+    const t = url.searchParams.get('t') || '';
+    if (viaHub) return hubViewStream(`/api/download?${new URLSearchParams({ t })}`, res);
+    const tk = fileTickets.get(t);
+    fileTickets.delete(t);
+    if (!tk || tk.until < Date.now()) return json(res, 404, { error: 'This download link has expired: click the file again' });
+    const ascii = tk.name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    const headers = {
+      'Content-Type': tk.dir ? 'application/gzip' : 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(tk.name)}`,
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    };
+    if (!tk.dir) headers['Content-Length'] = tk.size;
+    const child = sessionFileStream(tk.path);
+    res.writeHead(200, headers);
+    child.stdout.pipe(res);
+    res.on('close', () => { try { child.kill(); } catch {} });
+    return;
   }
 
   // ----- 🎤 voice → text -----
@@ -2162,6 +2220,23 @@ function hubViewHttp(method, pathQ, body, type, timeout = 90000) {
     req.on('error', () => resolve({ status: 502, json: { error: 'Could not reach the hub' } }));
     req.end(body || undefined);
   });
+}
+// 📁 a download from the hub, passed through to this Mac's window as it arrives
+function hubViewStream(pathQ, res) {
+  const origin = hubOrigin(), cfg = hubConfig() || {};
+  if (!origin || !hubView.cookie) return json(res, 503, { error: 'Not signed in to the hub' });
+  const headers = { Cookie: hubView.cookie, Origin: origin, 'User-Agent': `ClaudeGrid/${APP_VERSION}` };
+  if (cfg.cfId && cfg.cfSecret) { headers['CF-Access-Client-Id'] = cfg.cfId; headers['CF-Access-Client-Secret'] = cfg.cfSecret; }
+  const req = (origin.startsWith('https:') ? https : http).request(origin + pathQ, { method: 'GET', headers, timeout: 60000 }, (r) => {
+    const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    for (const k of ['content-type', 'content-disposition', 'content-length']) if (r.headers[k]) h[k] = r.headers[k];
+    res.writeHead(r.statusCode, h);
+    r.pipe(res);
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', () => { if (!res.headersSent) json(res, 502, { error: 'Could not reach the hub' }); else res.destroy(); });
+  res.on('close', () => req.destroy());
+  req.end();
 }
 if (!HUB) {
   uiListHook = hubViewList; hubGreetHook = hubViewGreet; hubRouteHook = hubViewRoute;

@@ -393,6 +393,7 @@
       const sid = f.el.querySelector('.fsid'); // 🆔 the Claude/Codex conversation id (claude --resume <id>)
       sid.hidden = !s.claudeSessionId; sid.textContent = s.claudeSessionId ? s.claudeSessionId.slice(0, 8) : '';
       sid.title = s.claudeSessionId ? `Session id ${s.claudeSessionId}: click to copy` : '';
+      f.el.querySelector('.ffiles').hidden = !filesOn(f);
       paintTag(f);
       const mEl = f.el.querySelector('.fmach');
       mEl.innerHTML = s.machine ? icx(`💻 ${s.machine}`) : '';
@@ -432,6 +433,7 @@
           <button data-act="todos" class="ftodo" title="Todos for this session">${ic('todo')}<span class="n"></span></button>
           <button data-act="ack" class="ack" title="Mark as done — stop highlighting (⌘D)">${ic('check')}Done</button>
           <button data-act="snooze" class="snz" title="Snooze — remind me later">${ic('moon')}</button>
+          <button data-act="files" class="ffiles" hidden title="Server files: look at this server's files and download them to this device" aria-label="Server files">${ic('folder')}</button>
           <button data-act="attach" class="fattach" title="Send a file: pick files to send to this session's machine (or drop them on the session); their paths are typed in for Claude" aria-label="Send a file">${ic('clip')}</button>
           <button data-act="text" class="ftext" title="Copy text: the session's text and links, to select and copy (or ⌥-drag in the terminal, then ⌘C)" aria-label="Copy text">${ic('page')}</button>
           <button data-act="rename" title="Rename (or double-click the name)">${ic('pencil')}</button>
@@ -513,6 +515,7 @@
       if (act === 'todos') showTodos(s.id);
       if (act === 'snooze') snoozeSheet(s.id);
       if (act === 'text') textSheet(f);
+      if (act === 'files') openFiles(f.meta.cwd);
       if (act === 'attach') { pickFor = s.id; imagePicker.click(); } // straight from the click: the file dialog needs it
       if (act === 'rename') startRename(f, el.querySelector('.fname'));
       if (act === 'hide') hideSession(s.id);
@@ -3313,6 +3316,7 @@
         return m && { icon: '🌐', label: `Claude's Chrome on ${m.name}`, run: () => openChrome(m.key, m.name) };
       })(),
       (f.meta.mode === 'claude' || f.meta.mode === 'codex') && { icon: '🔊', label: 'Read aloud', run: () => readAloud(id) },
+      filesOn(f) && { icon: '📁', label: 'Server files', run: () => openFiles(f.meta.cwd) },
       { icon: '⌕', label: 'Find in this session', run: () => { if (isPhone()) openSession(id); setTimeout(() => openFind(id), 350); } },
       { icon: '✎', label: 'Rename', run: () => renameSheet(f) },
       { icon: '🏷', label: 'Tag', right: f.meta.tag || '', run: () => tagSheet(f) },
@@ -3420,6 +3424,63 @@
   const fmtMem = (b) => (!b ? '' : b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / (1 << 20)))} MB`);
   const fmtFor = (sec) => (!sec ? '' : sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min` : sec < 172800 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 86400)} days`);
   const apQuiet = (f) => ['idle', 'seen', 'shell', 'exited'].includes(f.meta.status) || f.meta.offline;
+  // ---------- 📁 Server files (2.0.86): look at the server's files and download them to this device ----------
+  // Only a server's sessions (the hub page's own, or the Mac app's h~ ones from its hub); a Mac's files are in Finder.
+  function filesOn(f) { return !!f && (isHub ? f.meta.machineKey === 'local' : String(f.id).startsWith('h~') && f.meta.machineKey === 'hub'); }
+  const flDlg = document.getElementById('files-dialog'), flList = document.getElementById('fl-list'), flPathEl = document.getElementById('fl-path');
+  let flAt = '', flHome = '', flSeq = 0;
+  const flQ = () => (isHub ? '' : 'machine=hub');
+  const flJoin = (dir, name) => `${dir.replace(/\/+$/, '')}/${name}`;
+  const flSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`);
+  const flDate = (ms) => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+  function openFiles(dir) {
+    if (!flDlg.open) flDlg.showModal();
+    loadFiles(dir || '~');
+  }
+  async function loadFiles(p) {
+    const seq = ++flSeq;
+    flList.innerHTML = '<div class="fl-empty">Loading…</div>';
+    let r = {};
+    try { r = await (await fetch(withToken(`/api/files?${new URLSearchParams({ path: p })}${flQ() ? `&${flQ()}` : ''}`))).json(); } catch {}
+    if (seq !== flSeq) return;
+    if (!r.entries) {
+      if (p !== '~' && !flAt) return loadFiles('~'); // the session's folder is gone: start at home
+      flList.innerHTML = ''; const e = document.createElement('div'); e.className = 'fl-empty';
+      e.textContent = r.error || "Can't reach the server's files right now"; flList.appendChild(e); return;
+    }
+    flAt = r.path; flHome = r.home;
+    flPathEl.textContent = `\u200E${flAt === flHome ? '~' : flAt.startsWith(`${flHome}/`) ? `~${flAt.slice(flHome.length)}` : flAt}\u200E`; // marks keep the path left-to-right (the box is rtl so a long one cuts at its start)
+    flPathEl.title = flAt;
+    document.getElementById('fl-up').disabled = flAt === flHome;
+    flList.innerHTML = '';
+    if (!r.entries.length) { const e = document.createElement('div'); e.className = 'fl-empty'; e.textContent = 'This folder is empty'; flList.appendChild(e); }
+    for (const en of r.entries) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = `flrow${en.dir ? ' dir' : ''}`;
+      b.innerHTML = `${ic(en.dir ? 'folder' : 'page')}<span class="fl-n"></span><span class="fl-m"></span>`;
+      b.querySelector('.fl-n').textContent = en.name;
+      b.querySelector('.fl-m').textContent = en.dir ? flDate(en.mtime) : `${flSize(en.size)} · ${flDate(en.mtime)}`;
+      b.title = en.dir ? `Open ${en.name}` : `Download ${en.name}`;
+      b.onclick = () => (en.dir ? loadFiles(flJoin(flAt, en.name)) : downloadFile(flJoin(flAt, en.name)));
+      flList.appendChild(b);
+    }
+    if (r.more) { const e = document.createElement('div'); e.className = 'fl-empty'; e.textContent = 'Only the first 3000 items are shown'; flList.appendChild(e); }
+  }
+  async function downloadFile(p) {
+    let j = {};
+    try {
+      const res = await fetch(withToken(`/api/file-ticket${flQ() ? `?${flQ()}` : ''}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p }) });
+      j = await res.json();
+    } catch {}
+    if (!j.ticket) return toast(j.error || 'Could not download that', true);
+    const a = document.createElement('a');
+    a.href = withToken(`/api/download?t=${j.ticket}${flQ() ? `&${flQ()}` : ''}`);
+    a.download = j.name || '';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast(j.dir ? `Downloading ${j.name} (a folder is packed first, so it may take a moment)` : `Downloading ${j.name}`);
+  }
+  flDlg.querySelector('[data-close]').onclick = () => flDlg.close();
+  document.getElementById('fl-up').onclick = () => { if (flAt && flAt !== flHome) loadFiles(flAt.replace(/\/[^/]+\/?$/, '') || '/'); };
+  document.getElementById('fl-zip').onclick = () => { if (flAt) downloadFile(flAt); };
   function openAll() {
     if (!apDlg.open) apDlg.showModal();
     renderAll(); askProcs();

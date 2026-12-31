@@ -559,6 +559,13 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
 - **🆔 Session id in the header (2.0.85)**: `.fsid` after `.fcwd` shows the first 8 characters of `meta.claudeSessionId`
   (hidden while there is none), click = copy the full id (`navigator.clipboard`), gives way before the folder, hidden on the
   iPad like the folder. It is the conversation id (`claude --resume`), not a claude.ai bridge id.
+- **📁 Server files (2.0.86)**: `#files-dialog` (`openFiles(dir)`, header `.ffiles` / phone ⋯, only where `filesOn(f)`: the hub page's
+  own sessions, the Mac app's `h~` ones with machineKey `hub`; a Mac's own files are in Finder). `GET /api/files?path=` → files.js
+  `files` (as the session user; `inHome` = realpath inside its home, so links can't lead out). Download = two steps so the
+  browser saves it itself: same-origin `POST /api/file-ticket` → files.js `fileinfo` → one-time ticket (60 s, used once), then
+  `GET /api/download?t=` streams files.js `cat` (`sessionFileStream`: the file, or a folder as `tar -czf`) with
+  Content-Disposition. A Mac's window asks with `machine=hub`: list/ticket via `hubViewHttp`, the bytes via `hubViewStream`.
+  The hub must run ≥ 2.0.86.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

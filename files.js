@@ -358,6 +358,41 @@ function summarize({ kind, text, cmd } = {}) {
   });
 }
 
+// ---------- 📁 Server files (2.0.86): look at this user's home and download from it ----------
+// Only paths inside the home folder (after following links), so a link can't lead the list outside it.
+function inHome(p) {
+  try {
+    const home = fs.realpathSync(HOME);
+    const full = fs.realpathSync(path.resolve(HOME, expandHome(String(p || '~'))));
+    return full === home || full.startsWith(home + path.sep) ? full : null;
+  } catch { return null; }
+}
+function listFiles(p) {
+  const dir = inHome(p);
+  if (!dir) return { error: 'That folder is not there (or is outside the home folder)' };
+  let names;
+  try { if (!fs.statSync(dir).isDirectory()) return { error: 'Not a folder' }; names = fs.readdirSync(dir); } catch { return { error: 'Could not read this folder' }; }
+  const entries = [];
+  for (const name of names.slice(0, 3000)) {
+    try { const st = fs.statSync(path.join(dir, name)); entries.push({ name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: st.mtimeMs }); } catch {}
+  }
+  entries.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+  return { home: fs.realpathSync(HOME), path: dir, entries, more: names.length > 3000 };
+}
+function fileInfo(p) {
+  const full = inHome(p);
+  if (!full) return { error: 'Not found' };
+  try { const st = fs.statSync(full); if (!st.isDirectory() && !st.isFile()) return { error: 'Only files and folders can be downloaded' }; fs.accessSync(full, fs.constants.R_OK); return { path: full, dir: st.isDirectory(), size: st.size, name: path.basename(full) }; } catch { return { error: 'Not found or not readable' }; }
+}
+// The download itself: the file's bytes, or a folder as .tar.gz, straight to stdout (see `cat` below)
+function catFile(p, out) {
+  const info = fileInfo(p);
+  if (info.error) return out.end();
+  if (!info.dir) return fs.createReadStream(info.path).on('error', () => out.end()).pipe(out);
+  const tar = require('child_process').spawn('tar', ['-czf', '-', '-C', path.dirname(info.path), path.basename(info.path)], { stdio: ['ignore', 'pipe', 'ignore'] });
+  tar.stdout.pipe(out);
+}
+
 // One entry point for both ways of calling this file. Returns plain JSON-able objects (or a promise of one).
 function run(method, arg, data) {
   switch (method) {
@@ -369,6 +404,8 @@ function run(method, arg, data) {
     case 'clean': cleanUploads(); return {};
     case 'reply': return reply(arg);
     case 'summarize': return summarize(arg);
+    case 'files': return listFiles(arg);
+    case 'fileinfo': return fileInfo(arg);
     default: return { error: 'unknown method' };
   }
 }
@@ -384,6 +421,7 @@ if (require.main === module) {
     let req = {};
     try { req = JSON.parse(input || '{}'); } catch {}
     const data = req.data ? Buffer.from(req.data, 'base64') : null;
+    if (process.argv[2] === 'cat') return catFile(req.arg, process.stdout); // 📁 raw bytes, not JSON
     Promise.resolve(run(process.argv[2], req.arg, data)).then((r) => process.stdout.write(JSON.stringify(r)));
   });
 }
