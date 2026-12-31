@@ -118,6 +118,9 @@ it's on your clipboard. Or hold **⌥ Option** while you drag, then ⌘C. Or cli
 your server, the files are sent to the server (any kind of file, up to 95 MB each; zip a folder first) and their paths
 are typed in for Claude. For a session on this Mac, dropping types the file's own path.
 
+**Session id:** a session's header shows the start of its Claude (or Codex) conversation id, next to the folder. Click it
+to copy the whole id, e.g. for `claude --resume <id>` or to tell another session which one to contact.
+
 ## Requirements
 
 **On a Mac (the app)**

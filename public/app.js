@@ -390,6 +390,9 @@
       f.el.classList.toggle('agent', s.mode === 'claude' || s.mode === 'codex');
       f.el.querySelector('.fcwd').textContent = shortPath(s.cwd);
       f.el.querySelector('.fcwd').title = s.cwd;
+      const sid = f.el.querySelector('.fsid'); // 🆔 the Claude/Codex conversation id (claude --resume <id>)
+      sid.hidden = !s.claudeSessionId; sid.textContent = s.claudeSessionId ? s.claudeSessionId.slice(0, 8) : '';
+      sid.title = s.claudeSessionId ? `Session id ${s.claudeSessionId}: click to copy` : '';
       paintTag(f);
       const mEl = f.el.querySelector('.fmach');
       mEl.innerHTML = s.machine ? icx(`💻 ${s.machine}`) : '';
@@ -421,7 +424,7 @@
     el.dataset.id = s.id;
     el.innerHTML = `
       <div class="fhead" draggable="true">
-        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="kind fbox" hidden title="Boxed: Claude can only reach GitHub, Bitbucket, npm and PyPI">Boxed</span><span class="fname"></span><span class="fcwd"></span>
+        <span class="dot"></span><span class="num"></span><span class="fmach" title="Machine"></span><span class="ftag" title="Tag — click to change"></span><span class="fkind" hidden>Codex</span><span class="kind fbox" hidden title="Boxed: Claude can only reach GitHub, Bitbucket, npm and PyPI">Boxed</span><span class="fname"></span><span class="fcwd"></span><span class="fsid" hidden title="Session id: click to copy"></span>
         <span class="fmsg"></span>
         <span class="fbtns">
           <button data-act="mic" class="fmic" title="Talk: your words are typed into the prompt, not sent (⌥Space)" aria-label="Talk">${ic('mic')}</button>
@@ -531,6 +534,12 @@
     });
     el.querySelector('.fname').addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(f, e.currentTarget); });
     el.querySelector('.ftag').addEventListener('click', (e) => { e.stopPropagation(); startTagEdit(f, e.currentTarget); });
+    el.querySelector('.fsid').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = f.meta.claudeSessionId; if (!id) return;
+      try { await navigator.clipboard.writeText(id); toast('Session id copied'); } catch { toast('Could not copy the session id', true); }
+    });
+    el.querySelector('.fsid').addEventListener('dblclick', (e) => e.stopPropagation());
     el.querySelector('.ftag').addEventListener('dblclick', (e) => e.stopPropagation());
 
     makeFrameDraggable(el, s.id);

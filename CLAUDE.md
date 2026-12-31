@@ -556,6 +556,9 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   is another machine's clock) and counts it as answered (`turboLeft`) when that started within 15 s of the Enter.
   `sentAt` is cleared once you leave the session, so coming back to it later never moves you away. A **mouse click** on
   a menu option (SGR `\x1b[<0;x;yM/m`, Claude Code 2.1 takes clicks) is an answer like a digit.
+- **🆔 Session id in the header (2.0.85)**: `.fsid` after `.fcwd` shows the first 8 characters of `meta.claudeSessionId`
+  (hidden while there is none), click = copy the full id (`navigator.clipboard`), gives way before the folder, hidden on the
+  iPad like the folder. It is the conversation id (`claude --resume`), not a claude.ai bridge id.
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with
