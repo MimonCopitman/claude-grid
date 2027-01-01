@@ -566,6 +566,10 @@ them to statuses: `starting idle working needs done seen shell exited offline`.
   `GET /api/download?t=` streams files.js `cat` (`sessionFileStream`: the file, or a folder as `tar -czf`) with
   Content-Disposition. A Mac's window asks with `machine=hub`: list/ticket via `hubViewHttp`, the bytes via `hubViewStream`.
   The hub must run ≥ 2.0.86.
+- **🧠 Out of memory on the hub (2.0.87)**: the hub had no swap and systemd's default `OOMPolicy=stop`, so when a session's own
+  Chromes (Playwright, ~120 processes, 16 GB) filled the 24 GB, the kernel killed one Chrome and systemd then stopped the whole
+  `claude-grid.service`: every session restarted (twice in one day). Now the unit has `OOMPolicy=continue` + `MemoryHigh=80%` /
+  `MemoryMax=88%` (only the biggest process in it dies) and server-setup.sh adds an 8 GB `/swapfile` (swappiness 10).
 - **⬆ Updates**: the Mac app is **not** Apple-signed. CI ad-hoc signs the *whole* bundle (`codesign --force --deep
   --sign -`): a half-signed app is "damaged" on Apple Silicon with no "Open Anyway". The universal merge needs
   `x64ArchFiles` for node-pty's per-arch prebuilds (identical Mach-O files in both halves). The updater downloads with

@@ -471,9 +471,21 @@ ExecStart=/usr/bin/node $APP/server.js
 Restart=always
 RestartSec=2
 KillMode=mixed
+# Out of memory: stop only the process using too much (a session's runaway Chromes), not every session.
+# Sessions + hub get at most 88% of memory (slowed down from 80%), so the rest of the server keeps running.
+OOMPolicy=continue
+MemoryHigh=80%
+MemoryMax=88%
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# Swap: with none, running out of memory killed at once (2027-01-01: a session's Chromes filled 24 GB twice).
+if [ -z "$(swapon --show=NAME --noheadings)" ] && [ ! -e /swapfile ]; then
+  fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile || true
+fi
+[ -e /swapfile ] && ! grep -q '^/swapfile ' /etc/fstab && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+echo 'vm.swappiness=10' > /etc/sysctl.d/60-claude-grid-swap.conf && sysctl -q -p /etc/sysctl.d/60-claude-grid-swap.conf || true
 
 if [ "$CF_TUNNEL" = 1 ]; then
 # Behind Cloudflare Tunnel: Cloudflare does HTTPS; Caddy listens on localhost only.
